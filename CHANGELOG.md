@@ -16,6 +16,11 @@ called out explicitly under **Changed** or **Removed**.
 
 ### Added
 
+- **Activity types can have relationship fields.** An `ActivityFieldDef` takes
+  `relation: {target_object, cardinality}`, with the related object named by
+  api_name (`client_client` for Contacts). `kizen activities fields create`
+  and `kizen activities create` look up its UUID. See
+  `kizen docs show activity`.
 - **`kizen business-apps assets|link|unlink|for`** manage what a business app
   ships with. `assets <app>` lists the linked assets and each link's origin
   (`automatic`, `import` or `manual`). `link` and `unlink` take one asset as

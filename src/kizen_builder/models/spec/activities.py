@@ -6,7 +6,7 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from kizen_builder.models.spec._base import ApiName
+from kizen_builder.models.spec._base import ApiName, RelationCardinality
 from kizen_builder.models.spec.field_configs import (
     DecimalConfig,
     MoneyConfig,
@@ -55,6 +55,27 @@ AssociationMode = Literal[
 only a hand-picked set (`selected_object_ids`), or none."""
 
 
+class ActivityRelationConfig(BaseModel):
+    """Config for a `field_type: relationship` field on an activity type.
+
+    Activity relations have no inverse field, so there is no `related_name`
+    or `target_category` as on an object's relation.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_object: ApiName = Field(
+        description="api_name of the related object (`client_client` for "
+        "Contacts). The planner resolves it to the object's UUID."
+    )
+    cardinality: RelationCardinality | None = Field(
+        default=None,
+        description="`many_to_one` or `one_to_one` picks one record, "
+        "`many_to_many` or `one_to_many` several. If omitted, it is not sent "
+        "and Kizen uses `many_to_many`.",
+    )
+
+
 class ActivityFieldDef(BaseModel):
     """A single field on an activity type.
 
@@ -94,6 +115,9 @@ class ActivityFieldDef(BaseModel):
     rating: RatingConfig | None = Field(default=None)
     decimal_options: DecimalConfig | None = Field(default=None)
     phone_options: PhoneConfig | None = Field(default=None)
+    relation: ActivityRelationConfig | None = Field(
+        default=None, description="For relationship fields."
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -102,9 +126,16 @@ class ActivityFieldDef(BaseModel):
 
     @model_validator(mode="after")
     def _validate_type_specific_config(self) -> Self:
-        check_type_blocks(
-            self, f"activity field '{self.name}'", _TYPES_REQUIRING_OPTIONS
-        )
+        label = f"activity field '{self.name}'"
+        check_type_blocks(self, label, _TYPES_REQUIRING_OPTIONS)
+        if self.field_type == "relationship" and self.relation is None:
+            raise ValueError(
+                f"{label} of type 'relationship' requires a 'relation' block"
+            )
+        if self.field_type != "relationship" and self.relation is not None:
+            raise ValueError(
+                f"{label} of type '{self.field_type}' cannot have a 'relation' block"
+            )
         return self
 
 
