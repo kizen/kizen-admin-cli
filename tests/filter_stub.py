@@ -256,10 +256,14 @@ class StubClient:
         if name not in fields:
             return None
         field_type, field_id, is_default, options = fields[name]
+        options = [{"name": n, "id": i} for n, i in options]
+        if field_type == "rating":
+            # A rating option's code is its number.
+            options = [{**o, "code": o["name"].split(" ")[0]} for o in options]
         return {
             "name": name,
             "id": field_id,
             "field_type": field_type,
             "is_default": is_default,
-            "options": [{"name": n, "id": i} for n, i in options],
+            "options": options,
         }

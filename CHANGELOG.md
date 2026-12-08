@@ -29,6 +29,14 @@ called out explicitly under **Changed** or **Removed**.
   `steps add|edit|remove` and `update --dry-run`. The CLI never changes the
   model itself.
 
+- **Kizen now writes the workflow editor's layout on automation filter
+  rules,** so the CLI no longer sends its own. In the editor, Kizen's layout
+  shows `stage` and `owner` rules, the stage-time ops and a sample of rules
+  on every other field type, including kinds the CLI never laid out. The dry
+  run no longer warns about rules without a layout. Integer `>=` and decimal `<`
+  rules send their value as a number again. `automations update` keeps the
+  layout of a rule the spec leaves as it is.
+
 ### Fixed
 
 - **Automations with an AI step or a plugin step can be shown, diffed,
