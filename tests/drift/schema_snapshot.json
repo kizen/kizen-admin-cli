@@ -1,7 +1,7 @@
 {
   "_meta": {
     "base_url": "https://app.go.kizen.com",
-    "captured": "2026-11-25",
+    "captured": "2026-12-08",
     "contracts_tracked": 79,
     "how_to_refresh": "KIZEN_DRIFT_PROFILE=<profile> KIZEN_DRIFT_UPDATE_SNAPSHOT=1 uv run pytest -m drift",
     "info": {
@@ -1078,12 +1078,11 @@
         "merge_field_validation": "MergeFieldValidationEnum{error_if_required,default_to_unknown,blank}",
         "model_name": "string",
         "output_format": "any?",
-        "prompt": "string"
+        "prompt": "string?"
       },
       "required": [
         "destinations",
-        "model_name",
-        "prompt"
+        "model_name"
       ],
       "surface": "automations",
       "type": "object"
@@ -1549,6 +1548,7 @@
         "trigger_field_updated": "WriteTriggerFieldUpdatedRequest?",
         "trigger_form_submitted": "WriteTriggerFormSubmittedRequest?",
         "trigger_interaction_occurred": "WriteTriggerInteractionOccurredRequest?",
+        "trigger_mcp_tool": "TriggerMCPToolRequest?",
         "trigger_new_entity_created": "WriteTriggerEntityCreatedRequest?",
         "trigger_on_or_around_date": "WriteTriggerOnOrAroundDateRequest?",
         "trigger_schedule": "TriggerScheduleRequest?",

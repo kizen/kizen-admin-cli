@@ -54,6 +54,9 @@ def live() -> Iterator[SimpleNamespace]:
         put = mock.put(f"{FAKE_BASE_URL}{detail_path}").respond(
             json={**raw, "revision": 3}
         )
+        patch = mock.patch(f"{FAKE_BASE_URL}{detail_path}").respond(
+            json={**raw, "revision": 3}
+        )
         detail.mock(
             side_effect=lambda request: httpx.Response(
                 200, json={**raw, "revision": 3} if put.called else raw
@@ -67,6 +70,7 @@ def live() -> Iterator[SimpleNamespace]:
             raw=raw,
             detail=detail,
             put=put,
+            patch=patch,
             move=move,
             # The read every patch makes, then the PUT and its re-read. An
             # extra detail GET before the PUT means last_revision was dropped
@@ -432,37 +436,59 @@ def test_steps_edit_without_the_stop_block_leaves_it_alone(live, tmp_path) -> No
 # ---------------------------------------------------------------------------
 
 
-def test_activate_puts_active_with_the_read_revision(live) -> None:
+def test_activate_patches_active_with_the_read_revision(live) -> None:
     result = _invoke("activate", API_NAME, "--yes")
 
     assert result.exit_code == 0, result.output
-    assert live.calls() == live.read + live.read + live.write  # preview, then apply
-    body = request_json(live.put)
-    assert body["active"] is True
-    assert body["last_revision"] == 2
-    assert "folder_id" not in body
+    detail_path = f"{AUTO_PATH}/{live.raw['id']}"
+    assert live.calls() == [
+        *live.read,  # preview
+        *live.read,  # apply
+        ("PATCH", detail_path),
+        ("GET", detail_path),
+    ]
+    assert request_json(live.patch) == {"active": True, "last_revision": 2}
     assert "done — active: False → True" in result.output
 
 
-def test_activate_puts_a_schedule_activity_automation() -> None:
-    raw = load_fixture("automations/schedule_activity_target_variable.raw.json")
-    with respx.mock(assert_all_mocked=True) as mock:
-        mock_automation_lookup(raw, mock)
-        put = mock.put(f"{FAKE_BASE_URL}{AUTO_PATH}/{raw['id']}").respond(json=raw)
+@pytest.mark.parametrize("verb, active", [("activate", True), ("deactivate", False)])
+def test_activate_and_deactivate_never_build_the_automation_payload(
+    monkeypatch, verb, active
+) -> None:
+    """A step the CLI can't translate doesn't block them: only
+    `{active, last_revision}` is sent."""
+    import kizen_builder.translate as translate
 
-        result = _invoke("activate", raw["api_name"], "--yes")
+    def no_payload(raw):
+        raise AssertionError("built the automation payload")
+
+    monkeypatch.setattr(translate, "live_to_payload", no_payload)
+    raw = load_fixture("automations/plugin_code_steps.raw.json")
+    raw["active"] = not active
+    raw["steps"][1]["action_plugin_code_step"]["new_setting"] = "on"
+    with respx.mock(assert_all_mocked=True, assert_all_called=False) as mock:
+        mock_automation_lookup(raw, mock)
+        path = f"{FAKE_BASE_URL}{AUTO_PATH}/{raw['id']}"
+        put = mock.put(path).respond(json=raw)
+        patch = mock.patch(path).respond(json=raw)
+
+        result = _invoke(verb, raw["api_name"], "--yes")
 
     assert result.exit_code == 0, result.output
-    body = request_json(put)
-    assert body["active"] is True
-    assert "schedule_activity" in {s["type"] for s in body["steps"]}
+    assert not put.called
+    assert request_json(patch) == {
+        "active": active,
+        "last_revision": raw["revision"],
+    }
 
 
-def test_activate_dry_run_makes_no_put(live) -> None:
+def test_activate_dry_run_shows_the_patch_and_sends_nothing(live) -> None:
     result = _invoke("activate", API_NAME, "--dry-run")
 
     assert result.exit_code == 0, result.output
+    assert 'PATCH {"active": true, "last_revision": 2}' in result.output
     assert not live.put.called
+    assert not live.patch.called
 
 
 def test_deactivate_an_inactive_automation_is_a_no_op(live) -> None:
@@ -470,6 +496,7 @@ def test_deactivate_an_inactive_automation_is_a_no_op(live) -> None:
 
     assert result.exit_code == 0, result.output
     assert not live.put.called
+    assert not live.patch.called
 
 
 def _move_body(live: SimpleNamespace, folder: dict[str, str]) -> dict[str, Any]:

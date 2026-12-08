@@ -1563,7 +1563,8 @@ _AI_STEP_ITEMS = (
     "deprecated one. `gemini/…` and `openai/…` models need the prefix; Claude "
     "models are bare. Leave `business_plugin_app_id` out: the CLI fills it, "
     "so the step reads back like one saved in the UI (confirmed live "
-    "2026-10-30).",
+    "2026-10-30). A deprecated model is refused at plan time, and `diff` "
+    "warns.",
     "**`merge_field_validation: default_to_unknown`** puts the fixed text "
     '"Unknown" in place of a blank merge field; `error_if_required`, a new '
     "step's default, fails the step instead (confirmed live against the "

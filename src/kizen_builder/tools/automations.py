@@ -192,7 +192,7 @@ def roundtrip_automation(api_name: str, execute: bool = False) -> dict[str, Any]
             "validation_problems": problems,
             "payload": payload,
             "executed": False,
-            **_inactive_target_warnings(payload, listing),
+            **_live_warnings(client, before, payload, listing),
         }
         if not execute or problems:
             return result
@@ -227,15 +227,34 @@ def _fetch_with_listing(
     return auto_api.get_automation(client, match["id"]), listing
 
 
-def _inactive_target_warnings(
-    payload: dict[str, Any], listing: list[dict[str, Any]]
+def _live_warnings(
+    client: KizenClient,
+    raw: dict[str, Any],
+    payload: dict[str, Any],
+    listing: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """`{"warnings": [...]}` when a start_automation target is inactive, which
-    makes Kizen refuse a PUT of the automation as it stands; else `{}`."""
+    """`{"warnings": [...]}` when a start_automation target is inactive or a
+    step runs on a deprecated model, either of which makes Kizen refuse a PUT
+    of the automation as it stands; else `{}`."""
     from kizen_builder.tools.planners.automations import inactive_start_targets
 
-    warnings = inactive_start_targets(payload.get("steps") or [], listing)
+    warnings = [
+        *inactive_start_targets(payload.get("steps") or [], listing),
+        *_deprecated_model_warnings(client, raw, payload),
+    ]
     return {"warnings": warnings} if warnings else {}
+
+
+def _deprecated_model_warnings(
+    client: KizenClient, raw: dict[str, Any], payload: dict[str, Any]
+) -> list[str]:
+    from kizen_builder.translate import deprecated_model_warnings
+
+    return deprecated_model_warnings(
+        raw,
+        payload.get("steps") or [],
+        lambda: auto_api.llm_model_rows(auto_api.get_metadata(client)),
+    )
 
 
 class UntranslatedAutomation(Exception):
@@ -257,15 +276,15 @@ def show_automation(api_name: str) -> dict[str, Any]:
     config = load_env_config()
     with KizenClient(config) as client:
         raw, listing = _fetch_with_listing(client, api_name)
-    try:
-        payload = live_to_payload(raw)
-    except Exception as e:  # any translator failure: the read still works
-        summary = summarize_automation(raw, config.name)
-        raise UntranslatedAutomation(str(e) or type(e).__name__, summary) from e
-    warnings = [
-        *_inactive_target_warnings(payload, listing).get("warnings", []),
-        *exit_loop_dead_end_warnings(payload["steps"]),
-    ]
+        try:
+            payload = live_to_payload(raw)
+        except Exception as e:  # any translator failure: the read still works
+            summary = summarize_automation(raw, config.name)
+            raise UntranslatedAutomation(str(e) or type(e).__name__, summary) from e
+        warnings = [
+            *_live_warnings(client, raw, payload, listing).get("warnings", []),
+            *exit_loop_dead_end_warnings(payload["steps"]),
+        ]
     return {
         "env": config.name,
         "api_name": api_name,
@@ -310,7 +329,10 @@ def patch_steps(
         report = mutate(payload, before)
         resolve_exit_loop_targets(payload["steps"])
         problems = validate_payload(payload)
-        warnings = exit_loop_dead_end_warnings(payload["steps"])
+        warnings = [
+            *exit_loop_dead_end_warnings(payload["steps"]),
+            *_deprecated_model_warnings(client, before, payload),
+        ]
         result: dict[str, Any] = {
             "env": config.name,
             "api_name": api_name,
@@ -343,57 +365,74 @@ def patch_steps(
     return result
 
 
-def _patch_field(api_name: str, mutate: Any, execute: bool = False) -> dict[str, Any]:
-    """A lighter sibling of `patch_steps` for flipping one top-level field
-    (``active``) without requiring a full AutomationDef spec.
+def _patch_field(
+    api_name: str, field: str, value: Any, execute: bool = False
+) -> dict[str, Any]:
+    """Set one top-level field with ``PATCH {field, last_revision}``.
 
-    Same GET -> mutate -> PUT loop, but skips step-graph validation (the
-    step graph itself isn't touched) and reports a before/after value pair
-    instead of a full semantic diff.
+    The steps aren't read into a payload or sent, so a step the CLI can't
+    translate doesn't block it. Reports a before/after value pair and the
+    PATCH body.
     """
-    from kizen_builder.translate import live_to_payload
-
     config = load_env_config()
     with KizenClient(config) as client:
         before, listing = _fetch_with_listing(client, api_name)
-        payload = live_to_payload(before)
-        field, value_before, value_after = mutate(payload)
+        body = {field: value, "last_revision": before.get("revision")}
+        warnings = (
+            _inactive_start_targets_in_raw(before, listing)
+            if field == "active" and value
+            else []
+        )
         result: dict[str, Any] = {
             "env": config.name,
             "api_name": api_name,
             "id": before["id"],
             "revision_before": before.get("revision"),
             "field": field,
-            "before": value_before,
-            "after": value_after,
-            "no_op": value_before == value_after,
+            "before": before.get(field),
+            "after": value,
+            "no_op": before.get(field) == value,
+            "body": body,
             "executed": False,
-            **_inactive_target_warnings(payload, listing),
+            **({"warnings": warnings} if warnings else {}),
         }
         if not execute:
             return result
-        auto_api.update_automation(
-            client,
-            before["id"],
-            payload,
-            last_revision=payload.get("last_revision"),
-        )
+        auto_api.patch_automation(client, before["id"], body)
         after = auto_api.get_automation(client, before["id"])
-        _reconcile_notify_member_message_links(client, after)
         result["executed"] = True
         result["revision_after"] = after.get("revision")
     return result
 
 
+def _inactive_start_targets_in_raw(
+    raw: dict[str, Any], listing: list[dict[str, Any]]
+) -> list[str]:
+    """Kizen accepts a PATCH that activates an automation whose
+    start_automation target is inactive (confirmed live 2026-12-08), so
+    `activate` warns. Read from the raw GET: the steps aren't translated."""
+    from kizen_builder.translate import synthesize_step_keys
+
+    by_id = {a.get("id"): a for a in listing}
+    keys = synthesize_step_keys(raw)
+    out = []
+    for step in raw.get("steps") or []:
+        block = step.get("action_start_automation") or {}
+        for ref in block.get("automations") or []:
+            target = by_id.get(ref.get("id"))
+            if target is None or target.get("active"):
+                continue
+            name = target.get("api_name")
+            out.append(
+                f"step '{keys[step['id']]}': start_automation target '{name}' is "
+                f"inactive. Run kizen automations activate {name} first."
+            )
+    return out
+
+
 def set_active(api_name: str, active: bool, execute: bool = False) -> dict[str, Any]:
     """Flip an automation's `active` flag without re-authoring its full spec."""
-
-    def mutate(payload: dict[str, Any]) -> tuple[str, Any, Any]:
-        before = payload.get("active", False)
-        payload["active"] = active
-        return "active", before, active
-
-    return _patch_field(api_name, mutate, execute)
+    return _patch_field(api_name, "active", active, execute)
 
 
 def move_to_folder(

@@ -1051,7 +1051,7 @@
 │ *    api_name      <str>  Automation api_name. [required]                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --limit   -n      <int>  Max runs to return (max 100). [default: 25]                             │
+│ --limit   -n      <int>  Max runs to return (0 for all). [default: 25]                           │
 │ --output  -o      <str>  Output format: table (default), json, or csv.                           │
 │ --json                   Alias for --output json.                                                │
 │ --help                   Show this message and exit.                                             │
@@ -3899,7 +3899,7 @@
 │                               (e.g. --fields ticker_symbol,purchase_price). Must be api_names,   │
 │                               not display labels or field UUIDs; an unrecognized name is         │
 │                               rejected before any request is sent.                               │
-│ --limit        -n      <int>  Max records to return. [default: 100]                              │
+│ --limit        -n      <int>  Max records to return (0 for all). [default: 100]                  │
 │ --output       -o      <str>  Output format: table (default), json, or csv.                      │
 │ --json                        Alias for --output json.                                           │
 │ --help                        Show this message and exit.                                        │
@@ -4244,7 +4244,7 @@
 │ *    account      <str>  Service account name, api_name or UUID. [required]                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --limit   -n      <int>  Max events to return. [default: 25]                                     │
+│ --limit   -n      <int>  Max events to return (0 for all). [default: 25]                         │
 │ --output  -o      <str>  Output format: table (default), json, or csv.                           │
 │ --json                   Alias for --output json.                                                │
 │ --help                   Show this message and exit.                                             │
@@ -5279,7 +5279,7 @@
 │ *    name      <str>  Name or email fragment to search for. [required]                           │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --limit   -n      <int>  Max results to return. [default: 10]                                    │
+│ --limit   -n      <int>  Max results to return (0 for all). [default: 10]                        │
 │ --output  -o      <str>  Output format: table (default), json, or csv.                           │
 │ --json                   Alias for --output json.                                                │
 │ --help                   Show this message and exit.                                             │

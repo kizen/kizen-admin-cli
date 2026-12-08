@@ -157,6 +157,8 @@ def _run_field_patch(
         )
         before, after = _before_after(preview)
         console.print(f"  {preview['field']}: {before} → {after}")
+        if "body" in preview:
+            console.print(f"  PATCH {out.inline_json(preview['body'])}", markup=False)
         if preview["no_op"]:
             console.print("[yellow]no-op — already at the target value[/yellow]")
 

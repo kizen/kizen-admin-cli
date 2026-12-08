@@ -29,7 +29,7 @@ from kizen_builder.tools.planners.automations import (
     plan_update_automation,
 )
 from kizen_builder.tools.plans import PlanError
-from kizen_builder.translate import _NoLookupContext
+from kizen_builder.translate import _NoLookupContext, synthesize_step_keys
 from tests import builder_keys
 from tests.conftest import FIXTURES, fake_get_automation, load_fixture
 
@@ -1178,6 +1178,7 @@ def test_llm_decision_fallback_is_never_sent():
             "prompt": "Is this urgent?",
             "fallback_model_name": "openai/gpt-5.4-mini",
             "fallback_business_plugin_app": app,
+            "is_model_deprecated": False,
         }
     )
     assert block == {"model_name": "kizen/pro", "prompt": "Is this urgent?"}
@@ -1328,15 +1329,16 @@ _KIZEN_AI = "145fa07b-ffe0-49cb-89af-8f126a0a2f13"
 _OPEN_AI = "a004c895-b827-4432-8b70-b7f6ade0cb84"
 
 
-def _serve_llm_catalog(monkeypatch, drop=(), **plugin_app_ids):
-    """Serve the captured LLM catalog, minus the providers in ``drop`` and
-    with each named provider's plugin_app id replaced (None drops its
+def _serve_llm_catalog(monkeypatch, drop=(), deprecated=None, **plugin_app_ids):
+    """Serve the captured LLM catalog, minus the providers in ``drop``, with
+    each model in ``deprecated`` flagged and given that suggested_replacement,
+    and with each named provider's plugin_app id replaced (None drops its
     plugin_app). Returns the GET log."""
     import copy
 
     from kizen_builder.api import automations as api
 
-    meta = copy.deepcopy(load_fixture("automations/llm_metadata.json"))
+    meta = copy.deepcopy(_llm_catalog(deprecated or {}))
     details = meta["llm"]["provider_model_details"]
     details[:] = [d for d in details if d["provider_name"] not in drop]
     for provider, bpa_id in plugin_app_ids.items():
@@ -1486,6 +1488,95 @@ def test_a_plan_without_llm_steps_reads_no_catalog(patch_live_lookups, monkeypat
         }
     )
     assert gets == []
+
+
+def _llm_catalog(deprecated: dict) -> dict:
+    """The captured LLM catalog with each model in ``deprecated`` flagged and
+    given that suggested_replacement."""
+    meta = copy.deepcopy(load_fixture("automations/llm_metadata.json"))
+    for provider in meta["llm"]["provider_model_details"]:
+        for model in provider["models"]:
+            if model["model_value"] in deprecated:
+                model["is_deprecated"] = True
+                model["suggested_replacement"] = deprecated[model["model_value"]]
+    return meta
+
+
+@pytest.mark.parametrize(
+    "replacement, fix",
+    [
+        ("kizen/lite", "Use kizen/lite instead."),
+        (None, "Pick a current model from kizen automations llm-models."),
+    ],
+)
+def test_a_deprecated_model_is_refused_and_names_its_replacement(
+    patch_live_lookups, monkeypatch, replacement, fix
+):
+    from kizen_builder.tools.automations import build_wire_step, normalize_step_patch
+
+    _serve_llm_catalog(monkeypatch, deprecated={"kizen/pro": replacement})
+    message = (
+        "kizen/pro is deprecated, and Kizen refuses to save a step that uses it. " + fix
+    )
+    with pytest.raises(PlanError) as e:
+        _build(_llm_spec({}))
+    assert str(e.value) == f"step 'llm0': {message}"
+    decision = {
+        "type": "llm_decision",
+        "llm_decision": {"model_name": "kizen/pro", "prompt": "Hi"},
+    }
+    with pytest.raises(PlanError, match=re.escape(message)):
+        build_wire_step(
+            {"step_type": "condition", "step_condition": decision},
+            _LIVE_PAYLOAD,
+            "patients",
+        )
+    with pytest.raises(PlanError, match=re.escape(message)):
+        normalize_step_patch(
+            {"action_call_llm": {"model_name": "kizen/pro", "prompt": "Hi"}},
+            "edited",
+            "call_llm",
+            _LIVE_PAYLOAD,
+            "patients",
+        )
+
+
+def test_diff_warns_on_a_deprecated_model_once(live_extraction_automation, monkeypatch):
+    """The live step reads deprecated too, but the catalog's message, which
+    names the replacement, is the only one."""
+    _serve_llm_catalog(monkeypatch, deprecated={"kizen/lite": "kizen/pro"})
+    extract = next(s for s in live_extraction_automation["steps"] if s["order"] == 1)
+    extract["action_file_content_extraction"]["is_model_deprecated"] = True
+    spec = _extraction_update_spec(live_extraction_automation)
+    with pytest.raises(PlanError, match="kizen/lite is deprecated"):
+        plan_update_automation(spec)
+    assert diff_automation(spec)["warnings"] == [
+        "step 'extract': kizen/lite is deprecated, and Kizen refuses to save a "
+        "step that uses it. Use kizen/pro instead."
+    ]
+
+
+_LIVE_DEPRECATED_WARNING = (
+    "step 'extract' uses kizen/lite, which Kizen has deprecated. Kizen refuses "
+    "to save a step on a deprecated model, so change its model_name "
+    "(kizen automations llm-models lists the current ones)."
+)
+
+
+def test_update_and_diff_warn_on_a_live_step_left_on_a_deprecated_model(
+    live_extraction_automation,
+):
+    """The catalog doesn't flag the model, so only the live read says so."""
+    extract = next(s for s in live_extraction_automation["steps"] if s["order"] == 1)
+    extract["action_file_content_extraction"]["is_model_deprecated"] = True
+    spec = _extraction_update_spec(live_extraction_automation)
+    (op,) = plan_update_automation(spec).operations
+    assert op.preview["warnings"] == [_LIVE_DEPRECATED_WARNING]
+    assert diff_automation(spec)["warnings"] == [_LIVE_DEPRECATED_WARNING]
+    replaced = _extraction_update_spec(
+        live_extraction_automation, extract={"model_name": "kizen/pro"}
+    )
+    assert "warnings" not in diff_automation(replaced)
 
 
 def test_steps_add_and_edit_fill_the_kizen_ai_app(patch_live_lookups):
@@ -3341,12 +3432,11 @@ def test_translate_carries_a_pinned_plugin_step(pinned_plugin_live):
     }
 
 
-@pytest.mark.parametrize("verb", ["activate", "edit_other_step"])
-def test_put_rebuilds_plugin_steps_through_the_builder(monkeypatch, verb):
-    """`activate`/`deactivate` and every `steps` verb re-PUT the plugin steps
-    they don't touch. Until 2026-10-14 those went through `_generic_block`,
-    which kept expanded read objects; the server tolerated it then (checked
-    live), but the PUT now carries the same blocks a spec would build."""
+def test_put_rebuilds_plugin_steps_through_the_builder(monkeypatch):
+    """Every `steps` verb re-PUTs the plugin steps it doesn't touch. Until
+    2026-10-14 those went through `_generic_block`, which kept expanded read
+    objects; the server tolerated it then (checked live), but the PUT now
+    carries the same blocks a spec would build."""
     from kizen_builder.api import automations as auto_api
     from kizen_builder.tools import automations as auto_tools
     from kizen_builder.tools.planners.automations import _step_plugin_code_step
@@ -3365,15 +3455,12 @@ def test_put_rebuilds_plugin_steps_through_the_builder(monkeypatch, verb):
         return {}
 
     monkeypatch.setattr(auto_api, "update_automation", fake_update_automation)
-    if verb == "activate":
-        auto_tools.set_active(raw["api_name"], True, execute=True)
-    else:
 
-        def mutate(payload: dict, _raw: dict) -> dict:
-            payload["steps"][0]["user_description"] = "edited"
-            return {}
+    def mutate(payload: dict, _raw: dict) -> dict:
+        payload["steps"][0]["user_description"] = "edited"
+        return {}
 
-        auto_tools.patch_steps(raw["api_name"], mutate, execute=True)
+    auto_tools.patch_steps(raw["api_name"], mutate, execute=True)
 
     sent = {s["id"]: s for s in captured["steps"]}
     plugin_steps = [s for s in raw["steps"] if s["step_type"] == "plugin_code_step"]
@@ -7203,13 +7290,26 @@ def test_create_related_entity_field_values_is_a_plan_error(patch_live_lookups):
             {"model_name": "kizen/pro", "prompt": "Hi"},
             "fallback_model_name",
         ),
+        (
+            "call_llm",
+            {"model_name": "kizen/pro", "prompt": "Hi"},
+            "is_model_deprecated",
+        ),
+        (
+            "plugin_code_step",
+            {
+                "plugin_app_api_name": "example_plugin",
+                "action_step_api_name": "convert_to_pdf",
+            },
+            "automation_action_config",
+        ),
     ],
 )
 def test_a_spec_setting_a_release_key_is_refused(
     patch_live_lookups, step_type, block, key
 ):
-    """Read but never sent (API-only, kept by Kizen), so a spec or `steps
-    edit` that sets one would change nothing."""
+    """Read but never sent (API-only and kept by Kizen, or read-only), so a
+    spec or `steps edit` that sets one would change nothing."""
     from kizen_builder.tools.automations import normalize_step_patch
 
     block = {**block, key: "update_if_blank"}
@@ -9187,8 +9287,9 @@ def test_a_bad_schedule_activity_delay_type_400_lists_the_valid_values():
 
 
 def test_read_back_verbs_warn_about_an_inactive_start_target():
-    """`show`, `roundtrip` and `activate`/`deactivate` don't refuse: Kizen
-    400s the PUT, so they say why before it is sent."""
+    """`show` and `roundtrip` don't refuse: Kizen 400s the PUT, so they say
+    why before it is sent. `activate` warns too, because Kizen accepts its
+    PATCH; `deactivate` doesn't."""
     import respx
 
     from kizen_builder.tools import automations as auto_tools
@@ -9197,6 +9298,7 @@ def test_read_back_verbs_warn_about_an_inactive_start_target():
     raw = load_fixture("automations/branching_test.raw.json")
     start = next(s for s in raw["steps"] if s.get("action_start_automation"))
     target = start["action_start_automation"]["automations"][0]["id"]
+    start_key = synthesize_step_keys(raw)[start["id"]]
     rows = [
         {"id": raw["id"], "api_name": raw["api_name"], "active": True},
         {"id": target, "api_name": "the_target", "active": False},
@@ -9207,11 +9309,92 @@ def test_read_back_verbs_warn_about_an_inactive_start_target():
         results = [
             auto_tools.show_automation(raw["api_name"]),
             auto_tools.roundtrip_automation(raw["api_name"]),
-            auto_tools.set_active(raw["api_name"], False),
+            auto_tools.set_active(raw["api_name"], True),
         ]
+        deactivate = auto_tools.set_active(raw["api_name"], False)
     for result in results:
         [warning] = result["warnings"]
         assert "start_automation target 'the_target' is inactive." in warning
+    assert results[-1]["warnings"] == [
+        f"step '{start_key}': start_automation target 'the_target' is inactive. "
+        "Run kizen automations activate the_target first."
+    ]
+    assert "warnings" not in deactivate
+
+
+def test_read_back_verbs_warn_about_a_step_on_a_deprecated_model():
+    """`show`, `roundtrip` and the `steps` verbs name the catalog's suggested
+    replacement; a `steps edit` that changes the model clears the warning."""
+    import respx
+
+    from kizen_builder.tools import automations as auto_tools
+    from tests.conftest import AUTOMATIONS_URL
+
+    raw = load_fixture("automations/llm_comparison.raw.json")
+    llm = next(s for s in raw["steps"] if s["step_type"] == "call_llm")
+    llm["action_call_llm"].update(model_name="kizen/pro", is_model_deprecated=True)
+    rows = [{"id": raw["id"], "api_name": raw["api_name"], "active": True}]
+
+    def change_model(payload, _raw):
+        step = next(s for s in payload["steps"] if s["id"] == llm["id"])
+        step["action_call_llm"]["model_name"] = "kizen/lite"
+
+    with respx.mock() as router:
+        router.get(AUTOMATIONS_URL).respond(json={"results": rows, "next": None})
+        router.get(f"{AUTOMATIONS_URL}/metadata").respond(
+            json=_llm_catalog({"kizen/pro": "kizen/lite"})
+        )
+        router.get(f"{AUTOMATIONS_URL}/{raw['id']}").respond(json=raw)
+        results = [
+            auto_tools.show_automation(raw["api_name"]),
+            auto_tools.roundtrip_automation(raw["api_name"]),
+            auto_tools.patch_steps(raw["api_name"], lambda payload, raw: None),
+        ]
+        edited = auto_tools.patch_steps(raw["api_name"], change_model)
+    key = next(s["key"] for s in results[0]["payload"]["steps"] if s["id"] == llm["id"])
+    for result in results:
+        assert result["warnings"] == [
+            f"step '{key}' uses kizen/pro, which Kizen has deprecated. Kizen "
+            "refuses to save a step on a deprecated model, so change its "
+            "model_name to kizen/lite."
+        ]
+    assert "warnings" not in edited
+
+
+def test_a_live_llm_decision_on_a_deprecated_model_warns():
+    from kizen_builder.translate import deprecated_model_warnings
+
+    decision = {"type": "llm_decision", "llm_decision": {"model_name": "kizen/pro"}}
+    raw = {"steps": [{"id": "c", "step_type": "condition",
+                      "step_condition": copy.deepcopy(decision)}]}  # fmt: skip
+    raw["steps"][0]["step_condition"]["llm_decision"]["is_model_deprecated"] = True
+    steps = [{"id": "c", "key": "decide", "type": "condition",
+              "step_condition": decision}]  # fmt: skip
+    rows = [{"model_value": "kizen/pro", "suggested_replacement": None}]
+    assert deprecated_model_warnings(raw, steps, lambda: rows) == [
+        "step 'decide' uses kizen/pro, which Kizen has deprecated. Kizen refuses "
+        "to save a step on a deprecated model, so change its model_name "
+        "(kizen automations llm-models lists the current ones)."
+    ]
+    assert deprecated_model_warnings(raw, steps, lambda: rows, skip={"decide"}) == []
+
+
+def test_a_live_step_on_a_current_model_reads_no_catalog():
+    from kizen_builder.translate import deprecated_model_warnings, live_to_payload
+
+    raw = load_fixture("automations/llm_comparison.raw.json")
+    for step in raw["steps"]:
+        block = step.get("action_call_llm") or step.get(
+            "action_file_content_extraction"
+        )
+        if block:
+            block["is_model_deprecated"] = False
+    payload = live_to_payload(raw)
+
+    def no_catalog():
+        raise AssertionError("read the catalog")
+
+    assert deprecated_model_warnings(raw, payload["steps"], no_catalog) == []
 
 
 def test_live_build_reports_every_step_it_cannot_build(patch_live_lookups, monkeypatch):

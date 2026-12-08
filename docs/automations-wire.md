@@ -54,8 +54,8 @@ Why a translator is mandatory rather than nice-to-have:
   exception within them: an extra key whose value is a dict or list is
   dropped, not forwarded.
 - **So is a key a live read carries that the builder doesn't model.** Every
-  verb that reads an automation back, whether to write it (`activate`,
-  `deactivate`, `steps add|edit|remove`, `roundtrip --execute`) or to
+  verb that reads an automation back, whether to write it
+  (`steps add|edit|remove`, `roundtrip --execute`) or to
   show or diff it (`show`, `steps get`, `diff`), stops with an error naming
   the automation, the step or trigger and the key, before any PUT.
   Only a non-empty value counts, and the same limits apply: keys inside
@@ -66,12 +66,19 @@ Why a translator is mandatory rather than nice-to-have:
   live 2026-10-16). The AI steps' fallback model and `output_format` are
   never sent either, nor Create Related Record's owner and stage resolution
   and `new_entity_fields`: Kizen keeps them when a PUT leaves them out
-  (confirmed live 2026-11-25). A whole non-empty `step_*`/`action_*` block
-  the CLI doesn't read for that step's type stops the same verbs, forwarding
-  types included.
+  (confirmed live 2026-11-25). The AI steps' and `llm_decision`'s
+  `is_model_deprecated` and a plugin step's `automation_action_config` (the
+  install's manifest entry for that step) are read-only and never sent; a
+  sent `is_model_deprecated` is ignored (confirmed live 2026-12-08). A whole
+  non-empty `step_*`/`action_*` block the CLI doesn't read for that step's
+  type stops the same verbs, forwarding types included.
 
 Also: **automation updates need PUT, not PATCH.** PATCH refuses step/trigger
 changes, and PUT requires the current `revision` as `last_revision`.
+`activate` and `deactivate` send only `PATCH {active, last_revision}`, so they
+never read the steps into a payload and no step can block them; without
+`last_revision` the PATCH 400s "Agentic Workflow is not up to date"
+(confirmed live 2026-12-08).
 
 ## Previewing an update before you send it
 
@@ -286,8 +293,8 @@ half of each is on its card, `kizen automations step-types show <type>`.
 - **`schedule_activity.target_variable`.** A read expands it to `{id, name,
   data_type, …}`, and `steps get` prints the name again. A step that binds no
   variable reads `target_variable: null` with `overwrite`. A PUT that leaves
-  either key out resets it to `null`/`overwrite`; `steps edit`, `activate`
-  and the other read-back verbs send both from the live read. Confirmed live
+  either key out resets it to `null`/`overwrite`; `steps edit` and the
+  other read-back verbs send both from the live read. Confirmed live
   2026-10-30. The `schedule` values are those in `GET /api/docs/schema` on
   2026-10-30.
 - **A goal's `trigger_activity_logged.scheduled_activity_variable`.** The
@@ -539,7 +546,7 @@ rule.
 | Loops nest at most three levels, over a different array from every loop around them (Kizen's builder rule; the API accepts six levels and a repeated array) | `_builder_loop_problems` | 2026-10-27 |
 | An `exit_loop` sits in a loop body and targets a loop around it; `loop_to_exit` goes out as the loop's key, a matched step's read-back id is turned back into the key, and an update whose target loop has no spec step by `id` is refused; steps hung under one warn | `exit_loop_problems`, `resolve_exit_loop_targets`, `exit_loop_dead_end_warnings` | 2026-11-11 |
 | `diff` ignores `is_array_item_variable` and `source_array_variable`, which the server adds to an item variable, and reads a null key in a variable definition as absent | `_DERIVED_VARIABLE_KEYS` | 2026-10-27 |
-| `show`, `diff`, `roundtrip`, `activate` and `deactivate` warn, not refuse, about an inactive `start_automation` target, because Kizen also refuses a PUT of an automation whose target was deactivated later | `inactive_start_targets` | 2026-10-30 |
+| `show`, `diff` and `roundtrip` warn, not refuse, about an inactive `start_automation` target, because Kizen also refuses a PUT of an automation whose target was deactivated later. `activate` warns too: its PATCH is accepted, so the automation goes live with the target still off | `inactive_start_targets`, `_inactive_start_targets_in_raw` | 2026-10-30, 2026-12-08 |
 | What an update keeps: `active`, `folder`, `skip_non_working_days` (a PUT without it turns a live `true` off), webhook auth; on a step whose `id` matches, `description`, `user_description`, `should_skip_execution`, `continue_with_branch` (with a kept skip), `action_on_failure`, `error_notification_severity_level`; on a trigger, `description`, `user_description`, `should_skip_execution`; per type, `schedule_activity` `target_variable`/`variable_field_resolution`, LLM `merge_field_validation`/`is_advanced` (a condition's `llm_decision.merge_field_validation`), `call_llm`'s MCP pair, `max_sequential_turns`, `tool_failure_policy`, a stop's `action`/`notify`, `update_variable`'s `value_resolution`, an `exit_loop`'s target, `create_related_entity`'s resolution, and a `field_updated` trigger's match modes, a goal's `activity_logged` `scheduled_activity_variable` (goal triggers pair by `id`, else by a kind unique in the goal) | `_KEPT_STEP_KEYS`, `_KEPT_TRIGGER_KEYS`, `_KEPT_BLOCK_KEYS`, `_carry_omitted_step_keys`, `_kept_trigger_settings`, `_carry_webhook_auth` | 2026-10-30 |
 | A step or trigger without `id` gets a fresh one, orphaning its run history | `_carry_omitted_step_keys` (kept only by `id`) | 2026-08-10 |
 
@@ -553,9 +560,9 @@ needs them. Each keeps its date here.
   `never`, `delay` and `specific_datetime`. Confirmed live 2026-10-14.
 - **Branch lanes.** A lane of a `branch` step can be a `branch` step itself,
   merged or not, and a `branch` can follow a merge.
-- **`plugin_code_step` round-trips.** `activate`, `deactivate`, `steps` edits
-  to other steps and `roundtrip --execute` keep a plugin step's inputs,
-  outputs and secrets intact. Confirmed live 2026-10-14.
+- **`plugin_code_step` round-trips.** `steps` edits to other steps and
+  `roundtrip --execute` keep a plugin step's inputs, outputs and secrets
+  intact. Confirmed live 2026-10-14.
 - **LLM destination defaults.** `is_required` defaults to `false` and
   `confidence_threshold` (extraction only) to `0.7`.
 - **`merge_field_validation` UI labels**, confirmed live against the builder
