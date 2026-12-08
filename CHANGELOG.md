@@ -30,6 +30,14 @@ called out explicitly under **Changed** or **Removed**.
   A new `variable_value` clause tests a variable against a value or a record
   variable's field, so these rules no longer need the raw wire form.
 
+- **Automation filters can test a record variable's field.** In a
+  condition, `search_records` or `find_single_record` step,
+  `{"record_variable": "account", "field": "status", "op": "=", "value":
+  "Active"}` tests the record held in a variable. The value can also be a
+  variable or another record variable's field. `variable_value` clauses take
+  `within_past`, `within_future`, `not_within_past` and `not_within_future`
+  on date and date-time variables.
+
 ### Changed
 
 - **`automations activate` and `deactivate` send only the `active` flag**
@@ -46,14 +54,14 @@ called out explicitly under **Changed** or **Removed**.
   model itself.
 
 - **Kizen now writes the workflow editor's layout on automation filter
-  rules,** so the CLI no longer sends its own, except on a variable compared
-  to a record variable's field, which Kizen leaves without one. In the
-  editor, Kizen's layout shows `stage` and `owner` rules, the stage-time ops
-  and a sample of rules on every other field type, including kinds the CLI
-  never laid out. The dry run warns only about a raw rule of that one kind
-  without a layout. Integer `>=` and decimal `<` rules send their value as a
-  number again. `automations update` keeps the layout of a rule the spec
-  leaves as it is.
+  rules,** so the CLI no longer sends its own, except on the few rules Kizen
+  lays out wrong or not at all, such as a variable compared to a record
+  variable's field. In the editor, Kizen's layout shows `stage` and `owner`
+  rules, the stage-time ops and a sample of rules on every other field type,
+  including kinds the CLI never laid out. The dry run warns only about a raw
+  rule compared to a record variable's field without a layout. Integer `>=`
+  and decimal `<` rules send their value as a number again. `automations
+  update` keeps the layout of a rule the spec leaves as it is.
 
 ### Fixed
 

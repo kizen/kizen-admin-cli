@@ -46,6 +46,15 @@ automation steps).
   and the condition's `order` and `parent_step_id` renumbered. The automation
   was renamed. `test_filter_specs.py` compiles both the relative-date rules
   and the Record Variable Field rule (its layout included) to these rules.
+- `automations/condition_record_variable_rules.raw.json` — a condition step
+  built in Kizen's builder 2026-12-08 with six rules joined by OR: a record
+  variable's Name Equals a static value, its integer Less Than another record
+  variable's integer, its text Equals a string variable, its date Within Past
+  7 days, a date variable Within Past 7 days and a date-time variable Not
+  Within Future 12 hours. Read back unchanged, with the variables' object and
+  fields renamed to `projects` (`summary`, `score`, `due`) and the automation
+  renamed. `test_filter_specs.py` compiles each rule's spec form to these
+  rules, with the layout where the CLI writes one.
 - `records/`, `executions/`, `team/` — tool-level `--json` output.
   Exceptions: `executions/detail_form_submission.json` and
   `executions/history_form_submission.json` are hand-authored to the OpenAPI

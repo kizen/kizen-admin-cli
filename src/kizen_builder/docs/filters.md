@@ -9,7 +9,7 @@ filter bugs:
 
 | layer | what it is | where you write it |
 |---|---|---|
-| **The DSL** | `{"all"\|"any": [{field, op, value}]}` (or `variable` in place of `value`, below) — friendly, field api_names, option *labels* | `--filter` / `--filter-file`, and `filter_config` in a spec file |
+| **The DSL** | `{"all"\|"any": [{field, op, value}]}` (or `variable` in place of `value`, below; `record_variable` for a record variable's field) — friendly, field api_names, option *labels* | `--filter` / `--filter-file`, and `filter_config` in a spec file |
 | **The wire** | `{"and", "query": [...], "invalid"}` — query groups, `"custom"::<uuid>` field refs, option UUIDs | what Kizen stores; what you get back from a read |
 
 The CLI resolves the DSL to the wire form against live schema at plan time.
@@ -38,8 +38,9 @@ re-run through the DSL.
 ```
 
 - Top level is `{"all": [...]}` (AND) or `{"any": [...]}` (OR).
-- `field` is the **bare field api_name**. Option labels are resolved to UUIDs
-  against the target object for you.
+- `field` is the **bare field api_name** on the filtered object, or on a
+  record variable's object with `record_variable` (automations only, below).
+  Option labels are resolved to UUIDs against that object for you.
 - **Ops are per field type.** Dropdown/status use `is_any_of`/`not_any_of`,
   numbers use `>=`/`between`, text uses `contains`/`starts_with`. There is
   **no `in` and no `gte`**. Run `kizen filters ops [<field_type>]` for the
@@ -243,6 +244,23 @@ the record in a record variable, as `"<variable>.<field>"`):
 | number | `<` (`less_than`), `<=` (`less_than_or_equal_to`), `>` (`more_than`), `>=` (`more_than_or_equal_to`) |
 | date, date-time | `<` (`earlier_than`), `<=` (`earlier_than_or_on`), `>` (`later_than`), `>=` (`later_than_or_on`) |
 
+A date or date-time variable also takes the relative date ops, with `days`
+or `hours` as on a field (Relative dates, above). `hours` needs a date-time
+variable: on a date variable it matches nothing, with no error, so the CLI
+refuses it (confirmed live 2026-12-08).
+
+```json
+{ "all": [{ "variable_value": "due_date", "op": "within_past", "days": 7 }] }
+```
+
+The wire is `"rhs_value": {unit, anchor: "now", offset, direction}`,
+`"rhs_value_type": "static"` and `condition` `between` or `!between`. Kizen's
+layout for it is wrong (none at all on `!between`), so the CLI writes the one
+the editor saves, ending `["interval_value", "7"], ["interval", "days"]`. A
+date variable 3 days back was within the past 7 days and one 10 days back
+wasn't; a date-time variable 5 hours ahead was within the next 12 hours, and
+not within the next 2 (confirmed live 2026-12-08).
+
 A read shows the static rule like this:
 
 ```json
@@ -324,8 +342,9 @@ automation variable instead of a literal. In the DSL, name the variable:
   field. Kizen writes the rule's layout when it's saved.
 - For a dropdown, the array can hold option names or option UUIDs: a test
   run on 2026-10-14 matched with each. The other field types were not run.
-- Every other filter surface rejects `"variable"`, `"variable_value"` and
-  `"record_variable_field"`: records search, filter groups and dashlets.
+- Every other filter surface rejects `"variable"`, `"variable_value"`,
+  `"record_variable"` and `"record_variable_field"`: records search, filter
+  groups and dashlets.
 
 Which variables the UI offers for each field type (confirmed live
 2026-10-14; email 2026-10-30):
@@ -367,6 +386,73 @@ object:
   earlier record and false on the same day. `search_records` by name and
   `find_single_record` by date each found the one matching record
   (confirmed live 2026-12-08).
+
+## Filtering on a record variable's field (condition, search_records and find_single_record steps)
+
+The editor's "Record Variable Fields" rule tests a field of the record held
+in a record variable (a single entity variable), not the filtered record.
+In the DSL, add `record_variable` to a field condition:
+
+```json
+{ "any": [
+    { "record_variable": "account", "field": "status", "op": "=", "value": "Active" },
+    { "record_variable": "account", "field": "renewal_date", "op": "within_past", "days": 7 },
+    { "record_variable": "account", "field": "owner_email", "op": "=", "variable": "wanted" },
+    { "record_variable": "account", "field": "seats", "op": "<", "record_variable_field": "parent.seats" }
+] }
+```
+
+- `field` is an api_name or UUID on the record variable's object, and every
+  op that field type takes works, with option names resolved as usual. The
+  value is a `value`, a `variable` or a `record_variable_field`, with the
+  same rules as on a field (above). The stage field and its ops are refused.
+- The record variable must be declared in the automation and hold one
+  record. If it's empty when the rule runs, the step fails with "Entity
+  variable '<name>' has no value." and the run pauses (confirmed live
+  2026-12-08).
+- In `search_records` and `find_single_record` the rule doesn't depend on
+  the searched record, so it matches every record or none.
+
+The wire rule (confirmed live 2026-12-08):
+
+```json
+{
+  "type": "variable",
+  "subtype": "entity_variable_field",
+  "entity_variable_name": "account",
+  "field": "status",
+  "condition": "=",
+  "value": "<option-uuid>"
+}
+```
+
+- `field` is the api_name, as the editor saves it. A default field's UUID
+  is refused ("is not a valid choice"); a custom field's bare UUID is taken,
+  and `"custom"::<uuid>` is refused.
+- A `variable` adds `"value_type": "variable"`, with the variable's name as
+  `value`. Another record variable's field adds `"value_type":
+  "entity_variable_field"`, with that variable's name as `value` and the
+  field's UUID as `entity_variable_field`.
+- Kizen writes its own layout for the rule: the filtered object in
+  `filter_type`, then `entity_variable` and a `field_id` lookup on the
+  record variable's object, then the field rules' tail. For a text field
+  `=` a static value or a variable, it equals the editor's (confirmed live
+  2026-12-08); other kinds haven't been compared with an editor save.
+- Kizen's layout is wrong in two cases, and the CLI writes the editor's
+  instead. On a relative date it writes the op and the raw `value` dict,
+  without the editor's `value_type`, `interval_value` and `interval`.
+  Against another record variable's field it writes the variable's name as
+  a static value; a raw rule of this kind sent without a layout gets a
+  planner warning.
+- In a `search_records` or `find_single_record` step, the CLI's layout names
+  the searched object in `filter_type`. That's only been run where the
+  searched object was the automation's own.
+
+Text, number, dropdown, checkbox, blank and date rules ran with the expected
+result, and so did relative dates in days and hours, a string variable, and
+another record variable's integer (`<` true, `>` false). A `search_records`
+rule found 2 records when true and 0 when false, and a `find_single_record`
+rule found the record (confirmed live 2026-12-08).
 
 ## Writing a condition step's filter, start to finish
 

@@ -18,8 +18,10 @@ client rides thread-local state so operator overloading (``==``, ``in``)
 works; pass ``client=`` explicitly in tests.
 
 Kizen writes the workflow editor's layout (``view_model``) on each
-automation rule saved without one, so only a variable compared to a record
-variable's field, which Kizen leaves without one, carries the CLI's.
+automation rule saved without one. The CLI writes its own only for the rules
+Kizen lays out wrong or not at all: a variable compared to a record
+variable's field, a relative date on a variable or on a record variable's
+field, and a record variable's field compared to another one's.
 
 Ported from the internal ``kznclient`` library (kizen/filtering.py) — the
 UI-parity tests in tests/test_*_parity.py are the captured spec for the
@@ -354,6 +356,28 @@ def _check_ui_supported(field, condition):
         )
 
 
+def _relative_value(op, days, hours):
+    """A relative date op's wire value, from exactly one of days or hours."""
+    given = {"days": days, "hours": hours}
+    given = {unit: n for unit, n in given.items() if n is not None}
+    if len(given) != 1:
+        raise ValueError(
+            f'op "{op}" takes exactly one of: {", ".join(_RELATIVE_DATE_UNITS)}'
+        )
+    ((unit, amount),) = given.items()
+    if not isinstance(amount, int) or isinstance(amount, bool) or amount < 1:
+        raise ValueError(
+            f'op "{op}": {unit} must be a whole number of 1 or more, '
+            f"got {json.dumps(amount, default=repr)}"
+        )
+    return {
+        "unit": unit,
+        "anchor": "now",
+        "offset": str(amount),
+        "direction": _RELATIVE_DATE_OPS[op][1],
+    }
+
+
 class FilterCondition:
     def __init__(
         self,
@@ -363,6 +387,7 @@ class FilterCondition:
         extra=None,
         variable=None,
         record_variable_field=None,
+        record_variable=None,
     ):
         self.field = field
         self.condition = condition
@@ -374,23 +399,70 @@ class FilterCondition:
         # {name, field, data_subtype, ...}: compare to this record
         # variable's field instead; `condition` is then the spec op.
         self.record_variable_field = record_variable_field
+        # {name, data_subtype, ...}: `field` is on this record variable's
+        # record, not the filtered one.
+        self.record_variable = record_variable
 
     def as_dict(self, parent=None):
         client = get_cx_client()
         obj_id = get_cx_obj_id()
+        rv = self.record_variable
+        no_stage = "the stage field can't be tested on a record variable"
+        if rv is not None:
+            if self.condition in _STAGE_OP_COMPARISONS:
+                raise VariableReferenceError(no_stage)
+            rv_obj = client.custom_object(rv["data_subtype"])
+            obj_id = rv_obj["id"]
         field = client.get_field(obj_id, self.field)
 
         if field is None:
+            if rv is not None:
+                raise VariableReferenceError(
+                    f"{rv_obj['name']} has no field '{self.field}'"
+                )
             raise ValueError(
                 f"Unknown field {self.field!r} on object {obj_id!r}. "
                 f"Use the field's api name (or its uuid)."
             )
+        if rv is not None and field["is_default"] and field["name"] == "stage":
+            raise VariableReferenceError(no_stage)
 
+        tail = None
         if self.variable is not None:
-            return self._variable_clause(field, client, obj_id)
-        if self.record_variable_field is not None:
-            return self._record_variable_field_clause(field, client)
+            clause = self._variable_clause(field, client, obj_id)
+        elif self.record_variable_field is not None:
+            clause, tail = self._record_variable_field_clause(field, client)
+        else:
+            clause = self._value_clause(field, client, obj_id)
+            if rv is not None and self.condition in _RELATIVE_DATE_OPS:
+                tail = _relative_tail(self.condition, clause["value"])
+        if rv is None:
+            return clause
+        rule = {
+            "type": "variable",
+            "subtype": "entity_variable_field",
+            "entity_variable_name": rv["name"],
+            # The api_name, as the editor saves it; a default field's UUID
+            # is refused (confirmed live 2026-12-08).
+            "field": field["name"],
+            **{
+                k: v for k, v in clause.items() if k not in ("type", "subtype", "field")
+            },
+        }
+        # Kizen lays out the other rules itself; its layout equals the
+        # editor's for a static value and a variable. It lays out a relative
+        # date and another record variable's field wrong (2026-12-08).
+        if tail is not None:
+            rule["view_model"] = [
+                _filter_type_entry(client, "entity_variable_field"),
+                ["entity_variable", _entity_variable(rv["name"], rv_obj)],
+                ["field_id", _field_ref(rv_obj, field)],
+                *tail,
+            ]
+        return rule
 
+    def _value_clause(self, field, client, obj_id):
+        """The clause for "<field> <op> <value>"."""
         _check_ui_supported(field, self.condition)
 
         field_type = field["field_type"]
@@ -595,34 +667,43 @@ class FilterCondition:
         }
 
     def _record_variable_field_clause(self, field, client):
-        """The clause for "<field> <op> Record Variable Field", less the
-        ``view_model`` Kizen writes when the rule is saved."""
+        """The clause for "<field> <op> Record Variable Field", and the tail
+        of the editor's layout for it on a record variable's field (UI
+        save, 2026-12-08). Kizen lays out a field rule's itself."""
         rvf = self.record_variable_field
-        condition, _ = _comparison(
+        condition, token = _comparison(
             _FIELD_COMPARISON_KINDS,
             field["field_type"],
             self.condition,
             f"field '{self.field}'",
             "a record variable field",
         )
-        _, rvf_field = _record_variable_field(client, rvf)
-        return {
+        rvf_obj, rvf_field = _record_variable_field(client, rvf)
+        clause = {
             **_field_head(field, self.field),
             "condition": condition,
             "value": rvf["name"],
             "value_type": "entity_variable_field",
             "entity_variable_field": rvf_field["id"],
         }
+        tail = [
+            ["condition", token],
+            ["value_type", "entity_variable_field"],
+            ["rhs_entity_variable", _entity_variable(rvf["name"], rvf_obj)],
+            ["rhs_entity_variable_field", _field_ref(rvf_obj, rvf_field)],
+        ]
+        return clause, tail
 
 
 class VariableValue:
     """A test of an automation variable ("Variable Value" in the editor)
-    against a static value or a record variable's field."""
+    against a static value, a record variable's field or a relative date."""
 
     def __init__(self, variable, op, value=None, record_variable_field=None):
         # {name, data_type, is_array[, data_subtype]}
         self.variable = variable
         self.op = op
+        # A relative op's value is {unit, anchor, offset, direction}.
         self.value = value
         self.record_variable_field = record_variable_field
 
@@ -630,6 +711,8 @@ class VariableValue:
         var = self.variable
         rvf = self.record_variable_field
         type_ = var["data_type"] + (" array" if var.get("is_array") else "")
+        if self.op in _RELATIVE_DATE_OPS:
+            return self._relative_clause(type_)
         condition, token = _comparison(
             _VARIABLE_COMPARISON_KINDS,
             type_,
@@ -655,35 +738,74 @@ class VariableValue:
             "entity_variable_field": rvf_field["id"],
             # Kizen writes no layout for this rule, so the CLI writes the
             # one the editor saves.
-            "view_model": _record_variable_layout(
-                client, var, token, rvf, rvf_obj, rvf_field
-            ),
+            "view_model": [
+                *_variable_layout_head(client, var),
+                ["condition", token],
+                ["value_type", "entity_variable_field"],
+                ["entity_variable", _entity_variable(rvf["name"], rvf_obj)],
+                ["entity_variable_field", _field_ref(rvf_obj, rvf_field)],
+            ],
+        }
+
+    def _relative_clause(self, type_):
+        name, op, value = self.variable["name"], self.op, self.value
+        if type_ not in ("date", "datetime"):
+            raise VariableReferenceError(
+                f"op \"{op}\" needs a date or date-time variable; '{name}' is {type_}"
+            )
+        if type_ == "date" and value["unit"] == "hours":
+            raise VariableReferenceError(
+                f"op \"{op}\" on variable '{name}' (date) takes days; hours needs "
+                "a date-time variable"
+            )
+        return {
+            "type": "variable",
+            "subtype": "automation_variable",
+            "lhs_variable_name": name,
+            "condition": _RELATIVE_DATE_OPS[op][0],
+            "rhs_value": value,
+            "rhs_value_type": "static",
+            # Kizen's layout for it is wrong, or missing on !between
+            # (2026-12-08), so the CLI writes the one the editor saves.
+            "view_model": [
+                *_variable_layout_head(get_cx_client(), self.variable),
+                *_relative_tail(op, value),
+            ],
         }
 
 
-def _record_variable_layout(client, var, token, rvf, rvf_obj, rvf_field):
-    """The editor's ``view_model`` for "Variable Value <op> Record Variable
-    Field", as the UI saved it 2026-12-08."""
+# The editor's layout (view_model) entries, as the UI saved them 2026-12-08.
+
+
+def _filter_type_entry(client, filter_type):
+    """The ``filter_type`` entry every layout opens with. Its vars name the
+    filtered object, even when the rule tests a record variable's field.
+    In a search step that's taken to be the searched object, unconfirmed
+    where it differs from the automation's."""
     obj_id = get_cx_obj_id()
     obj = client.custom_object(obj_id)
     tags = client.get_field("client_client", "tags")
     object_type = (
         "client_client" if obj.get("fetch_url") == "client" else obj.get("object_type")
     )
-    relation = rvf_field.get("relation") or {}
     return [
-        [
-            "filter_type",
-            {
-                "vars": [
-                    ["fields_settings_search", True],
-                    ["custom_object_id", obj_id],
-                    ["object_type", object_type],
-                    ["client_tag_field_id", tags["id"] if tags else None],
-                ],
-                "filter_type": "variable",
-            },
-        ],
+        "filter_type",
+        {
+            "vars": [
+                ["fields_settings_search", True],
+                ["custom_object_id", obj_id],
+                ["object_type", object_type],
+                ["client_tag_field_id", tags["id"] if tags else None],
+            ],
+            "filter_type": filter_type,
+        },
+    ]
+
+
+def _variable_layout_head(client, var):
+    """A "Variable Value" rule's layout up to its condition."""
+    return [
+        _filter_type_entry(client, "variable"),
         [
             "lhs_variable",
             {
@@ -692,45 +814,54 @@ def _record_variable_layout(client, var, token, rvf, rvf_obj, rvf_field):
                 "data_type": var["data_type"],
             },
         ],
-        ["condition", token],
-        ["value_type", "entity_variable_field"],
-        [
-            "entity_variable",
-            {
-                "name": rvf["name"],
-                "is_array": False,
-                "data_type": "entity",
-                "data_subtype": {
-                    "id": rvf_obj["id"],
-                    "name": rvf_obj["name"],
-                    "deleted": False,
-                    "description": rvf_obj.get("description"),
-                    "entity_name": rvf_obj.get("entity_name"),
-                    "object_name": rvf_obj.get("object_name"),
-                    "object_type": rvf_obj.get("object_type"),
-                },
+    ]
+
+
+def _entity_variable(name, obj):
+    """A single record variable on ``obj``, as a layout names it."""
+    return {
+        "name": name,
+        "is_array": False,
+        "data_type": "entity",
+        "data_subtype": {
+            "id": obj["id"],
+            "name": obj["name"],
+            "deleted": False,
+            "description": obj.get("description"),
+            "entity_name": obj.get("entity_name"),
+            "object_name": obj.get("object_name"),
+            "object_type": obj.get("object_type"),
+        },
+    }
+
+
+def _field_ref(obj, field):
+    """A record variable's field, as a layout looks it up."""
+    relation = field.get("relation") or {}
+    return {
+        # /custom-objects/ even on a pipeline, unlike a field rule's.
+        "url": f"/custom-objects/{obj['id']}/fields/{field['id']}",
+        "method": "GET",
+        "error_message": {"404": "The field has been deleted"},
+        "error_response": {
+            "name": field["name"],
+            # Captured only for fields with no relation ({}); a relationship
+            # field's keys are a guess.
+            "relation": {
+                k: relation[k] for k in ("fetch_url", "related_object") if k in relation
             },
-        ],
-        [
-            "entity_variable_field",
-            {
-                # /custom-objects/ even on a pipeline, unlike a field rule's.
-                "url": f"/custom-objects/{rvf_obj['id']}/fields/{rvf_field['id']}",
-                "method": "GET",
-                "error_message": {"404": "The field has been deleted"},
-                "error_response": {
-                    "name": rvf_field["name"],
-                    # Captured only for a text field ({}); a relationship
-                    # field's keys are a guess.
-                    "relation": {
-                        k: relation[k]
-                        for k in ("fetch_url", "related_object")
-                        if k in relation
-                    },
-                    "field_type": rvf_field["field_type"],
-                },
-            },
-        ],
+            "field_type": field["field_type"],
+        },
+    }
+
+
+def _relative_tail(op, value):
+    """A relative date rule's layout from its condition on."""
+    return [
+        ["condition", op],
+        ["value_type", "static"],
+        ["interval_value", value["offset"]],
+        ["interval", value["unit"]],
     ]
 
 
@@ -905,25 +1036,7 @@ class Field:
         return self._relative_date("not_within_future", days, hours)
 
     def _relative_date(self, op, days, hours):
-        given = {"days": days, "hours": hours}
-        given = {unit: n for unit, n in given.items() if n is not None}
-        if len(given) != 1:
-            raise ValueError(
-                f'op "{op}" takes exactly one of: {", ".join(_RELATIVE_DATE_UNITS)}'
-            )
-        ((unit, amount),) = given.items()
-        if not isinstance(amount, int) or isinstance(amount, bool) or amount < 1:
-            raise ValueError(
-                f'op "{op}": {unit} must be a whole number of 1 or more, '
-                f"got {json.dumps(amount, default=repr)}"
-            )
-        value = {
-            "unit": unit,
-            "anchor": "now",
-            "offset": str(amount),
-            "direction": _RELATIVE_DATE_OPS[op][1],
-        }
-        return FilterCondition(self.field_apiname, op, value)
+        return FilterCondition(self.field_apiname, op, _relative_value(op, days, hours))
 
     def is_any_of(self, *values):
         return FilterCondition(self.field_apiname, "is_any_of", values)
@@ -1780,6 +1893,10 @@ def as_custom_filters(expr):
 #    "<on|not_on|earlier_than|...>": "YYYY-MM-DD"}
 #   {"field": "<date or date-time field>", "op": "within_past"|"within_future"|
 #    "not_within_past"|"not_within_future", "days"|"hours": <int>}
+#   {"variable_value": "<date or date-time variable>", "op": "within_past"|...,
+#    "days"|"hours": <int>}
+#   {"record_variable": "<variable>", "field": ..., "op": ..., ...}: any
+#    field condition above, on the record in a record variable
 #
 # Field names, option labels, and tag names resolve to UUIDs exactly as in
 # the DSL (the spec compiles TO the DSL). Ops with no value (is_blank,
@@ -1787,7 +1904,9 @@ def as_custom_filters(expr):
 # "variable" (condition and search steps only) compares the field to
 # an automation variable instead of a literal, with the ops in _VARIABLE_OPS.
 # "record_variable_field" and "variable_value" (the same steps only) take
-# the ops in _COMPARISONS.
+# the ops in _COMPARISONS, and "variable_value" the relative date ops.
+# "record_variable" (the same steps only) moves the field to a record
+# variable's record.
 # ---------------------------------------------------------------------------
 
 _NO_VALUE_OPS = {
@@ -1929,8 +2048,8 @@ def from_spec(spec, variables=None):
 
     ``variables`` maps the automation's declared variable names to their
     ``{data_type, is_array[, data_subtype]}``. Only condition and
-    search steps pass it; without it a ``"variable"``,
-    ``"variable_value"`` or ``"record_variable_field"`` key is rejected."""
+    search steps pass it; without it a ``"variable"``, ``"variable_value"``,
+    ``"record_variable"`` or ``"record_variable_field"`` key is rejected."""
     if not isinstance(spec, dict):
         raise ValueError(
             f"filter spec must be a JSON object, got {type(spec).__name__}"
@@ -1953,6 +2072,7 @@ def from_spec(spec, variables=None):
         allowed = {
             "field",
             "op",
+            "record_variable",
             *_COMPARED_TO,
             *_OP_KEYS.get(op, ()),
         }
@@ -1960,40 +2080,55 @@ def from_spec(spec, variables=None):
         if unknown:
             raise ValueError(f"unknown keys in condition: {sorted(unknown)}")
         _one_compared_to(spec)
-        if op in _RELATIVE_DATE_OPS:
-            return _relative_date_condition(op, spec)
-        if "variable" in spec:
-            return _variable_condition(spec, variables)
-        if "record_variable_field" in spec:
+        record_variable = None
+        if "record_variable" in spec:
             _need_variables(variables)
-            return FilterCondition(
-                spec["field"],
-                op,
-                None,
-                record_variable_field=_record_variable(
-                    spec["record_variable_field"], variables
-                ),
+            record_variable = _single_record_variable(
+                spec["record_variable"], variables
             )
-        field = Field(spec["field"])
-        if op in _STAGE_OP_COMPARISONS:
-            return _stage_condition(field, op, spec)
-        if op in _NO_VALUE_OPS:
-            if "value" in spec:
-                raise ValueError(f'op "{op}" takes no "value"')
-            return _NO_VALUE_OPS[op](field)
-        if op in _SCALAR_OPS:
-            if "value" not in spec:
-                raise ValueError(f'op "{op}" requires a "value"')
-            return _SCALAR_OPS[op](field, spec["value"])
-        if op in _LIST_OPS:
-            if not isinstance(spec.get("value"), list):
-                raise ValueError(f'op "{op}" requires a list "value"')
-            return _LIST_OPS[op](field, spec["value"])
-        raise ValueError(f"unknown op {op!r}. Valid ops: {', '.join(VALID_SPEC_OPS)}")
+        condition = _field_condition(op, spec, variables)
+        condition.record_variable = record_variable
+        return condition
 
     raise ValueError(
         f'filter spec must contain "all", "any", or "field" (got keys: {sorted(spec)})'
     )
+
+
+def _field_condition(op, spec, variables):
+    if op in _RELATIVE_DATE_OPS:
+        _takes_no_compared_to(op, spec)
+        return getattr(Field(spec["field"]), op)(
+            days=spec.get("days"), hours=spec.get("hours")
+        )
+    if "variable" in spec:
+        return _variable_condition(spec, variables)
+    if "record_variable_field" in spec:
+        _need_variables(variables)
+        return FilterCondition(
+            spec["field"],
+            op,
+            None,
+            record_variable_field=_record_variable(
+                spec["record_variable_field"], variables
+            ),
+        )
+    field = Field(spec["field"])
+    if op in _STAGE_OP_COMPARISONS:
+        return _stage_condition(field, op, spec)
+    if op in _NO_VALUE_OPS:
+        if "value" in spec:
+            raise ValueError(f'op "{op}" takes no "value"')
+        return _NO_VALUE_OPS[op](field)
+    if op in _SCALAR_OPS:
+        if "value" not in spec:
+            raise ValueError(f'op "{op}" requires a "value"')
+        return _SCALAR_OPS[op](field, spec["value"])
+    if op in _LIST_OPS:
+        if not isinstance(spec.get("value"), list):
+            raise ValueError(f'op "{op}" requires a list "value"')
+        return _LIST_OPS[op](field, spec["value"])
+    raise ValueError(f"unknown op {op!r}. Valid ops: {', '.join(VALID_SPEC_OPS)}")
 
 
 def _stage_condition(field, op, spec):
@@ -2032,13 +2167,10 @@ def _stage_condition(field, op, spec):
     return getattr(field, op)(stage, **{key: amount})
 
 
-def _relative_date_condition(op, spec):
+def _takes_no_compared_to(op, spec):
     for key in _COMPARED_TO:
         if key in spec:
             raise ValueError(f'op "{op}" takes days or hours, not "{key}"')
-    return getattr(Field(spec["field"]), op)(
-        days=spec.get("days"), hours=spec.get("hours")
-    )
 
 
 def _is_yyyy_mm_dd(value):
@@ -2061,10 +2193,25 @@ def _one_compared_to(spec):
 def _need_variables(variables):
     if variables is None:
         raise ValueError(
-            '"variable", "variable_value" and "record_variable_field" use '
-            "automation variables and only work in a condition, search_records "
-            "or find_single_record step's filter_config"
+            '"variable", "variable_value", "record_variable" and '
+            '"record_variable_field" use automation variables and only work in '
+            "a condition, search_records or find_single_record step's "
+            "filter_config"
         )
+
+
+def _single_record_variable(name, variables):
+    """The declaration of record variable ``name``, with its ``name``."""
+    decl = variables.get(name) if isinstance(name, str) else None
+    if decl is None:
+        raise VariableReferenceError(
+            f"variable '{name}' isn't declared in this automation"
+        )
+    if decl.get("data_type") != "entity" or decl.get("is_array"):
+        raise VariableReferenceError(
+            f"variable '{name}' doesn't hold one record, so it has no fields to compare"
+        )
+    return {"name": name, **decl}
 
 
 def _record_variable(ref, variables):
@@ -2076,21 +2223,16 @@ def _record_variable(ref, variables):
             f"record_variable_field '{ref}' names a record variable and its "
             'field, as "<variable>.<field>"'
         )
-    decl = variables.get(name)
-    if decl is None:
-        raise VariableReferenceError(
-            f"variable '{name}' isn't declared in this automation"
-        )
-    if decl.get("data_type") != "entity" or decl.get("is_array"):
-        raise VariableReferenceError(
-            f"variable '{name}' doesn't hold one record, so it has no fields to compare"
-        )
-    return {"name": name, "field": field, **decl}
+    return {**_single_record_variable(name, variables), "field": field}
 
 
 def _variable_value_condition(spec, variables):
     _need_variables(variables)
-    unknown = set(spec) - {"variable_value", "op", "value", "record_variable_field"}
+    op = spec.get("op")
+    allowed = {"variable_value", "op", "value", "record_variable_field"}
+    if op in _RELATIVE_DATE_OPS:
+        allowed.update(_RELATIVE_DATE_UNITS)
+    unknown = set(spec) - allowed
     if unknown:
         raise ValueError(f"unknown keys in condition: {sorted(unknown)}")
     _one_compared_to(spec)
@@ -2100,6 +2242,10 @@ def _variable_value_condition(spec, variables):
             f"variable '{name}' isn't declared in this automation"
         )
     variable = {"name": name, **variables[name]}
+    if op in _RELATIVE_DATE_OPS:
+        _takes_no_compared_to(op, spec)
+        value = _relative_value(op, spec.get("days"), spec.get("hours"))
+        return VariableValue(variable, op, value)
     if "record_variable_field" in spec:
         rvf = _record_variable(spec["record_variable_field"], variables)
         return VariableValue(variable, spec.get("op"), record_variable_field=rvf)

@@ -616,6 +616,7 @@ _FILTER_NOTES = (
     "A clause on its own needs a group around it: "
     '{"all": [{"field": ..., "op": ..., "value": ...}]}.',
     "`field` is the bare api_name on the filtered object, not <object>.<field>. "
+    "With `record_variable`, it's on that record variable's object. "
     "`kizen filters ops` lists each op and the value it takes.",
     "A filter value takes no merge fields. To compare with a value from the "
     'record, copy it into a variable and put `"variable"` in place of `"value"`, '
@@ -721,6 +722,23 @@ _CONDITION = Guide(
             },
         ),
         Variant(
+            "record_variable_field_vs_static",
+            "Yes when a field of the record in a record variable equals a value.",
+            {
+                "type": "custom_filter",
+                "filter_config": {
+                    "all": [
+                        {
+                            "record_variable": "<record variable>",
+                            "field": "<field on its object>",
+                            "op": "=",
+                            "value": "<value>",
+                        }
+                    ]
+                },
+            },
+        ),
+        Variant(
             "in_group",
             "Yes when the record is in a saved filter group.",
             {"type": "in_group", "group_ids": ["<filter group uuid>"]},
@@ -763,12 +781,17 @@ _CONDITION = Guide(
         "field also takes a single employee variable). For a dropdown the "
         "array holds option names or option UUIDs.",
         "`variable_value` tests a string, number, date or date-time "
-        "variable against a `value` or a `record_variable_field`. A field "
+        "variable against a `value` or a `record_variable_field`, and a date "
+        "or date-time one with the relative date ops. A field "
         "also takes `record_variable_field` in place of `value`: "
         '"<record variable>.<field>", where the record variable holds one '
         "record. The ops are in `kizen docs show filters`, 'Variable-"
         "comparison clauses'; a blank check on a variable stays in the wire "
         "form.",
+        "`record_variable` on a field clause tests that field on the record "
+        "in a record variable, with any op and value the field takes "
+        "(`kizen docs show filters`, 'Filtering on a record variable's "
+        "field').",
     ),
     concepts=("filter", "variable", "field", "merge-fields"),
     doc="kizen docs show filters",

@@ -542,7 +542,19 @@ class FilterClause(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    field: str = Field(description="The field's api_name on the filtered object.")
+    field: str = Field(
+        description=(
+            "The field's api_name on the filtered object, or on "
+            "`record_variable`'s object."
+        )
+    )
+    record_variable: str | None = Field(
+        default=None,
+        description=(
+            "A record variable whose record holds `field`; condition, "
+            "search_records and find_single_record steps only."
+        ),
+    )
     op: FilterOp
     value: Any = Field(
         default=None,
@@ -628,13 +640,26 @@ class VariableValueClause(BaseModel):
     op: FilterOp = Field(
         description=(
             "=, !=, contains, not_contains, starts_with or ends_with on a "
-            "string; =, !=, <, <=, > or >= on a number or a date."
+            "string; =, !=, <, <=, > or >= on a number or a date; also "
+            "within_past, within_future, not_within_past and "
+            "not_within_future on a date, with `days` or `hours`."
         )
     )
     value: Any = Field(default=None, description="A string or number to compare to.")
     record_variable_field: str | None = Field(
         default=None,
         description='A record variable\'s field, as "<variable>.<field>".',
+    )
+    days: Any = Field(
+        default=None,
+        description="The relative-date ops: a whole number of days, 1 or more.",
+    )
+    hours: Any = Field(
+        default=None,
+        description=(
+            "The relative-date ops on a date-time variable: a whole number of "
+            "hours, 1 or more."
+        ),
     )
 
 

@@ -5191,6 +5191,67 @@ def test_a_raw_record_variable_field_rule_without_a_layout_warns(
     ]
 
 
+def test_condition_tests_a_record_variable_field(
+    patch_live_lookups, patients_filter_schema
+):
+    spec = _variable_spec(
+        {"record_variable": "patient", "field": "mrn", "op": "=", "value": "x"},
+        _record_variable("patient"),
+    )
+    payload = _build(spec)
+    (rule,) = payload["steps"][-1]["step_condition"]["filter_config"]["query"][0][
+        "filters"
+    ]
+    assert rule == {
+        "type": "variable",
+        "subtype": "entity_variable_field",
+        "entity_variable_name": "patient",
+        "field": "mrn",
+        "condition": "=",
+        "value": "x",
+    }
+    assert _unlaid_rule_warnings(payload) == []
+
+
+def test_record_variable_refusal_names_the_step(
+    patch_live_lookups, patients_filter_schema
+):
+    spec = _variable_spec(
+        {"record_variable": "patient", "field": "mrn", "op": "=", "value": "x"},
+        _init_variable("patient", "entity", is_array=True),
+    )
+    with pytest.raises(PlanError) as e:
+        _build(spec)
+    assert str(e.value) == (
+        "step 'check': variable 'patient' doesn't hold one record, so it has no "
+        "fields to compare"
+    )
+
+
+def test_a_raw_record_variable_rule_vs_another_without_a_layout_warns(
+    patch_live_lookups,
+):
+    rule = {
+        "type": "variable",
+        "subtype": "entity_variable_field",
+        "entity_variable_name": "rec_var",
+        "field": "score",
+        "condition": "<",
+        "value": "rec_b",
+        "value_type": "entity_variable_field",
+        "entity_variable_field": "<field uuid>",
+    }
+    static = {k: v for k, v in rule.items() if k != "value_type"}
+    spec = _condition_spec(
+        {"query": [{"filters": [rule, {**rule, "view_model": []}, static]}]}
+    )
+    assert _unlaid_rule_warnings(_build(spec)) == [
+        "step 'check': the rule on record variable 'rec_var' compares to another "
+        "record variable's field without the Kizen editor's layout. Kizen lays it "
+        "out as a static value, so the editor shows it wrong. It still runs."
+    ]
+
+
 def test_search_records_filter_variable_checked_against_the_declarations(
     patch_live_lookups, patients_filter_schema
 ):
