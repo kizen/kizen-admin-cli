@@ -20,6 +20,7 @@ from kizen_builder.cli._run_render import (
     history_duration,
     print_step_log,
     print_wait_outcome,
+    status_note,
     wait_exit_code,
 )
 from kizen_builder.cli._shared import (
@@ -335,7 +336,13 @@ def _get_json(
         "user_description": payload.get("user_description", ""),
         "skip_non_working_days": payload["skip_non_working_days"],
     }
-    for field in ("error_notification_email", "priority_rank"):
+    for field in (
+        "error_notification_email",
+        "priority_rank",
+        "trigger_throttle_seconds",
+        "concurrency_limit",
+        "concurrent_execution_behavior",
+    ):
         if payload.get(field) is not None:
             top[field] = payload[field]
     return _fit(
@@ -757,6 +764,14 @@ def _print_start_result(result: dict[str, Any]) -> None:
     overrides = result.get("variable_overrides") or []
     if exec_id:
         console.print(f"[green]started[/green]  execution_id={exec_id}")
+        # Kizen answers a start a concurrency limit holds back with the run
+        # already `blocked` or `cancelled`. After `--wait`, say so only while
+        # the run is still where the start left it.
+        execution = (result.get("raw") or {}).get("execution")
+        start_status = execution.get("status") if isinstance(execution, dict) else None
+        note = status_note(start_status, at_start=True)
+        if note and result.get("status", start_status) == start_status:
+            console.print(note)
         entity = result.get("client_id") or result.get("record_id")
         if entity:
             target = "client_id" if result.get("client_id") else "record_id"
@@ -863,9 +878,15 @@ class _RunStream:
 
         if time.monotonic() - self._last_line >= _HEARTBEAT_INTERVAL_S:
             elapsed = time.monotonic() - self._start
+            run_status = poll_summary.get("status")
+            phrase = (
+                "waiting for an earlier run"
+                if run_status == "blocked"
+                else f"still {run_status or 'unknown'}"
+            )
             console.print(
-                f"[dim]…still {poll_summary.get('status') or 'unknown'} — "
-                f"{elapsed:.0f}s elapsed, poll {poll_summary.get('polls')}[/dim]"
+                f"[dim]…{phrase} — {elapsed:.0f}s elapsed, "
+                f"poll {poll_summary.get('polls')}[/dim]"
             )
             self._last_line = time.monotonic()
 

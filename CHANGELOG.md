@@ -14,6 +14,14 @@ called out explicitly under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- **Concurrency settings in automation specs.** `concurrency_limit`,
+  `concurrent_execution_behavior` and `trigger_throttle_seconds` set Kizen's
+  Throttling and Concurrency settings, and an update keeps them when left
+  out. A run queued behind another shows as waiting instead of a bare
+  `blocked`.
+
 ### Changed
 
 - **`automations activate` and `deactivate` send only the `active` flag**
@@ -34,6 +42,9 @@ called out explicitly under **Changed** or **Removed**.
 - **Automations with an AI step or a plugin step can be shown, diffed,
   activated, deactivated, round-tripped and edited with `steps` again.** Since
   Kizen's 2026-12-07 release the CLI refused them.
+
+- **`runs view` no longer shows a `finished_at` for a run that hasn't
+  finished.**
 
 ## [0.8.0] — 2026-11-30
 

@@ -4163,6 +4163,189 @@ def test_plan_update_skip_non_working_days_keeps_live(ui_edited_live, spec_value
     assert op.payload["skip_non_working_days"] is sent
 
 
+_CONCURRENCY_KEYS = (
+    "trigger_throttle_seconds",
+    "concurrency_limit",
+    "concurrent_execution_behavior",
+)
+_QUEUE_ONE = {
+    "concurrency_limit": "only_one_active_per_record",
+    "concurrent_execution_behavior": "queue",
+}
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        {},
+        {"trigger_throttle_seconds": 0},
+        {"trigger_throttle_seconds": 172800},
+        {"concurrency_limit": "no_limit"},
+        _QUEUE_ONE,
+        {**_QUEUE_ONE, "concurrent_execution_behavior": "cancel"},
+    ],
+)
+def test_automation_def_accepts_concurrency_settings(keys):
+    auto = AutomationDef.model_validate({**_merged_condition_spec(), **keys})
+    assert {k: getattr(auto, k) for k in keys} == keys
+
+
+@pytest.mark.parametrize(
+    "keys, message",
+    [
+        (
+            {"concurrency_limit": "only_one_active_per_record"},
+            'concurrency_limit "only_one_active_per_record" needs '
+            'concurrent_execution_behavior: "queue" or "cancel".',
+        ),
+        (
+            {"concurrent_execution_behavior": "queue"},
+            "concurrent_execution_behavior works only with concurrency_limit "
+            '"only_one_active_per_record"; set both, or leave both out to keep '
+            "the live settings.",
+        ),
+        (
+            {
+                "concurrency_limit": "no_limit",
+                "concurrent_execution_behavior": "cancel",
+            },
+            "concurrent_execution_behavior works only with concurrency_limit "
+            '"only_one_active_per_record"; set both, or leave both out to keep '
+            "the live settings.",
+        ),
+    ],
+)
+def test_automation_def_refuses_a_half_concurrency_pair(keys, message):
+    """Kizen 400s the limit without a behaviour, and stores a behaviour sent
+    with no_limit as null (both confirmed live 2026-12-08)."""
+    spec = {**_merged_condition_spec(), **keys}
+    for context in (None, {"graph": False}):
+        with pytest.raises(ValueError, match=re.escape(message)):
+            AutomationDef.model_validate(spec, context=context)
+
+
+@pytest.mark.parametrize(
+    "keys", [{"trigger_throttle_seconds": -1}, {"trigger_throttle_seconds": 172801}]
+)
+def test_automation_def_refuses_a_throttle_out_of_range(keys):
+    with pytest.raises(ValueError, match="trigger_throttle_seconds"):
+        AutomationDef.model_validate({**_merged_condition_spec(), **keys})
+
+
+def test_create_payload_carries_concurrency_settings(patch_live_lookups):
+    spec = {**_merged_condition_spec(), **_QUEUE_ONE, "trigger_throttle_seconds": 0}
+    payload = _build(spec)
+    assert {k: payload[k] for k in _CONCURRENCY_KEYS} == {
+        **_QUEUE_ONE,
+        "trigger_throttle_seconds": 0,
+    }
+
+
+def test_create_payload_without_concurrency_settings_sends_none(patch_live_lookups):
+    """Kizen then stores 0.5 / no_limit / null (confirmed live 2026-12-08)."""
+    payload = _build(_merged_condition_spec())
+    assert not set(_CONCURRENCY_KEYS) & set(payload)
+
+
+def test_plan_update_omitted_concurrency_settings_keep_live(ui_edited_live):
+    ui_edited_live.update(_QUEUE_ONE, trigger_throttle_seconds=7.0)
+    (op,) = plan_update_automation(_bare_spec(ui_edited_live)).operations
+    assert {k: op.payload[k] for k in _CONCURRENCY_KEYS} == {
+        **_QUEUE_ONE,
+        "trigger_throttle_seconds": 7.0,
+    }
+
+
+def test_plan_update_leaves_out_a_null_live_behaviour(ui_edited_live):
+    """A null behaviour is never sent with only_one_active_per_record (a 400);
+    under no_limit it is simply not carried."""
+    ui_edited_live.update(
+        concurrency_limit="no_limit", concurrent_execution_behavior=None
+    )
+    (op,) = plan_update_automation(_bare_spec(ui_edited_live)).operations
+    assert op.payload["concurrency_limit"] == "no_limit"
+    assert "concurrent_execution_behavior" not in op.payload
+
+
+def test_plan_update_no_limit_drops_the_live_behaviour(ui_edited_live):
+    ui_edited_live.update(_QUEUE_ONE)
+    spec = {**_bare_spec(ui_edited_live), "concurrency_limit": "no_limit"}
+    (op,) = plan_update_automation(spec).operations
+    assert op.payload["concurrency_limit"] == "no_limit"
+    assert "concurrent_execution_behavior" not in op.payload
+
+
+def test_plan_update_spec_behaviour_wins_over_live(ui_edited_live):
+    ui_edited_live.update(_QUEUE_ONE)
+    spec = {
+        **_bare_spec(ui_edited_live),
+        **_QUEUE_ONE,
+        "concurrent_execution_behavior": "cancel",
+    }
+    (op,) = plan_update_automation(spec).operations
+    assert op.payload["concurrent_execution_behavior"] == "cancel"
+
+
+def _concurrency_diff(spec: dict) -> list[dict]:
+    diff = diff_automation(spec)["diff"]
+    return [d for d in diff if d["path"] in _CONCURRENCY_KEYS]
+
+
+def test_diff_setting_the_concurrency_pair_shows_two_changes(ui_edited_live):
+    ui_edited_live.update(
+        concurrency_limit="no_limit", concurrent_execution_behavior=None
+    )
+    spec = {**_bare_spec(ui_edited_live), **_QUEUE_ONE}
+    assert _concurrency_diff(spec) == [
+        {
+            "path": "concurrency_limit",
+            "before": "no_limit",
+            "after": "only_one_active_per_record",
+        },
+        {
+            "path": "concurrent_execution_behavior",
+            "before": "<absent>",
+            "after": "queue",
+        },
+    ]
+
+
+def test_diff_unchanged_concurrency_settings_show_nothing(ui_edited_live):
+    ui_edited_live.update(_QUEUE_ONE, trigger_throttle_seconds=0.0)
+    for spec in (
+        _bare_spec(ui_edited_live),
+        {**_bare_spec(ui_edited_live), **_QUEUE_ONE, "trigger_throttle_seconds": 0},
+    ):
+        assert _concurrency_diff(spec) == []
+
+
+def test_diff_no_limit_shows_the_behaviour_leaving(ui_edited_live):
+    ui_edited_live.update(_QUEUE_ONE)
+    spec = {**_bare_spec(ui_edited_live), "concurrency_limit": "no_limit"}
+    assert _concurrency_diff(spec) == [
+        {
+            "path": "concurrency_limit",
+            "before": "only_one_active_per_record",
+            "after": "no_limit",
+        },
+        {
+            "path": "concurrent_execution_behavior",
+            "before": "queue",
+            "after": "<absent>",
+        },
+    ]
+
+
+def test_patterns_doc_one_run_per_record_plans(patch_live_lookups):
+    """The fragment in "One run per record at a time" in
+    `kizen docs show automation-patterns`."""
+    doc = FIXTURES.parents[1] / "src/kizen_builder/docs/specs/automation-patterns.md"
+    section = doc.read_text().split("## One run per record at a time", 1)[1]
+    keys = json.loads(section.split("```json", 1)[1].split("```", 1)[0])
+    payload = _build({**_merged_condition_spec(), **keys})
+    assert {k: payload[k] for k in _CONCURRENCY_KEYS} == keys
+
+
 def test_diff_automation_omitted_ui_description_is_no_change(ui_edited_live):
     diff = diff_automation(_bare_spec(ui_edited_live))["diff"]
     kept = set(_KEPT_STEP_KEYS) | set(_KEPT_TRIGGER_KEYS)

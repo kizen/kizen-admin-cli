@@ -1442,7 +1442,8 @@
 │ --help                   Show this message and exit.                                             │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                                                     
- Where-used endpoint and what it reports: see `kizen docs show automation`                          
+ Reads `GET /api/references/automations/{id}` (UUID or api_name). What it reports: see `kizen docs  
+ show automation`                                                                                   
                                                                                                     
                                                                                                     
  Usage: business-variables [OPTIONS] COMMAND [ARGS]...                                              

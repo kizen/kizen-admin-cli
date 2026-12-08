@@ -397,6 +397,32 @@ def _get_branching(*args):
     return raw, result
 
 
+def test_automations_get_json_shows_concurrency_settings():
+    raw = load_fixture("automations/branching_test.raw.json")
+    raw.update(
+        trigger_throttle_seconds=0.0,
+        concurrency_limit="only_one_active_per_record",
+        concurrent_execution_behavior="queue",
+    )
+    with respx.mock:
+        mock_automation_lookup(raw)
+        result = runner.invoke(
+            cli.app, ["automations", "get", raw["api_name"], "--json"]
+        )
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    keys = list(data)
+    assert keys[keys.index("priority_rank") + 1 : keys.index("variables")] == [
+        "trigger_throttle_seconds",
+        "concurrency_limit",
+        "concurrent_execution_behavior",
+    ]
+    assert (data["concurrency_limit"], data["concurrent_execution_behavior"]) == (
+        "only_one_active_per_record",
+        "queue",
+    )
+
+
 def test_automations_get_leads_step_rows_with_the_step_key():
     raw, result = _get_branching()
     step_ids = [s["id"] for s in raw["steps"]]
@@ -421,6 +447,7 @@ def test_automations_get_json_carries_each_steps_config_block():
         "user_description",
         "skip_non_working_days",
         "priority_rank",
+        "trigger_throttle_seconds",
         "variables",
         "outline",
         "triggers",
@@ -1074,6 +1101,146 @@ def test_start_wait_heartbeats_during_a_gap_with_no_new_rows(monkeypatch):
     assert "poll 2" in result.stdout
 
 
+_QUEUED_LINE = (
+    "queued — waiting for an earlier run of this automation to finish "
+    "(concurrency limit)."
+)
+_CANCELLED_LINE = (
+    "cancelled — another run of this automation is already active "
+    "(concurrency limit: cancel), so this one didn't run."
+)
+
+
+def _start_answering(status):
+    return {**_START_RESULT, "raw": {"execution": {"id": "x", "status": status}}}
+
+
+@pytest.mark.parametrize(
+    "status, line",
+    [("blocked", _QUEUED_LINE), ("cancelled", _CANCELLED_LINE), ("active", None)],
+)
+def test_start_says_why_a_concurrency_limit_held_the_run(monkeypatch, status, line):
+    """Kizen answers the start with the run already `blocked` (queue) or
+    `cancelled` (cancel), confirmed live 2026-12-08."""
+    monkeypatch.setattr(
+        auto_tools, "start_automation", lambda *a, **k: _start_answering(status)
+    )
+    result = runner.invoke(
+        cli.app, ["automations", "start", "--yes", "flow", "-r", "r"]
+    )
+    assert result.exit_code == 0
+    lines = result.stdout.splitlines()
+    assert lines[0].startswith("started  execution_id=")
+    notes = [ln for ln in lines if "concurrency limit" in ln]
+    assert notes == ([line] if line else [])
+
+
+def test_start_tolerates_execution_as_a_bare_id(monkeypatch):
+    monkeypatch.setattr(
+        auto_tools,
+        "start_automation",
+        lambda *a, **k: {**_START_RESULT, "raw": {"execution": "x"}},
+    )
+    result = runner.invoke(
+        cli.app, ["automations", "start", "--yes", "flow", "-r", "r"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "concurrency limit" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "start_status, final_status, timed_out, notes, exit_code",
+    [
+        ("blocked", "blocked", True, [_QUEUED_LINE], 3),
+        ("blocked", "completed", False, [], 0),
+        ("cancelled", "cancelled", False, [_CANCELLED_LINE], 1),
+        ("active", "cancelled", False, [], 1),
+    ],
+)
+def test_start_wait_says_why_only_while_the_run_is_where_the_start_left_it(
+    monkeypatch, start_status, final_status, timed_out, notes, exit_code
+):
+    monkeypatch.setattr(
+        auto_tools, "start_automation", lambda *a, **k: _start_answering(start_status)
+    )
+    monkeypatch.setattr(
+        auto_tools,
+        "wait_for_execution",
+        lambda *a, **k: {"status": final_status, "timed_out": timed_out, "polls": 4},
+    )
+    result = runner.invoke(
+        cli.app,
+        [
+            "automations",
+            "start",
+            "--yes",
+            "flow",
+            "-r",
+            "r",
+            "--wait",
+            "--timeout",
+            "20",
+        ],
+    )
+    assert result.exit_code == exit_code
+    lines = result.stdout.splitlines()
+    assert [ln for ln in lines if ln.startswith(("queued", "cancelled"))] == notes
+    waiting = [ln for ln in lines if ln.startswith("still waiting")]
+    assert len(waiting) == (1 if timed_out else 0)
+    if timed_out:
+        assert waiting[0].startswith(
+            "still waiting for an earlier run of this automation to finish "
+            "(concurrency limit: queue) after 20s — this is not a failure. "
+            "Re-check with `kizen automations runs view "
+        )
+
+
+@respx.mock
+def test_start_wait_heartbeat_says_a_blocked_run_is_waiting(monkeypatch):
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    exec_id = _START_RESULT["execution_id"]
+    monkeypatch.setattr(
+        auto_tools, "start_automation", lambda *a, **k: _start_answering("blocked")
+    )
+    exec_base = f"{FAKE_BASE_URL}/api/automation2/automation-execution"
+    respx.get(f"{exec_base}/{exec_id}").mock(
+        side_effect=[
+            httpx.Response(200, json=_wait_raw(exec_id, "blocked")),
+            httpx.Response(200, json=_wait_raw(exec_id, "blocked")),
+            httpx.Response(200, json=_wait_raw(exec_id, "completed")),
+        ]
+    )
+    respx.get(f"{exec_base}/{exec_id}/history").mock(
+        return_value=httpx.Response(200, json=[])
+    )
+    clock = {"t": 0.0}
+
+    def fake_monotonic():
+        clock["t"] += 20.0
+        return clock["t"]
+
+    monkeypatch.setattr(time, "monotonic", fake_monotonic)
+    result = runner.invoke(
+        cli.app,
+        [
+            "automations",
+            "start",
+            "--yes",
+            "flow",
+            "-r",
+            "rec-1",
+            "--wait",
+            "--timeout",
+            "0",
+            "--poll-interval",
+            "1",
+        ],
+    )
+    assert result.exit_code == 0
+    assert "…waiting for an earlier run — " in result.stdout
+    assert "still blocked" not in result.stdout
+
+
 @respx.mock
 def test_start_wait_without_show_logs_never_prints_detailed_log(monkeypatch):
     """--wait without --show-logs streams the step-status line but never a
@@ -1428,6 +1595,7 @@ def test_runs_view_wait_rejects_non_positive_poll_interval(monkeypatch, poll_int
         ("paused_by_automation", False, 3),
         ("paused_by_failure", False, 3),
         ("active", True, 3),
+        ("blocked", True, 3),
     ],
 )
 def test_runs_view_wait_exit_codes(monkeypatch, status, timed_out, expected_exit):
@@ -1479,6 +1647,26 @@ def test_runs_view_wait_timeout_message_avoids_failure_language(monkeypatch):
     assert "may still complete" in out
     assert f"kizen automations runs view {uuid}" in out
     assert "--timeout" in out
+
+
+@pytest.mark.parametrize("status", ["blocked", "active"])
+def test_runs_view_notes_a_queued_run(monkeypatch, status):
+    uuid = "2461cd64-c82c-406c-a6fd-f27e4918e31e"
+    monkeypatch.setattr(
+        auto_tools,
+        "get_execution",
+        lambda *a, **k: {
+            "execution_id": uuid,
+            "status": status,
+            "automation_api_name": "flow",
+            "record_id": None,
+            "started_at": "2026-12-08T09:01:17Z",
+            "finished_at": None,
+        },
+    )
+    result = runner.invoke(cli.app, ["automations", "runs", "view", uuid, "--no-steps"])
+    assert result.exit_code == 0
+    assert (_QUEUED_LINE in result.stdout) is (status == "blocked")
 
 
 def test_runs_view_wait_paused_names_resume(monkeypatch):
