@@ -618,7 +618,8 @@ _FILTER_NOTES = (
     "`field` is the bare api_name on the filtered object, not <object>.<field>. "
     "`kizen filters ops` lists each op and the value it takes.",
     "A filter value takes no merge fields. To compare with a value from the "
-    'record, copy it into a variable and put `"variable"` in place of `"value"`.',
+    'record, copy it into a variable and put `"variable"` in place of `"value"`, '
+    'or compare to a record variable\'s field with `"record_variable_field"`.',
 )
 
 _CONDITION = Guide(
@@ -688,29 +689,34 @@ _CONDITION = Guide(
         ),
         Variant(
             "variable_vs_static",
-            "Yes when a number variable is 5.5 or more. The DSL has no op for "
-            "this, so it is written in the wire form.",
+            "Yes when a number variable is 5.5 or more.",
             {
                 "type": "custom_filter",
                 "filter_config": {
-                    "and": True,
-                    "query": [
+                    "all": [
                         {
-                            "id": "query-0",
-                            "and": True,
-                            "filters": [
-                                {
-                                    "type": "variable",
-                                    "subtype": "automation_variable",
-                                    "lhs_variable_name": "<number variable>",
-                                    "condition": ">=",
-                                    "rhs_value": "5.5",
-                                    "rhs_value_type": "static",
-                                }
-                            ],
+                            "variable_value": "<number variable>",
+                            "op": ">=",
+                            "value": 5.5,
                         }
-                    ],
-                    "invalid": False,
+                    ]
+                },
+            },
+        ),
+        Variant(
+            "variable_vs_record_variable_field",
+            "Yes when a string variable equals a field of the record in a "
+            "record variable.",
+            {
+                "type": "custom_filter",
+                "filter_config": {
+                    "all": [
+                        {
+                            "variable_value": "<string variable>",
+                            "op": "=",
+                            "record_variable_field": "<record variable>.<field>",
+                        }
+                    ]
                 },
             },
         ),
@@ -756,9 +762,13 @@ _CONDITION = Guide(
         "or contains; the other field types take an array (a team-member "
         "field also takes a single employee variable). For a dropdown the "
         "array holds option names or option UUIDs.",
-        "variable_vs_static: the operator names and blank checks are in "
-        "`kizen docs show filters`, 'Variable-comparison clauses'. Kizen "
-        "writes the rule's view_model.",
+        "`variable_value` tests a string, number, date or date-time "
+        "variable against a `value` or a `record_variable_field`. A field "
+        "also takes `record_variable_field` in place of `value`: "
+        '"<record variable>.<field>", where the record variable holds one '
+        "record. The ops are in `kizen docs show filters`, 'Variable-"
+        "comparison clauses'; a blank check on a variable stays in the wire "
+        "form.",
     ),
     concepts=("filter", "variable", "field", "merge-fields"),
     doc="kizen docs show filters",

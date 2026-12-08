@@ -17,8 +17,9 @@ client that implements the small lookup surface of
 client rides thread-local state so operator overloading (``==``, ``in``)
 works; pass ``client=`` explicitly in tests.
 
-No rule carries the Kizen workflow editor's layout (``view_model``): Kizen
-writes it on each automation rule saved without one.
+Kizen writes the workflow editor's layout (``view_model``) on each
+automation rule saved without one, so only a variable compared to a record
+variable's field, which Kizen leaves without one, carries the CLI's.
 
 Ported from the internal ``kznclient`` library (kizen/filtering.py) — the
 UI-parity tests in tests/test_*_parity.py are the captured spec for the
@@ -248,9 +249,92 @@ _VARIABLE_KINDS = {
 _STRING_VARIABLE_FIELDS = {"text", "email"}
 
 
+# A variable ("variable_value") tested against a value, or a field or a
+# variable compared to a record variable's field ("record_variable_field"):
+# spec op -> (wire condition, the editor's token), by the kind of value
+# compared. Tokens are Kizen's own layout writer's (confirmed live 2026-12-08).
+_SHARED_COMPARISONS = {"=": ("=", "equals"), "!=": ("!=", "does_not_equal")}
+_COMPARISONS = {
+    "string": {
+        **_SHARED_COMPARISONS,
+        "contains": ("contains", "contains"),
+        "not_contains": ("!contains", "does_not_contain"),
+        "starts_with": ("starts_with", "starts_with"),
+        "ends_with": ("ends_with", "ends_with"),
+    },
+    "number": {
+        **_SHARED_COMPARISONS,
+        "<": ("<", "less_than"),
+        "<=": ("<=", "less_than_or_equal_to"),
+        ">": (">", "more_than"),
+        ">=": (">=", "more_than_or_equal_to"),
+    },
+    "date": {
+        **_SHARED_COMPARISONS,
+        "<": ("<", "earlier_than"),
+        "<=": ("<=", "earlier_than_or_on"),
+        ">": (">", "later_than"),
+        ">=": (">=", "later_than_or_on"),
+    },
+}
+_FIELD_COMPARISON_KINDS = {
+    "text": "string",
+    "email": "string",
+    "integer": "number",
+    "decimal": "number",
+    "money": "number",
+    "date": "date",
+    "datetime": "date",
+}
+_VARIABLE_COMPARISON_KINDS = {
+    "string": "string",
+    "number": "number",
+    "date": "date",
+    "datetime": "date",
+}
+
+
 class VariableReferenceError(ValueError):
-    """A filter spec's "variable" doesn't fit its field or the declarations.
-    The automation planner prefixes the step's key."""
+    """A filter spec's variable or record variable field doesn't fit its
+    field or the declarations. The automation planner prefixes the step's
+    key."""
+
+
+def _comparison(kinds, type_, op, subject, target):
+    """The (wire condition, token) for ``op`` on a ``type_`` subject, or
+    the refusal naming what works."""
+    ops = _COMPARISONS.get(kinds.get(type_))
+    if ops is None:
+        raise VariableReferenceError(
+            f"{subject} ({type_}) can't be compared to {target}. Types that "
+            f"can: {', '.join(sorted(kinds))}"
+        )
+    if op not in ops:
+        raise VariableReferenceError(
+            f"op '{op}' can't compare {subject} ({type_}) to {target}. Use one "
+            f"of: {', '.join(ops)}"
+        )
+    return ops[op]
+
+
+def _record_variable_field(client, rvf):
+    """The object and field a record variable field names."""
+    obj = client.custom_object(rvf["data_subtype"])
+    field = client.get_field(obj["id"], rvf["field"])
+    if field is None:
+        raise VariableReferenceError(f"{obj['name']} has no field '{rvf['field']}'")
+    return obj, field
+
+
+def _field_head(field, ref):
+    """A field rule's ``type``, ``subtype`` and ``field``."""
+    if field["is_default"]:
+        return {"type": "fields", "subtype": "non_custom", "field": ref}
+    return {
+        "type": "fields_v2",
+        "subtype": "custom",
+        "field": f'"custom"::{field["id"]}',
+    }
 
 
 def _check_ui_supported(field, condition):
@@ -271,7 +355,15 @@ def _check_ui_supported(field, condition):
 
 
 class FilterCondition:
-    def __init__(self, field, condition, value, extra=None, variable=None):
+    def __init__(
+        self,
+        field,
+        condition,
+        value,
+        extra=None,
+        variable=None,
+        record_variable_field=None,
+    ):
         self.field = field
         self.condition = condition
         self.value = value
@@ -279,6 +371,9 @@ class FilterCondition:
         # {name, data_type, is_array[, data_subtype]}: compare to this
         # automation variable instead of `value`.
         self.variable = variable
+        # {name, field, data_subtype, ...}: compare to this record
+        # variable's field instead; `condition` is then the spec op.
+        self.record_variable_field = record_variable_field
 
     def as_dict(self, parent=None):
         client = get_cx_client()
@@ -293,6 +388,8 @@ class FilterCondition:
 
         if self.variable is not None:
             return self._variable_clause(field, client, obj_id)
+        if self.record_variable_field is not None:
+            return self._record_variable_field_clause(field, client)
 
         _check_ui_supported(field, self.condition)
 
@@ -362,15 +459,6 @@ class FilterCondition:
                 "value": value,
                 **extra,
             }
-
-        if field["is_default"]:
-            field_identifier = self.field
-            type = "fields"
-            subtype = "non_custom"
-        else:
-            field_identifier = f'"custom"::{field["id"]}'
-            type = "fields_v2"
-            subtype = "custom"
 
         # --- field-type-specific condition/value handling -------------------
         if field_type in _MULTI_OPTION_TYPES:
@@ -443,9 +531,7 @@ class FilterCondition:
                 value = value in {"yes", True, "checked"}
 
         return {
-            "type": type,
-            "subtype": subtype,
-            "field": field_identifier,
+            **_field_head(field, self.field),
             "condition": condition,
             "value": value,
             **extra,
@@ -501,21 +587,151 @@ class FilterCondition:
         condition = self.condition
         if field_type in _MULTI_OPTION_TYPES:
             condition = _HAS_CONDITION_MAP.get(condition, condition)
-        if field["is_default"]:
-            clause = {"type": "fields", "subtype": "non_custom", "field": self.field}
-        else:
-            clause = {
-                "type": "fields_v2",
-                "subtype": "custom",
-                "field": f'"custom"::{field["id"]}',
-            }
-
         return {
-            **clause,
+            **_field_head(field, self.field),
             "condition": condition,
             "value": name,
             "value_type": "variable",
         }
+
+    def _record_variable_field_clause(self, field, client):
+        """The clause for "<field> <op> Record Variable Field", less the
+        ``view_model`` Kizen writes when the rule is saved."""
+        rvf = self.record_variable_field
+        condition, _ = _comparison(
+            _FIELD_COMPARISON_KINDS,
+            field["field_type"],
+            self.condition,
+            f"field '{self.field}'",
+            "a record variable field",
+        )
+        _, rvf_field = _record_variable_field(client, rvf)
+        return {
+            **_field_head(field, self.field),
+            "condition": condition,
+            "value": rvf["name"],
+            "value_type": "entity_variable_field",
+            "entity_variable_field": rvf_field["id"],
+        }
+
+
+class VariableValue:
+    """A test of an automation variable ("Variable Value" in the editor)
+    against a static value or a record variable's field."""
+
+    def __init__(self, variable, op, value=None, record_variable_field=None):
+        # {name, data_type, is_array[, data_subtype]}
+        self.variable = variable
+        self.op = op
+        self.value = value
+        self.record_variable_field = record_variable_field
+
+    def as_dict(self, parent=None):
+        var = self.variable
+        rvf = self.record_variable_field
+        type_ = var["data_type"] + (" array" if var.get("is_array") else "")
+        condition, token = _comparison(
+            _VARIABLE_COMPARISON_KINDS,
+            type_,
+            self.op,
+            f"variable '{var['name']}'",
+            "a record variable field" if rvf else "a value",
+        )
+        clause = {
+            "type": "variable",
+            "subtype": "automation_variable",
+            "lhs_variable_name": var["name"],
+            "condition": condition,
+        }
+        if rvf is None:
+            return {**clause, "rhs_value": str(self.value), "rhs_value_type": "static"}
+        client = get_cx_client()
+        rvf_obj, rvf_field = _record_variable_field(client, rvf)
+        return {
+            **clause,
+            "rhs_value": rvf["name"],
+            "rhs_value_type": "entity_variable_field",
+            "value_type": "entity_variable_field",
+            "entity_variable_field": rvf_field["id"],
+            # Kizen writes no layout for this rule, so the CLI writes the
+            # one the editor saves.
+            "view_model": _record_variable_layout(
+                client, var, token, rvf, rvf_obj, rvf_field
+            ),
+        }
+
+
+def _record_variable_layout(client, var, token, rvf, rvf_obj, rvf_field):
+    """The editor's ``view_model`` for "Variable Value <op> Record Variable
+    Field", as the UI saved it 2026-12-08."""
+    obj_id = get_cx_obj_id()
+    obj = client.custom_object(obj_id)
+    tags = client.get_field("client_client", "tags")
+    object_type = (
+        "client_client" if obj.get("fetch_url") == "client" else obj.get("object_type")
+    )
+    relation = rvf_field.get("relation") or {}
+    return [
+        [
+            "filter_type",
+            {
+                "vars": [
+                    ["fields_settings_search", True],
+                    ["custom_object_id", obj_id],
+                    ["object_type", object_type],
+                    ["client_tag_field_id", tags["id"] if tags else None],
+                ],
+                "filter_type": "variable",
+            },
+        ],
+        [
+            "lhs_variable",
+            {
+                "name": var["name"],
+                "is_array": bool(var.get("is_array")),
+                "data_type": var["data_type"],
+            },
+        ],
+        ["condition", token],
+        ["value_type", "entity_variable_field"],
+        [
+            "entity_variable",
+            {
+                "name": rvf["name"],
+                "is_array": False,
+                "data_type": "entity",
+                "data_subtype": {
+                    "id": rvf_obj["id"],
+                    "name": rvf_obj["name"],
+                    "deleted": False,
+                    "description": rvf_obj.get("description"),
+                    "entity_name": rvf_obj.get("entity_name"),
+                    "object_name": rvf_obj.get("object_name"),
+                    "object_type": rvf_obj.get("object_type"),
+                },
+            },
+        ],
+        [
+            "entity_variable_field",
+            {
+                # /custom-objects/ even on a pipeline, unlike a field rule's.
+                "url": f"/custom-objects/{rvf_obj['id']}/fields/{rvf_field['id']}",
+                "method": "GET",
+                "error_message": {"404": "The field has been deleted"},
+                "error_response": {
+                    "name": rvf_field["name"],
+                    # Captured only for a text field ({}); a relationship
+                    # field's keys are a guess.
+                    "relation": {
+                        k: relation[k]
+                        for k in ("fetch_url", "related_object")
+                        if k in relation
+                    },
+                    "field_type": rvf_field["field_type"],
+                },
+            },
+        ],
+    ]
 
 
 class All:
@@ -1554,6 +1770,10 @@ def as_custom_filters(expr):
 #   {"all": [<spec>, ...]}   AND group          {"any": [...]}   OR group
 #   {"field": "<api_name or uuid>", "op": "<op>", "value": <v>}
 #   {"field": "<api_name or uuid>", "op": "<op>", "variable": "<name>"}
+#   {"field": "<api_name or uuid>", "op": "<op>",
+#    "record_variable_field": "<variable>.<field>"}
+#   {"variable_value": "<name>", "op": "<op>",
+#    "value": <v> | "record_variable_field": "<variable>.<field>"}
 #   {"field": "stage", "op": "time_in_stage", "value": "<stage>",
 #    "more_than"|"less_than": <int>[, "units": "days"|"hours"|"weeks"]}
 #   {"field": "stage", "op": "entered_stage"|"left_stage", "value": "<stage>",
@@ -1566,6 +1786,8 @@ def as_custom_filters(expr):
 # is_me, ...) omit "value"; list ops (is_any_of, between, ...) take a list.
 # "variable" (condition and search steps only) compares the field to
 # an automation variable instead of a literal, with the ops in _VARIABLE_OPS.
+# "record_variable_field" and "variable_value" (the same steps only) take
+# the ops in _COMPARISONS.
 # ---------------------------------------------------------------------------
 
 _NO_VALUE_OPS = {
@@ -1609,7 +1831,9 @@ _STAGE_OP_COMPARISONS = {
     "entered_stage": tuple(Field._STAGE_COMPARISONS),
     "left_stage": tuple(Field._STAGE_COMPARISONS),
 }
-# Each op's keys beyond field, op, value and variable.
+# What a field is compared to: one of these keys.
+_COMPARED_TO = ("value", "variable", "record_variable_field")
+# Each op's keys beyond field, op and those.
 _OP_KEYS = {
     "time_in_stage": {"more_than", "less_than", "units"},
     "entered_stage": set(Field._STAGE_COMPARISONS),
@@ -1705,8 +1929,8 @@ def from_spec(spec, variables=None):
 
     ``variables`` maps the automation's declared variable names to their
     ``{data_type, is_array[, data_subtype]}``. Only condition and
-    search steps pass it; without it a ``"variable"`` key is
-    rejected."""
+    search steps pass it; without it a ``"variable"``,
+    ``"variable_value"`` or ``"record_variable_field"`` key is rejected."""
     if not isinstance(spec, dict):
         raise ValueError(
             f"filter spec must be a JSON object, got {type(spec).__name__}"
@@ -1721,16 +1945,35 @@ def from_spec(spec, variables=None):
         group_cls = All if kind == "all" else Any
         return group_cls(*[from_spec(c, variables) for c in children])
 
+    if "variable_value" in spec:
+        return _variable_value_condition(spec, variables)
+
     if "field" in spec:
         op = spec.get("op")
-        allowed = {"field", "op", "value", "variable", *_OP_KEYS.get(op, ())}
+        allowed = {
+            "field",
+            "op",
+            *_COMPARED_TO,
+            *_OP_KEYS.get(op, ()),
+        }
         unknown = set(spec) - allowed
         if unknown:
             raise ValueError(f"unknown keys in condition: {sorted(unknown)}")
+        _one_compared_to(spec)
         if op in _RELATIVE_DATE_OPS:
             return _relative_date_condition(op, spec)
         if "variable" in spec:
             return _variable_condition(spec, variables)
+        if "record_variable_field" in spec:
+            _need_variables(variables)
+            return FilterCondition(
+                spec["field"],
+                op,
+                None,
+                record_variable_field=_record_variable(
+                    spec["record_variable_field"], variables
+                ),
+            )
         field = Field(spec["field"])
         if op in _STAGE_OP_COMPARISONS:
             return _stage_condition(field, op, spec)
@@ -1790,7 +2033,7 @@ def _stage_condition(field, op, spec):
 
 
 def _relative_date_condition(op, spec):
-    for key in ("value", "variable"):
+    for key in _COMPARED_TO:
         if key in spec:
             raise ValueError(f'op "{op}" takes days or hours, not "{key}"')
     return getattr(Field(spec["field"]), op)(
@@ -1808,15 +2051,69 @@ def _is_yyyy_mm_dd(value):
     return True
 
 
-def _variable_condition(spec, variables):
+def _one_compared_to(spec):
+    if sum(k in spec for k in _COMPARED_TO) > 1:
+        raise ValueError(
+            'a condition takes one of "value", "variable" or "record_variable_field"'
+        )
+
+
+def _need_variables(variables):
     if variables is None:
         raise ValueError(
-            '"variable" compares to an automation variable and only works in a '
-            "condition, search_records or find_single_record step's "
-            "filter_config"
+            '"variable", "variable_value" and "record_variable_field" use '
+            "automation variables and only work in a condition, search_records "
+            "or find_single_record step's filter_config"
         )
-    if "value" in spec:
-        raise ValueError('a condition takes "value" or "variable", not both')
+
+
+def _record_variable(ref, variables):
+    """The declaration of the record variable ``"<variable>.<field>"``
+    names, with its ``name`` and ``field``."""
+    name, _, field = ref.partition(".") if isinstance(ref, str) else ("", "", "")
+    if not (name and field):
+        raise ValueError(
+            f"record_variable_field '{ref}' names a record variable and its "
+            'field, as "<variable>.<field>"'
+        )
+    decl = variables.get(name)
+    if decl is None:
+        raise VariableReferenceError(
+            f"variable '{name}' isn't declared in this automation"
+        )
+    if decl.get("data_type") != "entity" or decl.get("is_array"):
+        raise VariableReferenceError(
+            f"variable '{name}' doesn't hold one record, so it has no fields to compare"
+        )
+    return {"name": name, "field": field, **decl}
+
+
+def _variable_value_condition(spec, variables):
+    _need_variables(variables)
+    unknown = set(spec) - {"variable_value", "op", "value", "record_variable_field"}
+    if unknown:
+        raise ValueError(f"unknown keys in condition: {sorted(unknown)}")
+    _one_compared_to(spec)
+    name = spec["variable_value"]
+    if not isinstance(name, str) or name not in variables:
+        raise VariableReferenceError(
+            f"variable '{name}' isn't declared in this automation"
+        )
+    variable = {"name": name, **variables[name]}
+    if "record_variable_field" in spec:
+        rvf = _record_variable(spec["record_variable_field"], variables)
+        return VariableValue(variable, spec.get("op"), record_variable_field=rvf)
+    value = spec.get("value")
+    if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+        raise ValueError(
+            '"variable_value" takes a string or number "value", or a '
+            '"record_variable_field"'
+        )
+    return VariableValue(variable, spec.get("op"), value)
+
+
+def _variable_condition(spec, variables):
+    _need_variables(variables)
     op = spec.get("op")
     if op not in _VARIABLE_OPS:
         raise ValueError(

@@ -48,10 +48,11 @@ re-run through the DSL.
 - **A single condition must still be wrapped** in `{"all": [...]}`. A bare
   `{"field": ...}` is not accepted anywhere — not in `--filter`, not in a
   condition step.
-- A variable compared to a static value is a clause type the DSL doesn't
-  cover (below): pass a raw wire dict. A **field compared to a variable** is
-  in the DSL: give `"variable"` instead of `"value"`, in a condition,
-  `search_records` or `find_single_record` step only (below).
+- A variable is tested with a `variable_value` clause, and a field or
+  variable can compare to a record variable's field with
+  `record_variable_field`, in automation steps only (below). A **field
+  compared to a variable** gives `"variable"` instead of `"value"`, in a
+  condition, `search_records` or `find_single_record` step only (below).
 - **A value can't be a merge field.** A condition or `search_records` step
   stores `{{ … }}` in a filter value as text and matches nothing (confirmed
   live 2026-10-30 and 2026-11-02), so the CLI refuses one in a filter spec,
@@ -101,7 +102,9 @@ Rules:
   (`view_model`) its workflow editor reads on every field rule saved without
   one: in condition, `search_records` and `find_single_record` steps, on
   create and update, and on filter-group and dashlet rules too (confirmed
-  live 2026-12-08). It keeps a layout a client sends. The CLI sends none.
+  live 2026-12-08). It keeps a layout a client sends. The CLI sends none,
+  except on a variable compared to a record variable's field, which Kizen
+  doesn't lay out ([below](#variable-comparison-clauses-automations-only)).
   `update` keeps the card text (`description`) and the layout on a rule the
   spec leaves as it is. The editor showed Kizen's layout right for `stage`
   and `owner` rules, the stage-time ops ("more than 3 days" included), the
@@ -215,9 +218,32 @@ saves and reads the rule back; its data was not checked):
 
 ## Variable-comparison clauses (automations only)
 
-Comparing an automation variable to a static value is a different `type`, and
-the DSL doesn't cover it — write the raw dict. A read shows it like this; send
-it without `description` and `view_model`:
+The editor's "Variable Value" rule tests an automation variable. In the DSL,
+name the variable and give a `value` or a `record_variable_field` (a field of
+the record in a record variable, as `"<variable>.<field>"`):
+
+```json
+{ "all": [
+    { "variable_value": "score", "op": ">=", "value": 5.5 },
+    { "variable_value": "got_msg", "op": "=", "record_variable_field": "account.name" }
+] }
+```
+
+- In a condition, `search_records` or `find_single_record` step only. The
+  variable must be declared (as for `variable`, below), and the record
+  variable must hold one record: a single entity variable.
+- The variable is a string, number, date or date-time. Ops, with the
+  `view_model` token Kizen's layout writer gives each (confirmed live
+  2026-12-08):
+
+| kind | ops (token) |
+|---|---|
+| any | `=` (`equals`), `!=` (`does_not_equal`) |
+| string | `contains`, `not_contains` (wire `!contains`, `does_not_contain`), `starts_with`, `ends_with` |
+| number | `<` (`less_than`), `<=` (`less_than_or_equal_to`), `>` (`more_than`), `>=` (`more_than_or_equal_to`) |
+| date, date-time | `<` (`earlier_than`), `<=` (`earlier_than_or_on`), `>` (`later_than`), `>=` (`later_than_or_on`) |
+
+A read shows the static rule like this:
 
 ```json
 {
@@ -243,34 +269,36 @@ it without `description` and `view_model`:
 }
 ```
 
-Leave `view_model` out of a raw rule; Kizen writes it (confirmed live
-2026-12-08). The exception is a variable compared to a Record Variable
-Field, which gets none. The editor uses a step's layouts only when every
-rule in the step has one, so it showed nothing of a step holding such a
-rule (2026-12-08). The rule still runs.
+`rhs_value` is always a string. Compared to a record variable's field,
+`rhs_value` is the record variable's name, `rhs_value_type` and `value_type`
+are `entity_variable_field`, and `entity_variable_field` is the field's
+UUID.
 
-Operator mapping (the `condition` key vs its `view_model` string):
+Kizen writes the `view_model` for a static rule, but none for one compared
+to a record variable's field, so the CLI writes that one, as the editor
+saves it (2026-12-08). The editor uses a step's layouts only when every rule
+in the step has one, so a raw rule of that kind sent without a `view_model`
+blanks its whole step (2026-12-08); the planner warns. It still runs. Leave
+`view_model` out of any other raw rule; Kizen writes it.
 
-| API `condition` | `view_model` string | label |
-|---|---|---|
-| `>=` | `more_than_or_equal_to` | More Than Or Equal To |
-| `=` | `equals` | Equals |
-| `=` on a boolean | `is_yes` (`rhs_value: true`) / `is_no` (`false`) | Is Yes / Is No |
-| `<=` | `less_than_or_equal_to` (not confirmed) | Less Than Or Equal To |
-| `<` | `less_than` (not confirmed) | Less Than |
-| `>` | `greater_than` (not confirmed) | Greater Than |
+A string variable `=` a record variable's name ran true, and false with
+another value; a number variable `>=` 5.5 ran true. A number variable `>=` a
+record variable's integer and a date variable `>` its date ran true, and
+the first went false with the number below the integer. In
+`search_records`, a number variable `>=` 5 matched every record when true
+and none when false, and a date variable `<` a record variable's date
+matched none when false; in `find_single_record`, a string variable `=` a
+record variable's name found a record (confirmed live 2026-12-08).
 
-`>=`, `=` and the boolean pair are from UI-built clauses. A boolean rule's
-`view_model` stops after its `condition` entry, with no `value_type` or
-`value`. The other three rows have not been seen in a UI-built clause.
+Two forms stay raw:
 
-For a blank check **on a variable**, `condition` is `is_blank` or
-`is_not_blank` — a distinct pair of tokens from the record-field
-`is_blank`+boolean form above, confirmed from real captured GET responses. Here
-`view_model`'s `["condition", …]` entry uses that same string rather than the
-`less_than`-style mapping.
-
-`rhs_value` is always a string.
+- A boolean variable: `=` with `rhs_value` `true` (`is_yes`) or `false`
+  (`is_no`), from UI-built clauses. Its `view_model` stops after its
+  `condition` entry, with no `value_type` or `value`.
+- A blank check **on a variable**: `condition` is `is_blank` or
+  `is_not_blank`, a distinct pair from the record-field `is_blank`+boolean
+  form, confirmed from captured GET responses. The `view_model` uses the same
+  string.
 
 ## Comparing a field to a variable (condition, search_records and find_single_record steps)
 
@@ -296,8 +324,8 @@ automation variable instead of a literal. In the DSL, name the variable:
   field. Kizen writes the rule's layout when it's saved.
 - For a dropdown, the array can hold option names or option UUIDs: a test
   run on 2026-10-14 matched with each. The other field types were not run.
-- Every other filter surface rejects `"variable"`: records search, filter
-  groups and dashlets.
+- Every other filter surface rejects `"variable"`, `"variable_value"` and
+  `"record_variable_field"`: records search, filter groups and dashlets.
 
 Which variables the UI offers for each field type (confirmed live
 2026-10-14; email 2026-10-30):
@@ -318,13 +346,35 @@ A `search_records` email `=` rule compared to a string variable ran and
 matched (confirmed live 2026-11-02), and so did one in a
 `find_single_record` step (confirmed live 2026-11-25).
 
+### Or a record variable's field
+
+`record_variable_field` in place of `value` compares the field to a field of
+the record in a record variable (a single entity variable), as
+`"<variable>.<field>"`; the field is an api_name or UUID on the variable's
+object:
+
+```json
+{ "all": [{ "field": "email", "op": "=", "record_variable_field": "account.email" }] }
+```
+
+- Text and email fields take `=`, `!=`, `contains`, `not_contains`,
+  `starts_with` and `ends_with`. Integer, decimal, money, date and date-time
+  fields take `=`, `!=`, `<`, `<=`, `>` and `>=`.
+- The wire clause is the field's usual clause with the record variable's
+  name as `value`, `"value_type": "entity_variable_field"` and the field's
+  UUID as `entity_variable_field`. Kizen writes the rule's layout.
+- A condition with a date field `<` a record variable's date ran true on an
+  earlier record and false on the same day. `search_records` by name and
+  `find_single_record` by date each found the one matching record
+  (confirmed live 2026-12-08).
+
 ## Writing a condition step's filter, start to finish
 
 1. `kizen objects get <object>` — field UUIDs are shown inline for every field,
    and every choice/status/yesnomaybe field's `options` array carries
    `{id, name, code}`. **No separate API call is needed for option UUIDs.**
 2. Build the filter. Prefer the DSL and let the CLI resolve it; drop to the
-   wire form only to compare a variable to a static value.
+   wire form only for a clause the DSL lacks.
 3. The planner sets `action_on_failure: notify_pause` for you — a condition
    step is rejected with 400 without it.
 4. Wire the branches: each child step sets `parent_key` to the condition's key

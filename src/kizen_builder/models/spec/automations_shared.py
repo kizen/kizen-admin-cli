@@ -560,7 +560,17 @@ class FilterClause(BaseModel):
         description=(
             "An automation variable in place of `value`, on a condition, "
             "search_records or find_single_record step: is_any_of or not_any_of with an array "
-            "variable, = or contains with a string one."
+            "variable, = or contains with a string one. For a record "
+            "variable's field, use `record_variable_field`."
+        ),
+    )
+    record_variable_field: str | None = Field(
+        default=None,
+        description=(
+            "A record variable's field in place of `value`, as \"<variable>."
+            '<field>", on the same steps as `variable`. Text and email fields '
+            "take =, !=, contains, not_contains, starts_with and ends_with; "
+            "number and date fields =, !=, <, <=, > and >=."
         ),
     )
     # The stage keys' values are checked when the clause compiles, which
@@ -605,16 +615,44 @@ class FilterClause(BaseModel):
     )
 
 
+class VariableValueClause(BaseModel):
+    """One test of an automation variable ("Variable Value" in the editor):
+    `{"variable_value", "op", "value" | "record_variable_field"}`, on a
+    condition, search_records or find_single_record step."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    variable_value: str = Field(
+        description="A string, number, date or date-time variable's name."
+    )
+    op: FilterOp = Field(
+        description=(
+            "=, !=, contains, not_contains, starts_with or ends_with on a "
+            "string; =, !=, <, <=, > or >= on a number or a date."
+        )
+    )
+    value: Any = Field(default=None, description="A string or number to compare to.")
+    record_variable_field: str | None = Field(
+        default=None,
+        description='A record variable\'s field, as "<variable>.<field>".',
+    )
+
+
 def _filter_node_kind(node: Any) -> str:
     if isinstance(node, dict):
-        group = "all" in node or "any" in node
-    else:
-        group = isinstance(node, FilterGroup)
-    return "filter group" if group else "filter clause"
+        if "all" in node or "any" in node:
+            return "filter group"
+        return "variable clause" if "variable_value" in node else "filter clause"
+    if isinstance(node, FilterGroup):
+        return "filter group"
+    if isinstance(node, VariableValueClause):
+        return "variable clause"
+    return "filter clause"
 
 
 FilterNode = Annotated[
     Annotated[FilterClause, Tag("filter clause")]
+    | Annotated[VariableValueClause, Tag("variable clause")]
     | Annotated["FilterGroup", Tag("filter group")],
     Discriminator(_filter_node_kind),
 ]
@@ -656,8 +694,8 @@ class RawFilterGroup(BaseModel):
 class RawFilterConfig(BaseModel):
     """The wire form, `{"and", "query": [{"id", "and", "filters"}], "invalid"}`,
     as a live read returns it. The planner assigns missing group ids. A
-    clause the DSL has no op for, such as a variable compared to a static
-    value, is written this way (`kizen docs show filters`)."""
+    clause the DSL has no op for, such as a blank check on a variable, is
+    written this way (`kizen docs show filters`)."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -679,7 +717,11 @@ def _filter_config_kind(node: Any) -> str | None:
 def _refuse_bare_clause(value: Any) -> Any:
     """A clause on its own is the commonest wrong shape: name the wrap
     instead of a union error."""
-    if isinstance(value, dict) and "field" in value and "query" not in value:
+    if (
+        isinstance(value, dict)
+        and ("field" in value or "variable_value" in value)
+        and "query" not in value
+    ):
         wrapped = json.dumps({"all": [value]})
         raise ValueError(f"a clause needs a group around it: {wrapped}")
     return value

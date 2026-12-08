@@ -24,6 +24,12 @@ called out explicitly under **Changed** or **Removed**.
   condition and search steps, and show in Kizen's workflow editor as the
   relative operator.
 
+- **Automation filters can compare to a record variable's field.** In a
+  condition, `search_records` or `find_single_record` step, a field rule
+  takes `"record_variable_field": "<variable>.<field>"` in place of `value`.
+  A new `variable_value` clause tests a variable against a value or a record
+  variable's field, so these rules no longer need the raw wire form.
+
 ### Changed
 
 - **`automations activate` and `deactivate` send only the `active` flag**
@@ -40,12 +46,14 @@ called out explicitly under **Changed** or **Removed**.
   model itself.
 
 - **Kizen now writes the workflow editor's layout on automation filter
-  rules,** so the CLI no longer sends its own. In the editor, Kizen's layout
-  shows `stage` and `owner` rules, the stage-time ops and a sample of rules
-  on every other field type, including kinds the CLI never laid out. The dry
-  run no longer warns about rules without a layout. Integer `>=` and decimal `<`
-  rules send their value as a number again. `automations update` keeps the
-  layout of a rule the spec leaves as it is.
+  rules,** so the CLI no longer sends its own, except on a variable compared
+  to a record variable's field, which Kizen leaves without one. In the
+  editor, Kizen's layout shows `stage` and `owner` rules, the stage-time ops
+  and a sample of rules on every other field type, including kinds the CLI
+  never laid out. The dry run warns only about a raw rule of that one kind
+  without a layout. Integer `>=` and decimal `<` rules send their value as a
+  number again. `automations update` keeps the layout of a rule the spec
+  leaves as it is.
 
 ### Fixed
 

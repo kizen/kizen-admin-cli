@@ -381,10 +381,11 @@ def test_variable_needs_the_declarations_only_a_condition_step_passes():
     with pytest.raises(ValueError) as e:
         from_spec({"field": "fdropdown", "op": "is_any_of", "variable": "allowed"})
     assert str(e.value) == (
-        '"variable" compares to an automation variable and only works in a '
-        "condition, search_records or find_single_record step's filter_config"
+        '"variable", "variable_value" and "record_variable_field" use automation '
+        "variables and only work in a condition, search_records or "
+        "find_single_record step's filter_config"
     )
-    with pytest.raises(ValueError, match="only works in a condition, search_records"):
+    with pytest.raises(ValueError, match="only work in a condition, search_records"):
         render_search_filters(
             {"all": [{"field": "fdropdown", "op": "is_any_of", "variable": "x"}]},
             "policies_policy",
@@ -398,7 +399,9 @@ def test_variable_and_value_are_exclusive():
             {"field": "f", "op": "is_any_of", "value": ["a"], "variable": "v"},
             variables={},
         )
-    assert str(e.value) == 'a condition takes "value" or "variable", not both'
+    assert str(e.value) == (
+        'a condition takes one of "value", "variable" or "record_variable_field"'
+    )
 
 
 def test_variable_takes_only_the_variable_ops():
@@ -1420,3 +1423,339 @@ def test_update_keeps_the_editor_text_and_layout_of_a_relative_rule(days):
     else:
         assert "description" not in first
         assert "view_model" not in first
+
+
+# ---------------------------------------------------------------------------
+# Record variable fields and variable_value. The captured rule is the third
+# in condition_relative_dates.raw.json: Variable Value 'got_msg' Equals
+# Record Variable Field 'rec_var' 'Name', saved in the UI 2026-12-08.
+# ---------------------------------------------------------------------------
+
+_NAME = "d3435ba5-8cdb-494b-9748-c8c1c8e1fcea"
+_SCORE = "5e7ddf4a-5f0a-46f1-8d8b-e9b8fb597405"
+_DUE = "faee370e-9c3b-4405-bb15-9b3ddf5d7b3f"
+
+
+class _RecordVariableSchema(_RelativeDatesSchema):
+    OBJECTS = {
+        **_CapturedSchema.OBJECTS,
+        _PIPELINE: {
+            **_CapturedSchema.OBJECTS[_PIPELINE],
+            "description": None,
+            "entity_name": "object with workflow",
+            "object_name": "object with workflow",
+        },
+    }
+    FIELDS = {
+        **_RelativeDatesSchema.FIELDS,
+        _PIPELINE: [
+            *_RelativeDatesSchema.FIELDS[_PIPELINE],
+            _field("name", _NAME, "text", True),
+            _field("score", _SCORE, "integer"),
+            _field("due", _DUE, "date"),
+            _field("stage", "0e0d4c35-1c1f-4f0e-9d5d-6a1b2c3d4e5f", "status", True),
+            *_CapturedSchema.FIELDS[_PIPELINE],
+        ],
+    }
+
+
+_RECORD_VARIABLES = {
+    "rec_var": {"data_type": "entity", "is_array": False, "data_subtype": _PIPELINE},
+    "recs": {"data_type": "entity", "is_array": True, "data_subtype": _PIPELINE},
+    "got_msg": {"data_type": "string", "is_array": False, "data_subtype": None},
+    "n_var": {"data_type": "number", "is_array": False, "data_subtype": None},
+    "d_var": {"data_type": "date", "is_array": False, "data_subtype": None},
+    "dt_var": {"data_type": "datetime", "is_array": False, "data_subtype": None},
+    "flag": {"data_type": "boolean", "is_array": False, "data_subtype": None},
+    "names": {"data_type": "string", "is_array": True, "data_subtype": None},
+}
+
+
+def _compile_rv(spec, variables=_RECORD_VARIABLES):
+    with filter_context(_PIPELINE, client=_RecordVariableSchema()):
+        (clause,) = as_filter_config(from_spec({"all": [spec]}, variables))["query"][0][
+            "filters"
+        ]
+    return clause
+
+
+def test_variable_vs_record_variable_field_matches_the_ui_capture():
+    raw, step = _relative_dates_step()
+    captured = step["step_condition"]["filter_config"]["query"][0]["filters"][2]
+    variables = {
+        v["name"]: {
+            "data_type": v["data_type"],
+            "is_array": v["is_array"],
+            "data_subtype": (v["data_subtype"] or {}).get("id"),
+        }
+        for v in raw["variables"]
+    }
+    spec = {
+        "variable_value": "got_msg",
+        "op": "=",
+        "record_variable_field": "rec_var.name",
+    }
+    expected = {k: v for k, v in captured.items() if k != "description"}
+    assert _compile_rv(spec, variables) == expected
+
+
+def _rvf_layout_token(clause):
+    return dict(clause["view_model"])["condition"]
+
+
+@pytest.mark.parametrize(
+    ("variable", "op", "field", "condition", "token"),
+    [
+        ("got_msg", "not_contains", "name", "!contains", "does_not_contain"),
+        ("n_var", ">=", "score", ">=", "more_than_or_equal_to"),
+        ("d_var", "<", "due", "<", "earlier_than"),
+        ("dt_var", "<=", "due", "<=", "earlier_than_or_on"),
+    ],
+)
+def test_variable_vs_record_variable_field_by_kind(
+    variable, op, field, condition, token
+):
+    clause = _compile_rv(
+        {
+            "variable_value": variable,
+            "op": op,
+            "record_variable_field": f"rec_var.{field}",
+        }
+    )
+    field_id = {"name": _NAME, "score": _SCORE, "due": _DUE}[field]
+    assert {k: v for k, v in clause.items() if k != "view_model"} == {
+        "type": "variable",
+        "subtype": "automation_variable",
+        "lhs_variable_name": variable,
+        "condition": condition,
+        "rhs_value": "rec_var",
+        "rhs_value_type": "entity_variable_field",
+        "value_type": "entity_variable_field",
+        "entity_variable_field": field_id,
+    }
+    layout = dict(clause["view_model"])
+    assert layout["condition"] == token
+    assert (
+        layout["lhs_variable"]["data_type"] == _RECORD_VARIABLES[variable]["data_type"]
+    )
+    assert layout["entity_variable_field"]["url"] == (
+        f"/custom-objects/{_PIPELINE}/fields/{field_id}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("variable", "op", "value", "condition", "rhs_value"),
+    [
+        ("got_msg", "starts_with", "x", "starts_with", "x"),
+        ("n_var", ">=", 5.5, ">=", "5.5"),
+        ("n_var", "!=", 5, "!=", "5"),
+        ("d_var", ">", "2026-12-01", ">", "2026-12-01"),
+        ("dt_var", "=", "2026-12-01T10:00:00Z", "=", "2026-12-01T10:00:00Z"),
+    ],
+)
+def test_variable_value_vs_a_static_value(variable, op, value, condition, rhs_value):
+    clause = _compile_rv({"variable_value": variable, "op": op, "value": value})
+    assert clause == {
+        "type": "variable",
+        "subtype": "automation_variable",
+        "lhs_variable_name": variable,
+        "condition": condition,
+        "rhs_value": rhs_value,
+        "rhs_value_type": "static",
+    }
+
+
+@pytest.mark.parametrize(
+    ("field", "op", "head", "condition"),
+    [
+        (
+            "name",
+            "ends_with",
+            {"type": "fields", "subtype": "non_custom", "field": "name"},
+            "ends_with",
+        ),
+        (
+            "name",
+            "not_contains",
+            {"type": "fields", "subtype": "non_custom", "field": "name"},
+            "!contains",
+        ),
+        (
+            "score",
+            ">",
+            {"type": "fields_v2", "subtype": "custom", "field": f'"custom"::{_SCORE}'},
+            ">",
+        ),
+        (
+            "due",
+            "<",
+            {"type": "fields_v2", "subtype": "custom", "field": f'"custom"::{_DUE}'},
+            "<",
+        ),
+    ],
+)
+def test_field_vs_record_variable_field(field, op, head, condition):
+    clause = _compile_rv(
+        {"field": field, "op": op, "record_variable_field": f"rec_var.{field}"}
+    )
+    field_id = {"name": _NAME, "score": _SCORE, "due": _DUE}[field]
+    assert clause == {
+        **head,
+        "condition": condition,
+        "value": "rec_var",
+        "value_type": "entity_variable_field",
+        "entity_variable_field": field_id,
+    }
+
+
+def test_record_variable_field_takes_the_field_uuid():
+    clause = _compile_rv(
+        {"field": "due", "op": "=", "record_variable_field": f"rec_var.{_DUE}"}
+    )
+    assert clause["entity_variable_field"] == _DUE
+
+
+@pytest.mark.parametrize(
+    ("spec", "message"),
+    [
+        (
+            {"field": "name", "op": "=", "value": "x", "record_variable_field": "a.b"},
+            'a condition takes one of "value", "variable" or "record_variable_field"',
+        ),
+        (
+            {
+                "field": "name",
+                "op": "=",
+                "variable": "x",
+                "record_variable_field": "a.b",
+            },
+            'a condition takes one of "value", "variable" or "record_variable_field"',
+        ),
+        (
+            {
+                "variable_value": "got_msg",
+                "op": "=",
+                "value": "x",
+                "record_variable_field": "rec_var.name",
+            },
+            'a condition takes one of "value", "variable" or "record_variable_field"',
+        ),
+        (
+            {"field": "name", "op": "=", "record_variable_field": "rec_var"},
+            "record_variable_field 'rec_var' names a record variable and its field, "
+            'as "<variable>.<field>"',
+        ),
+        (
+            {"variable_value": "got_msg", "op": "="},
+            '"variable_value" takes a string or number "value", or a '
+            '"record_variable_field"',
+        ),
+        (
+            {"variable_value": "got_msg", "op": "=", "value": ["x"]},
+            '"variable_value" takes a string or number "value", or a '
+            '"record_variable_field"',
+        ),
+        (
+            {"variable_value": "got_msg", "op": "=", "field": "name", "value": "x"},
+            "unknown keys in condition: ['field']",
+        ),
+    ],
+)
+def test_record_variable_field_spec_errors(spec, message):
+    with pytest.raises(ValueError) as e:
+        _compile_rv(spec)
+    assert not isinstance(e.value, VariableReferenceError)
+    assert str(e.value) == message
+
+
+@pytest.mark.parametrize(
+    ("spec", "message"),
+    [
+        (
+            {"field": "name", "op": "=", "record_variable_field": "nope.name"},
+            "variable 'nope' isn't declared in this automation",
+        ),
+        (
+            {"variable_value": "nope", "op": "=", "value": "x"},
+            "variable 'nope' isn't declared in this automation",
+        ),
+        (
+            {"field": "name", "op": "=", "record_variable_field": "recs.name"},
+            "variable 'recs' doesn't hold one record, so it has no fields to compare",
+        ),
+        (
+            {"field": "name", "op": "=", "record_variable_field": "got_msg.name"},
+            "variable 'got_msg' doesn't hold one record, so it has no fields to "
+            "compare",
+        ),
+        (
+            {"field": "name", "op": "=", "record_variable_field": "rec_var.nope"},
+            "object_with_workflow has no field 'nope'",
+        ),
+        (
+            {
+                "field": "score",
+                "op": "contains",
+                "record_variable_field": "rec_var.score",
+            },
+            "op 'contains' can't compare field 'score' (integer) to a record "
+            "variable field. Use one of: =, !=, <, <=, >, >=",
+        ),
+        (
+            {"field": "name", "op": "<", "record_variable_field": "rec_var.name"},
+            "op '<' can't compare field 'name' (text) to a record variable field. "
+            "Use one of: =, !=, contains, not_contains, starts_with, ends_with",
+        ),
+        (
+            {"field": "stage", "op": "=", "record_variable_field": "rec_var.name"},
+            "field 'stage' (status) can't be compared to a record variable field. "
+            "Types that can: date, datetime, decimal, email, integer, money, text",
+        ),
+        (
+            {
+                "variable_value": "d_var",
+                "op": "contains",
+                "record_variable_field": "rec_var.due",
+            },
+            "op 'contains' can't compare variable 'd_var' (date) to a record "
+            "variable field. Use one of: =, !=, <, <=, >, >=",
+        ),
+        (
+            {"variable_value": "got_msg", "op": ">", "value": "x"},
+            "op '>' can't compare variable 'got_msg' (string) to a value. Use one "
+            "of: =, !=, contains, not_contains, starts_with, ends_with",
+        ),
+        (
+            {"variable_value": "flag", "op": "=", "value": "x"},
+            "variable 'flag' (boolean) can't be compared to a value. Types that "
+            "can: date, datetime, number, string",
+        ),
+        (
+            {"variable_value": "names", "op": "=", "value": "x"},
+            "variable 'names' (string array) can't be compared to a value. Types "
+            "that can: date, datetime, number, string",
+        ),
+    ],
+)
+def test_record_variable_field_declaration_errors(spec, message):
+    with pytest.raises(VariableReferenceError) as e:
+        _compile_rv(spec)
+    assert str(e.value) == message
+
+
+@pytest.mark.parametrize(
+    "clause",
+    [
+        {"field": "name", "op": "=", "record_variable_field": "rec_var.name"},
+        {"variable_value": "got_msg", "op": "=", "value": "x"},
+    ],
+)
+def test_record_variable_keys_need_an_automation_step(clause):
+    message = (
+        '"variable", "variable_value" and "record_variable_field" use automation '
+        "variables and only work in a condition, search_records or "
+        "find_single_record step's filter_config"
+    )
+    with pytest.raises(ValueError) as e:
+        render_search_filters({"all": [clause]}, "policies_policy", client=StubClient())
+    assert str(e.value) == message

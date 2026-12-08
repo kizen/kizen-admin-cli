@@ -24,6 +24,7 @@ from kizen_builder.tools.planners.automations import (
     _block_field_for,
     _build_automation_payload,
     _reject_unhonoured_keys,
+    _unlaid_rule_warnings,
     diff_automation,
     plan_create_automation,
     plan_update_automation,
@@ -5115,6 +5116,79 @@ def test_search_records_filter_compares_to_a_declared_string_variable(
         "variable",
     )
     assert "view_model" not in clause
+
+
+def _record_variable(name, obj="patients"):
+    step = _init_variable(name, "entity", is_array=False)
+    step["action_initialize_variable"]["variable"]["data_subtype"] = obj
+    return step
+
+
+def test_condition_compares_to_a_record_variable_field(
+    patch_live_lookups, patients_filter_schema
+):
+    spec = _variable_spec(
+        {
+            "variable_value": "wanted",
+            "op": "=",
+            "record_variable_field": "patient.email_address",
+        },
+        _init_variable("wanted", "string", is_array=False),
+        _record_variable("patient"),
+    )
+    fc = spec["steps"][-1]["step_condition"]["filter_config"]
+    fc["all"].append(
+        {"field": "mrn", "op": "!=", "record_variable_field": "patient.mrn"}
+    )
+    payload = _build(spec)
+    by_variable, by_field = payload["steps"][-1]["step_condition"]["filter_config"][
+        "query"
+    ][0]["filters"]
+    assert by_variable["lhs_variable_name"] == "wanted"
+    assert by_variable["rhs_value"] == "patient"
+    assert dict(by_variable["view_model"])["condition"] == "equals"
+    assert (by_field["value"], by_field["value_type"]) == (
+        "patient",
+        "entity_variable_field",
+    )
+    assert "view_model" not in by_field
+    assert _unlaid_rule_warnings(payload) == []
+
+
+def test_record_variable_field_checked_against_the_spec_declarations(
+    patch_live_lookups, patients_filter_schema
+):
+    spec = _variable_spec(
+        {"field": "mrn", "op": "=", "record_variable_field": "patient.mrn"},
+        _init_variable("patient", "string", is_array=False),
+    )
+    with pytest.raises(PlanError) as e:
+        _build(spec)
+    assert str(e.value) == (
+        "step 'check': variable 'patient' doesn't hold one record, so it has no "
+        "fields to compare"
+    )
+
+
+def test_a_raw_record_variable_field_rule_without_a_layout_warns(
+    patch_live_lookups,
+):
+    rule = {
+        "type": "variable",
+        "subtype": "automation_variable",
+        "lhs_variable_name": "wanted",
+        "condition": "=",
+        "rhs_value": "patient",
+        "rhs_value_type": "entity_variable_field",
+        "value_type": "entity_variable_field",
+        "entity_variable_field": "<field uuid>",
+    }
+    spec = _condition_spec({"query": [{"filters": [rule, {**rule, "view_model": []}]}]})
+    assert _unlaid_rule_warnings(_build(spec)) == [
+        "step 'check': the rule on variable 'wanted' compares to a record "
+        "variable field and has no view_model. Kizen writes no layout for it, so "
+        "the editor shows nothing of the step. It still runs."
+    ]
 
 
 def test_search_records_filter_variable_checked_against_the_declarations(

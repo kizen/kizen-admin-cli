@@ -44,7 +44,8 @@ automation steps).
   `initialize_variable` steps that declare its variables: the
   `call_automation` step before it and the step on its branch were removed,
   and the condition's `order` and `parent_step_id` renumbered. The automation
-  was renamed.
+  was renamed. `test_filter_specs.py` compiles both the relative-date rules
+  and the Record Variable Field rule (its layout included) to these rules.
 - `records/`, `executions/`, `team/` — tool-level `--json` output.
   Exceptions: `executions/detail_form_submission.json` and
   `executions/history_form_submission.json` are hand-authored to the OpenAPI
