@@ -4796,6 +4796,107 @@ def test_compiled_rules_leave_the_layout_to_kizen(
         assert "view_model" not in clause
 
 
+_RELATIVE_DATE_RULES = {
+    "all": [
+        {"field": "date_of_birth", "op": "within_past", "days": 7},
+        {"field": "date_of_birth", "op": "within_future", "days": 3},
+        {"field": "created", "op": "not_within_past", "hours": 12},
+        {"field": "created", "op": "not_within_future", "days": 1},
+    ]
+}
+
+
+def _relative(unit, offset, direction):
+    return {"unit": unit, "anchor": "now", "offset": offset, "direction": direction}
+
+
+def test_relative_date_rules_compile_in_condition_and_search_steps(
+    patch_live_lookups, patients_filter_schema
+):
+    fields = _fields("patients")
+    condition = _build(_condition_spec(_RELATIVE_DATE_RULES))["steps"][0]
+    rules = condition["step_condition"]["filter_config"]["query"][0]["filters"]
+    assert [
+        (r["field"], r["condition"], r["value"], "view_model" in r) for r in rules
+    ] == [
+        (
+            f'"custom"::{fields["date_of_birth"]}',
+            "between",
+            _relative("days", "7", "past"),
+            False,
+        ),
+        (
+            f'"custom"::{fields["date_of_birth"]}',
+            "between",
+            _relative("days", "3", "future"),
+            False,
+        ),
+        (
+            f'"custom"::{fields["created"]}',
+            "!between",
+            _relative("hours", "12", "past"),
+            False,
+        ),
+        (
+            f'"custom"::{fields["created"]}',
+            "!between",
+            _relative("days", "1", "future"),
+            False,
+        ),
+    ]
+
+    within_future = {
+        "all": [{"field": "date_of_birth", "op": "within_future", "days": 30}]
+    }
+    search = _build(
+        _search_records_spec(
+            {
+                "custom_object": "patients",
+                "filter_type": "custom_filter",
+                "filter_config": within_future,
+                "destination_variable": "found",
+            }
+        )
+    )["steps"][0]["action_search_records"]
+    (clause,) = search["filter_config"]["query"][0]["filters"]
+    assert (clause["condition"], clause["value"]) == (
+        "between",
+        _relative("days", "30", "future"),
+    )
+    assert "view_model" not in clause
+
+    within_past_hours = {"all": [{"field": "created", "op": "within_past", "hours": 2}]}
+    block = _fsr(
+        _fsr_spec(
+            {
+                "filter_type": "custom_filter",
+                "filter_config": within_past_hours,
+                "destination": {"type": "automation_variable", "variable": "found"},
+            },
+            variable=("found", "patients"),
+        )
+    )
+    (clause,) = block["filter_config"]["query"][0]["filters"]
+    assert (clause["condition"], clause["value"]) == (
+        "between",
+        _relative("hours", "2", "past"),
+    )
+    assert "view_model" not in clause
+
+
+def test_relative_date_refusal_is_a_plan_error(
+    patch_live_lookups, patients_filter_schema
+):
+    rule = {"field": "date_of_birth", "op": "within_past", "hours": 2}
+    with pytest.raises(PlanError) as e:
+        _build(_condition_spec({"all": [rule]}))
+    assert str(e.value) == (
+        "step 'check': invalid filter spec: "
+        "op \"within_past\" on field 'date_of_birth' (date) takes days; hours "
+        "needs a date-time field"
+    )
+
+
 def test_preview_has_no_warning_for_rules_without_a_layout(
     patch_live_lookups, patients_filter_schema
 ):

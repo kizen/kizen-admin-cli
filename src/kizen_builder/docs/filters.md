@@ -60,6 +60,9 @@ re-run through the DSL.
 - A pipeline's `stage` field also takes `time_in_stage`, `entered_stage` and
   `left_stage`, which test how long a record has been in a stage and when it
   entered or left one. See [Pipeline stage conditions](#pipeline-stage-conditions).
+- Date and date-time fields take `within_past`, `within_future`,
+  `not_within_past` and `not_within_future` with `days` or `hours` (date
+  fields: `days` only). See [Relative dates](#relative-dates).
 
 ## The wire format
 
@@ -101,8 +104,9 @@ Rules:
   live 2026-12-08). It keeps a layout a client sends. The CLI sends none.
   `update` keeps the card text (`description`) and the layout on a rule the
   spec leaves as it is. The editor showed Kizen's layout right for `stage`
-  and `owner` rules, the stage-time ops ("more than 3 days" included) and a
-  sample of rules on every other field type (checked 2026-12-08).
+  and `owner` rules, the stage-time ops ("more than 3 days" included), the
+  four relative-date ops and a sample of rules on every other field type
+  (checked 2026-12-08).
 
 - **A relationship field has two operators in the editor: Contains and
   Does Not Contain.** There is no "Is Any Of" on a relationship. Contains is
@@ -156,8 +160,8 @@ three ops of its own. Each of the three takes one stage in `value`, by name
 | `time_in_stage` | `more_than` or `less_than` | a whole number, with `units` of `days` (the default), `hours` or `weeks` |
 | `entered_stage`, `left_stage` | `on`, `not_on`, `earlier_than`, `earlier_than_or_on`, `later_than` or `later_than_or_on` | a fixed date, `YYYY-MM-DD` |
 
-- The dates are fixed. There is no "in the last N days" form, so
-  `time_in_stage` is the only relative one.
+- `entered_stage`/`left_stage` take fixed dates. For a date field in the last
+  or next N days, use the [relative date ops](#relative-dates).
 - **`time_in_stage X` also matches records that have since left X.** "Stuck in
   X for more than N days" needs the current stage as well (confirmed live
   2026-10-30):
@@ -174,6 +178,40 @@ ops` lists only the per-type ones (from the code, not live-probed):
 | `owner` | `=` `!=` `is_any_of` `is_none_of` `is_me` |
 | `email_status` | the single-select ops except `is_blank` |
 | `stage` | `=` `!=` `is_any_of` `is_none_of` |
+
+#### Relative dates
+
+A date or date-time field in the last or next N days, or outside them. Each
+op takes exactly one of `days` or `hours`, a whole number of 1 or more, and
+no `value`:
+
+```json
+{ "all": [
+    { "field": "close_date", "op": "within_past", "days": 7 },
+    { "field": "follow_up_at", "op": "not_within_future", "hours": 12 }
+] }
+```
+
+| op | the editor's label | wire `condition` | wire `direction` |
+|---|---|---|---|
+| `within_past` | Within Past | `between` | `past` |
+| `within_future` | Within Future | `between` | `future` |
+| `not_within_past` | Not Within Past | `!between` | `past` |
+| `not_within_future` | Not Within Future | `!between` | `future` |
+
+The wire `value` is `{"unit": "days"|"hours", "anchor": "now", "offset":
+"<N>", "direction": "past"|"future"}`, with `offset` a string. Confirmed live
+2026-12-08 on records search, filter groups and condition steps (a dashlet
+saves and reads the rule back; its data was not checked):
+
+- Bounds are inclusive: past 7 days is today−7 through today.
+- `days` on a date-time field counts whole calendar days, with all of today
+  included: "past 2 days" matched a value 5 hours ahead.
+- `hours` on a date field matches nothing, with no error, so the CLI refuses
+  it.
+- Not Within excludes records whose date is blank.
+- The units are `days` and `hours` only. Kizen refuses `weeks`, `months`,
+  `minutes` and `years`.
 
 ## Variable-comparison clauses (automations only)
 

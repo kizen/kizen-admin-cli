@@ -37,6 +37,14 @@ automation steps).
   into a chain, and the manual trigger, `revision`, timestamps and the
   remaining top-level keys come from `extraction_input_sources.raw.json`.
   Object and field names were renamed to `claims`/`policies`.
+- `automations/condition_relative_dates.raw.json` — a condition step built in
+  Kizen's builder 2026-12-08: Within Past 7 days on a date field, Within
+  Future 12 hours on a date-time field, and a string variable compared to a
+  Record Variable Field. Trimmed to that step and the two
+  `initialize_variable` steps that declare its variables: the
+  `call_automation` step before it and the step on its branch were removed,
+  and the condition's `order` and `parent_step_id` renumbered. The automation
+  was renamed.
 - `records/`, `executions/`, `team/` — tool-level `--json` output.
   Exceptions: `executions/detail_form_submission.json` and
   `executions/history_form_submission.json` are hand-authored to the OpenAPI

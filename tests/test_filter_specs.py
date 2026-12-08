@@ -198,15 +198,25 @@ def test_field_type_ops_every_listed_op_actually_compiles():
         "between": [1, 2],
     }
     no_value_ops = {"is_blank", "not_blank", "is_me", "is_checked", "not_checked"}
+    relative_date_ops = {
+        "within_past",
+        "within_future",
+        "not_within_past",
+        "not_within_future",
+    }
     field_by_type = {
         "text": "ftext",
         "checkbox": "fcheckbox",
         "dropdown": "fdropdown",
+        "date": "fdate",
+        "datetime": "fdatetime",
     }
     for field_type, field in field_by_type.items():
         for op in field_type_ops(field_type):
             spec = {"field": field, "op": op}
-            if op not in no_value_ops:
+            if op in relative_date_ops:
+                spec["days"] = 1
+            elif op not in no_value_ops:
                 spec["value"] = sample_values[op]
             render_search_filters(
                 {"all": [spec]}, "policies_policy", client=StubClient()
@@ -1188,3 +1198,225 @@ def test_number_values_stay_numbers():
 def test_rating_value_with_no_option_is_refused(rule):
     with pytest.raises(ValueError, match="no option '7'. Valid options: 2, 3"):
         _laid_out(rule, _RULE_KINDS, _RuleKindsSchema())
+
+
+# ---------------------------------------------------------------------------
+# Relative dates: Within Past / Within Future / Not Within Past / Not Within
+# Future, as the server takes them (confirmed live 2026-12-08)
+# ---------------------------------------------------------------------------
+
+_FDATE = '"custom"::53a730c8-851b-4421-bbe7-cd4004ac052e'
+_FDATETIME = '"custom"::3d574c03-a420-4175-b64d-5bbdc3f02822'
+_RELATIVE_WIRE = {
+    "within_past": ("between", "past"),
+    "within_future": ("between", "future"),
+    "not_within_past": ("!between", "past"),
+    "not_within_future": ("!between", "future"),
+}
+
+
+@pytest.mark.parametrize("op", list(_RELATIVE_WIRE))
+@pytest.mark.parametrize(
+    ("field", "wire_field", "unit"),
+    [
+        ("fdate", _FDATE, "days"),
+        ("fdatetime", _FDATETIME, "days"),
+        ("fdatetime", _FDATETIME, "hours"),
+    ],
+    ids=["date-days", "datetime-days", "datetime-hours"],
+)
+def test_relative_date_clause(op, field, wire_field, unit):
+    condition, direction = _RELATIVE_WIRE[op]
+    expected = {
+        "type": "fields_v2",
+        "subtype": "custom",
+        "field": wire_field,
+        "condition": condition,
+        "value": {"unit": unit, "anchor": "now", "offset": "7", "direction": direction},
+    }
+    assert _clauses({"field": field, "op": op, unit: 7}) == [expected]
+    dsl = getattr(Field(field), op)(**{unit: 7})
+    with filter_context("policies_policy", client=StubClient()):
+        (clause,) = as_filter_config(dsl)["query"][0]["filters"]
+    assert clause == expected
+
+
+def test_relative_date_on_a_default_field():
+    (clause,) = _clauses({"field": "created", "op": "within_past", "days": 1})
+    assert clause == {
+        "type": "fields",
+        "subtype": "non_custom",
+        "field": "created",
+        "condition": "between",
+        "value": {"unit": "days", "anchor": "now", "offset": "1", "direction": "past"},
+    }
+
+
+@pytest.mark.parametrize("field_type", ["date", "datetime"])
+def test_field_type_ops_list_the_relative_date_ops(field_type):
+    assert set(_RELATIVE_WIRE) <= set(field_type_ops(field_type))
+    assert not set(_RELATIVE_WIRE) & set(field_type_ops("text"))
+
+
+@pytest.mark.parametrize(
+    ("spec", "message"),
+    [
+        ({}, 'op "within_past" takes exactly one of: days, hours'),
+        ({"days": 1, "hours": 2}, 'op "within_past" takes exactly one of: days, hours'),
+        (
+            {"days": 0},
+            'op "within_past": days must be a whole number of 1 or more, got 0',
+        ),
+        (
+            {"days": -3},
+            'op "within_past": days must be a whole number of 1 or more, got -3',
+        ),
+        (
+            {"hours": 1.5},
+            'op "within_past": hours must be a whole number of 1 or more, got 1.5',
+        ),
+        (
+            {"days": "7"},
+            'op "within_past": days must be a whole number of 1 or more, got "7"',
+        ),
+        (
+            {"days": True},
+            'op "within_past": days must be a whole number of 1 or more, got true',
+        ),
+        ({"value": 7}, 'op "within_past" takes days or hours, not "value"'),
+        (
+            {"days": 7, "value": [1, 2]},
+            'op "within_past" takes days or hours, not "value"',
+        ),
+        ({"days": 7, "units": "days"}, "unknown keys in condition: ['units']"),
+    ],
+)
+def test_relative_date_refusals(spec, message):
+    with pytest.raises(ValueError) as e:
+        from_spec({"field": "fdatetime", "op": "within_past", **spec})
+    assert str(e.value) == message
+
+
+def test_relative_date_refuses_a_variable():
+    with pytest.raises(ValueError) as e:
+        from_spec(
+            {"field": "fdatetime", "op": "within_future", "variable": "v", "days": 1},
+            variables={},
+        )
+    assert str(e.value) == 'op "within_future" takes days or hours, not "variable"'
+
+
+def test_relative_date_keys_on_another_op_are_unknown():
+    with pytest.raises(ValueError, match=r"unknown keys in condition: \['days'\]"):
+        from_spec({"field": "fdate", "op": "=", "value": "2026-12-08", "days": 1})
+
+
+def test_relative_date_hours_on_a_date_field_is_refused():
+    with pytest.raises(ValueError) as e:
+        _clauses({"field": "fdate", "op": "not_within_future", "hours": 3})
+    assert str(e.value) == (
+        "op \"not_within_future\" on field 'fdate' (date) takes days; hours needs "
+        "a date-time field"
+    )
+
+
+@pytest.mark.parametrize("field", ["ftext", "finteger", "stage"])
+def test_relative_date_refused_off_a_date_field(field):
+    with pytest.raises(ValueError, match="does not support condition 'within_past'"):
+        _clauses({"field": field, "op": "within_past", "days": 7})
+
+
+def test_absolute_between_is_unchanged():
+    (clause,) = _clauses(
+        {"field": "fdate", "op": "between", "value": ["2026-12-01", "2026-12-08"]}
+    )
+    assert clause["condition"] == "between"
+    assert clause["value"] == ["2026-12-01", "2026-12-08"]
+
+
+# Within Past 7 days on a date field and Within Future 12 hours on a date-time
+# field, saved in the editor (see the fixture).
+
+
+class _RelativeDatesSchema(_CapturedSchema):
+    FIELDS = {
+        **_CapturedSchema.FIELDS,
+        _PIPELINE: [
+            _field(
+                "estimated_close_date",
+                "9e622ee1-3b9e-4284-adbc-7f89a9b99d33",
+                "date",
+                True,
+            ),
+            _field(
+                "actual_close_date",
+                "e41a5d47-d358-4c29-b2e1-1d5937fe92d7",
+                "datetime",
+                True,
+            ),
+        ],
+    }
+
+
+_RELATIVE_DATE_SPECS = [
+    {"field": "estimated_close_date", "op": "within_past", "days": 7},
+    {"field": "actual_close_date", "op": "within_future", "hours": 12},
+]
+
+
+def _relative_dates_step():
+    raw = load_fixture("automations/condition_relative_dates.raw.json")
+    (step,) = [s for s in raw["steps"] if s["step_type"] == "condition"]
+    return raw, step
+
+
+def _relative_dates_compiled(specs):
+    with filter_context(_PIPELINE, client=_RelativeDatesSchema()):
+        return as_filter_config(from_spec({"all": specs}))["query"][0]["filters"]
+
+
+def test_relative_date_rules_match_the_ui_capture():
+    _, step = _relative_dates_step()
+    captured = step["step_condition"]["filter_config"]["query"][0]["filters"][:2]
+    assert _relative_dates_compiled(_RELATIVE_DATE_SPECS) == [
+        _wire(c) for c in captured
+    ]
+
+
+def test_ui_built_relative_date_rules_normalize_unchanged():
+    _, step = _relative_dates_step()
+    raw = step["step_condition"]["filter_config"]
+    assert normalize_filter_config(copy.deepcopy(raw)) == raw
+
+
+@pytest.mark.parametrize("days", [7, 8], ids=["unchanged", "changed"])
+def test_update_keeps_the_editor_text_and_layout_of_a_relative_rule(days):
+    from kizen_builder.tools.planners.automations import (
+        _keep_rule_descriptions_and_layouts,
+    )
+
+    raw, step = _relative_dates_step()
+    live = step["step_condition"]["filter_config"]["query"][0]["filters"]
+    specs = [{**_RELATIVE_DATE_SPECS[0], "days": days}, _RELATIVE_DATE_SPECS[1]]
+    payload = {
+        "steps": [
+            {
+                "id": step["id"],
+                "type": "condition",
+                "step_condition": {
+                    "filter_config": {
+                        "query": [{"filters": _relative_dates_compiled(specs)}]
+                    }
+                },
+            }
+        ]
+    }
+    _keep_rule_descriptions_and_layouts(payload, raw)
+    sent = payload["steps"][0]["step_condition"]["filter_config"]["query"][0]
+    first, second = sent["filters"]
+    assert second == live[1]
+    if days == 7:
+        assert first == live[0]
+    else:
+        assert "description" not in first
+        assert "view_model" not in first

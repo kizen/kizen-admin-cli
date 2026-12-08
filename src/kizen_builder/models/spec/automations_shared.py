@@ -525,8 +525,12 @@ FilterOp = Literal[
     "not_contains",
     "not_ends_with",
     "not_starts_with",
+    "not_within_future",
+    "not_within_past",
     "starts_with",
     "time_in_stage",
+    "within_future",
+    "within_past",
 ]
 """The filter DSL's ops (`kizen filters ops`). A test pins this to
 `filtering.VALID_SPEC_OPS`, which compiles them."""
@@ -545,7 +549,8 @@ class FilterClause(BaseModel):
         description=(
             "What the field is compared to. A list for is_any_of, not_any_of, "
             "has_* and between; none for is_blank, not_blank, is_me and the "
-            "checkbox ops; the stage for the stage ops."
+            "checkbox ops, and for the relative-date ops, which take `days` or "
+            "`hours`; the stage for the stage ops."
         ),
     )
     # A dropdown matched on a test run with the array holding option names,
@@ -569,6 +574,20 @@ class FilterClause(BaseModel):
     units: Any = Field(
         default=None,
         description="time_in_stage only: days, hours or weeks; days when left out.",
+    )
+    days: Any = Field(
+        default=None,
+        description=(
+            "within_past, within_future, not_within_past, not_within_future: "
+            "a whole number of days, 1 or more."
+        ),
+    )
+    hours: Any = Field(
+        default=None,
+        description=(
+            "The relative-date ops on a date-time field: a whole number of "
+            "hours, 1 or more."
+        ),
     )
     on: str | None = Field(default=None, description="entered_stage/left_stage.")
     not_on: str | None = Field(default=None, description="entered_stage/left_stage.")

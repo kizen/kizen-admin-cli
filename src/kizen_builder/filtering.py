@@ -153,6 +153,15 @@ _TEXT_CONDITIONS = {
     "is_blank",
 }
 _NUMBER_CONDITIONS = {"=", "!=", "<", "<=", ">", ">=", "between", "is_blank"}
+# The editor's relative date ops, as (wire condition, direction). The value is
+# {unit, anchor: "now", offset, direction} (confirmed live 2026-12-08).
+_RELATIVE_DATE_OPS = {
+    "within_past": ("between", "past"),
+    "within_future": ("between", "future"),
+    "not_within_past": ("!between", "past"),
+    "not_within_future": ("!between", "future"),
+}
+_RELATIVE_DATE_UNITS = ("days", "hours")
 _DATE_CONDITIONS = {
     "=",
     "!=",
@@ -163,6 +172,7 @@ _DATE_CONDITIONS = {
     "between",
     "month_equals",
     "is_blank",
+    *_RELATIVE_DATE_OPS,
 }
 _SINGLE_SELECT_CONDITIONS = {"=", "!=", "is_any_of", "is_none_of", "is_blank"}
 _MULTI_OPTION_CONDITIONS = {
@@ -415,7 +425,15 @@ class FilterCondition:
                 value = [value]
 
         elif field_type in {"date", "datetime"}:
-            if isinstance(value, list):
+            if condition in _RELATIVE_DATE_OPS:
+                if field_type == "date" and value["unit"] == "hours":
+                    raise ValueError(
+                        f"op \"{condition}\" on field '{field['name']}' (date) "
+                        "takes days; hours needs a date-time field"
+                    )
+                condition = _RELATIVE_DATE_OPS[condition][0]
+                value = dict(value)
+            elif isinstance(value, list):
                 value = [_format_date_value(v) for v in value]
             else:
                 value = _format_date_value(value)
@@ -657,6 +675,39 @@ class Field:
 
     def between(self, start, end):
         return FilterCondition(self.field_apiname, "between", [start, end])
+
+    def within_past(self, days=None, hours=None):
+        return self._relative_date("within_past", days, hours)
+
+    def within_future(self, days=None, hours=None):
+        return self._relative_date("within_future", days, hours)
+
+    def not_within_past(self, days=None, hours=None):
+        return self._relative_date("not_within_past", days, hours)
+
+    def not_within_future(self, days=None, hours=None):
+        return self._relative_date("not_within_future", days, hours)
+
+    def _relative_date(self, op, days, hours):
+        given = {"days": days, "hours": hours}
+        given = {unit: n for unit, n in given.items() if n is not None}
+        if len(given) != 1:
+            raise ValueError(
+                f'op "{op}" takes exactly one of: {", ".join(_RELATIVE_DATE_UNITS)}'
+            )
+        ((unit, amount),) = given.items()
+        if not isinstance(amount, int) or isinstance(amount, bool) or amount < 1:
+            raise ValueError(
+                f'op "{op}": {unit} must be a whole number of 1 or more, '
+                f"got {json.dumps(amount, default=repr)}"
+            )
+        value = {
+            "unit": unit,
+            "anchor": "now",
+            "offset": str(amount),
+            "direction": _RELATIVE_DATE_OPS[op][1],
+        }
+        return FilterCondition(self.field_apiname, op, value)
 
     def is_any_of(self, *values):
         return FilterCondition(self.field_apiname, "is_any_of", values)
@@ -1507,6 +1558,8 @@ def as_custom_filters(expr):
 #    "more_than"|"less_than": <int>[, "units": "days"|"hours"|"weeks"]}
 #   {"field": "stage", "op": "entered_stage"|"left_stage", "value": "<stage>",
 #    "<on|not_on|earlier_than|...>": "YYYY-MM-DD"}
+#   {"field": "<date or date-time field>", "op": "within_past"|"within_future"|
+#    "not_within_past"|"not_within_future", "days"|"hours": <int>}
 #
 # Field names, option labels, and tag names resolve to UUIDs exactly as in
 # the DSL (the spec compiles TO the DSL). Ops with no value (is_blank,
@@ -1556,15 +1609,23 @@ _STAGE_OP_COMPARISONS = {
     "entered_stage": tuple(Field._STAGE_COMPARISONS),
     "left_stage": tuple(Field._STAGE_COMPARISONS),
 }
-_STAGE_OP_KEYS = {
+# Each op's keys beyond field, op, value and variable.
+_OP_KEYS = {
     "time_in_stage": {"more_than", "less_than", "units"},
     "entered_stage": set(Field._STAGE_COMPARISONS),
     "left_stage": set(Field._STAGE_COMPARISONS),
+    **dict.fromkeys(_RELATIVE_DATE_OPS, set(_RELATIVE_DATE_UNITS)),
 }
 _YYYY_MM_DD = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 VALID_SPEC_OPS = sorted(
-    {*_NO_VALUE_OPS, *_SCALAR_OPS, *_LIST_OPS, *_STAGE_OP_COMPARISONS}
+    {
+        *_NO_VALUE_OPS,
+        *_SCALAR_OPS,
+        *_LIST_OPS,
+        *_STAGE_OP_COMPARISONS,
+        *_RELATIVE_DATE_OPS,
+    }
 )
 
 # Spec op -> wire condition.
@@ -1585,6 +1646,8 @@ def _spec_op_condition_map():
         mapping[name] = fn(f, "x").condition
     for name, fn in _LIST_OPS.items():
         mapping[name] = fn(f, ["x", "y"]).condition
+    for name in _RELATIVE_DATE_OPS:
+        mapping[name] = getattr(f, name)(days=1).condition
     return mapping
 
 
@@ -1660,10 +1723,12 @@ def from_spec(spec, variables=None):
 
     if "field" in spec:
         op = spec.get("op")
-        allowed = {"field", "op", "value", "variable", *_STAGE_OP_KEYS.get(op, ())}
+        allowed = {"field", "op", "value", "variable", *_OP_KEYS.get(op, ())}
         unknown = set(spec) - allowed
         if unknown:
             raise ValueError(f"unknown keys in condition: {sorted(unknown)}")
+        if op in _RELATIVE_DATE_OPS:
+            return _relative_date_condition(op, spec)
         if "variable" in spec:
             return _variable_condition(spec, variables)
         field = Field(spec["field"])
@@ -1722,6 +1787,15 @@ def _stage_condition(field, op, spec):
             f'op "{op}": {key} must be a date as YYYY-MM-DD, got {json.dumps(amount)}'
         )
     return getattr(field, op)(stage, **{key: amount})
+
+
+def _relative_date_condition(op, spec):
+    for key in ("value", "variable"):
+        if key in spec:
+            raise ValueError(f'op "{op}" takes days or hours, not "{key}"')
+    return getattr(Field(spec["field"]), op)(
+        days=spec.get("days"), hours=spec.get("hours")
+    )
 
 
 def _is_yyyy_mm_dd(value):

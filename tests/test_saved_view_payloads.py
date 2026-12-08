@@ -231,6 +231,35 @@ def test_create_filter_group_compiles_a_stage_time_op(no_existing_views):
     }
 
 
+def test_create_filter_group_compiles_a_relative_date_op(no_existing_views):
+    from tests.filter_stub import StubClient
+
+    filtering.set_default_client(StubClient())
+    try:
+        plan = sv_planners.plan_create_filter_group(
+            "patients",
+            {
+                "name": "Not closed this week",
+                "config": {
+                    "all": [
+                        {"field": "fdate", "op": "not_within_past", "days": 7},
+                    ]
+                },
+            },
+        )
+    finally:
+        filtering.set_default_client(None)
+    (op,) = plan.operations
+    (clause,) = op.payload["config"]["query"][0]["filters"]
+    assert clause == {
+        "type": "fields_v2",
+        "subtype": "custom",
+        "field": '"custom"::53a730c8-851b-4421-bbe7-cd4004ac052e',
+        "condition": "!between",
+        "value": {"unit": "days", "anchor": "now", "offset": "7", "direction": "past"},
+    }
+
+
 def test_create_filter_group_invalid_filter_spec_raises(
     no_existing_views, filter_schema
 ):

@@ -14,6 +14,16 @@ called out explicitly under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- **Relative date filters.** Date and date-time fields take `within_past`,
+  `within_future`, `not_within_past` and `not_within_future` with `days`
+  (date-time fields also `hours`), for example
+  `{"field": "close_date", "op": "within_past", "days": 7}`. They work in
+  `records list --filter`, filter groups, dashlet filters and automation
+  condition and search steps, and show in Kizen's workflow editor as the
+  relative operator.
+
 ### Changed
 
 - **`automations activate` and `deactivate` send only the `active` flag**

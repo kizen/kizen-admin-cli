@@ -1,0 +1,447 @@
+{
+  "id": "a041cc25-c93c-4ca4-8876-8da551aa6ff2",
+  "name": "Relative dates",
+  "api_name": "relative_dates",
+  "ai_description": null,
+  "active": false,
+  "type": "record_based",
+  "custom_object": {
+    "id": "8c3f0149-6915-4370-940f-2e61848d6842",
+    "name": "object_with_workflow",
+    "description": null,
+    "entity_name": "object with workflow",
+    "object_name": "object with workflow",
+    "object_class": "custom_objects",
+    "object_type": "pipeline",
+    "default_on_activities": true,
+    "deleted": false
+  },
+  "user_description": "",
+  "folder": {
+    "id": "44b300c0-ce2c-4c49-a427-44a25f85bfad",
+    "name": "<business_root>"
+  },
+  "triggers": [
+    {
+      "id": "7b4d8569-7841-4dea-80a6-2b9c01a45c8b",
+      "description": "Manual",
+      "user_description": "",
+      "trigger_type": "manual",
+      "stats": {
+        "number_completed": 0
+      }
+    }
+  ],
+  "steps": [
+    {
+      "id": "a3c752f8-3042-45c5-a47d-978827a195d1",
+      "step_type": "initialize_variable",
+      "order": 0,
+      "description": "rec_var = <i>empty</i>",
+      "user_description": "",
+      "stats": {
+        "number_completed": 0,
+        "number_failed": 0,
+        "number_pending": 0
+      },
+      "parent_step_id": null,
+      "parent_condition": "",
+      "action_initialize_variable": {
+        "sources": [],
+        "variable": {
+          "id": "18497bd0-2e51-4be9-bfd8-35237e25aa05",
+          "name": "rec_var",
+          "data_type": "entity",
+          "data_subtype": {
+            "id": "8c3f0149-6915-4370-940f-2e61848d6842",
+            "name": "object_with_workflow",
+            "description": null,
+            "entity_name": "object with workflow",
+            "object_name": "object with workflow",
+            "object_class": "custom_objects",
+            "object_type": "pipeline",
+            "default_on_activities": true,
+            "deleted": false
+          },
+          "input_format": null,
+          "output_format": null,
+          "created": "2026-12-08T14:37:04.846523Z",
+          "deleted": false,
+          "is_array": false,
+          "is_return_variable": false,
+          "is_array_item_variable": false,
+          "source_array_variable": null
+        },
+        "is_required": false,
+        "array_aggregation_mode": "add_all",
+        "deduplicate_array": false
+      },
+      "action_on_failure": "notify_pause",
+      "should_skip_execution": false,
+      "error_notification_severity_level": "inherit",
+      "is_branch_group_initiator": false
+    },
+    {
+      "id": "91401f78-8f06-4ea8-9cac-3ad37e080c07",
+      "step_type": "initialize_variable",
+      "order": 1,
+      "description": "got_msg = <i>empty</i>",
+      "user_description": "",
+      "stats": {
+        "number_completed": 0,
+        "number_failed": 0,
+        "number_pending": 0
+      },
+      "parent_step_id": "a3c752f8-3042-45c5-a47d-978827a195d1",
+      "parent_condition": "",
+      "action_initialize_variable": {
+        "sources": [],
+        "variable": {
+          "id": "ccc0331f-87d7-4f81-b36e-772d681d3929",
+          "name": "got_msg",
+          "data_type": "string",
+          "data_subtype": null,
+          "input_format": null,
+          "output_format": null,
+          "created": "2026-12-08T14:37:04.853599Z",
+          "deleted": false,
+          "is_array": false,
+          "is_return_variable": false,
+          "is_array_item_variable": false,
+          "source_array_variable": null
+        },
+        "is_required": false,
+        "array_aggregation_mode": "add_all",
+        "deduplicate_array": false
+      },
+      "action_on_failure": "notify_pause",
+      "should_skip_execution": false,
+      "error_notification_severity_level": "inherit",
+      "is_branch_group_initiator": false
+    },
+    {
+      "id": "012aa5c8-12a0-4c09-ada9-e48f13af193c",
+      "step_type": "condition",
+      "order": 2,
+      "description": "object with workflow Fields 'Estimated Close Date' Within Past Static Value 7 days AND Fields 'Actual Close Date' Within Future Static Value 12 hours AND Variable Value 'got_msg' Equals Record Variable Field 'rec_var' 'object with workflow Name'",
+      "user_description": "",
+      "stats": {
+        "number_completed": 0,
+        "number_failed": 0,
+        "number_pending": 0,
+        "number_yes": 0,
+        "number_no": 0
+      },
+      "parent_step_id": "91401f78-8f06-4ea8-9cac-3ad37e080c07",
+      "parent_condition": "",
+      "step_condition": {
+        "type": "custom_filter",
+        "filter_config": {
+          "and": false,
+          "query": [
+            {
+              "id": "query-0",
+              "and": true,
+              "filters": [
+                {
+                  "type": "fields",
+                  "field": "estimated_close_date",
+                  "value": {
+                    "unit": "days",
+                    "anchor": "now",
+                    "offset": "7",
+                    "direction": "past"
+                  },
+                  "subtype": "non_custom",
+                  "condition": "between",
+                  "view_model": [
+                    [
+                      "filter_type",
+                      {
+                        "vars": [
+                          [
+                            "fields_settings_search",
+                            true
+                          ],
+                          [
+                            "custom_object_id",
+                            "8c3f0149-6915-4370-940f-2e61848d6842"
+                          ],
+                          [
+                            "object_type",
+                            "pipeline"
+                          ],
+                          [
+                            "client_tag_field_id",
+                            "f6a89dd0-7e37-42fb-92f6-eef59ddade10"
+                          ]
+                        ],
+                        "filter_type": "fields"
+                      }
+                    ],
+                    [
+                      "field_id",
+                      {
+                        "url": "/pipelines/8c3f0149-6915-4370-940f-2e61848d6842/fields/9e622ee1-3b9e-4284-adbc-7f89a9b99d33",
+                        "method": "GET",
+                        "error_message": {
+                          "404": "The field has been deleted"
+                        },
+                        "error_response": {
+                          "name": "estimated_close_date",
+                          "relation": {},
+                          "field_type": "date"
+                        }
+                      }
+                    ],
+                    [
+                      "condition",
+                      "within_past"
+                    ],
+                    [
+                      "value_type",
+                      "static"
+                    ],
+                    [
+                      "interval_value",
+                      "7"
+                    ],
+                    [
+                      "interval",
+                      "days"
+                    ]
+                  ],
+                  "description": "Fields 'Estimated Close Date' Within Past Static Value 7 days "
+                },
+                {
+                  "type": "fields",
+                  "field": "actual_close_date",
+                  "value": {
+                    "unit": "hours",
+                    "anchor": "now",
+                    "offset": "12",
+                    "direction": "future"
+                  },
+                  "subtype": "non_custom",
+                  "condition": "between",
+                  "view_model": [
+                    [
+                      "filter_type",
+                      {
+                        "vars": [
+                          [
+                            "fields_settings_search",
+                            true
+                          ],
+                          [
+                            "custom_object_id",
+                            "8c3f0149-6915-4370-940f-2e61848d6842"
+                          ],
+                          [
+                            "object_type",
+                            "pipeline"
+                          ],
+                          [
+                            "client_tag_field_id",
+                            "f6a89dd0-7e37-42fb-92f6-eef59ddade10"
+                          ]
+                        ],
+                        "filter_type": "fields"
+                      }
+                    ],
+                    [
+                      "field_id",
+                      {
+                        "url": "/pipelines/8c3f0149-6915-4370-940f-2e61848d6842/fields/e41a5d47-d358-4c29-b2e1-1d5937fe92d7",
+                        "method": "GET",
+                        "error_message": {
+                          "404": "The field has been deleted"
+                        },
+                        "error_response": {
+                          "name": "actual_close_date",
+                          "relation": {},
+                          "field_type": "datetime"
+                        }
+                      }
+                    ],
+                    [
+                      "condition",
+                      "within_future"
+                    ],
+                    [
+                      "value_type",
+                      "static"
+                    ],
+                    [
+                      "interval_value",
+                      "12"
+                    ],
+                    [
+                      "interval",
+                      "hours"
+                    ]
+                  ],
+                  "description": "Fields 'Actual Close Date' Within Future Static Value 12 hours "
+                },
+                {
+                  "type": "variable",
+                  "subtype": "automation_variable",
+                  "condition": "=",
+                  "rhs_value": "rec_var",
+                  "value_type": "entity_variable_field",
+                  "view_model": [
+                    [
+                      "filter_type",
+                      {
+                        "vars": [
+                          [
+                            "fields_settings_search",
+                            true
+                          ],
+                          [
+                            "custom_object_id",
+                            "8c3f0149-6915-4370-940f-2e61848d6842"
+                          ],
+                          [
+                            "object_type",
+                            "pipeline"
+                          ],
+                          [
+                            "client_tag_field_id",
+                            "f6a89dd0-7e37-42fb-92f6-eef59ddade10"
+                          ]
+                        ],
+                        "filter_type": "variable"
+                      }
+                    ],
+                    [
+                      "lhs_variable",
+                      {
+                        "name": "got_msg",
+                        "is_array": false,
+                        "data_type": "string"
+                      }
+                    ],
+                    [
+                      "condition",
+                      "equals"
+                    ],
+                    [
+                      "value_type",
+                      "entity_variable_field"
+                    ],
+                    [
+                      "entity_variable",
+                      {
+                        "name": "rec_var",
+                        "is_array": false,
+                        "data_type": "entity",
+                        "data_subtype": {
+                          "id": "8c3f0149-6915-4370-940f-2e61848d6842",
+                          "name": "object_with_workflow",
+                          "deleted": false,
+                          "description": null,
+                          "entity_name": "object with workflow",
+                          "object_name": "object with workflow",
+                          "object_type": "pipeline"
+                        }
+                      }
+                    ],
+                    [
+                      "entity_variable_field",
+                      {
+                        "url": "/custom-objects/8c3f0149-6915-4370-940f-2e61848d6842/fields/d3435ba5-8cdb-494b-9748-c8c1c8e1fcea",
+                        "method": "GET",
+                        "error_message": {
+                          "404": "The field has been deleted"
+                        },
+                        "error_response": {
+                          "name": "name",
+                          "relation": {},
+                          "field_type": "text"
+                        }
+                      }
+                    ]
+                  ],
+                  "description": "Variable Value 'got_msg' Equals Record Variable Field 'rec_var' 'object with workflow Name'",
+                  "rhs_value_type": "entity_variable_field",
+                  "lhs_variable_name": "got_msg",
+                  "entity_variable_field": "d3435ba5-8cdb-494b-9748-c8c1c8e1fcea"
+                }
+              ]
+            }
+          ],
+          "invalid": false
+        },
+        "llm_decision": null,
+        "yes_steps": [
+          {
+            "id": "823edece-36c7-4e75-9468-a70cc4ff8c33"
+          }
+        ],
+        "no_steps": [],
+        "groups": []
+      },
+      "action_on_failure": "notify_pause",
+      "should_skip_execution": false,
+      "error_notification_severity_level": "inherit",
+      "is_branch_group_initiator": false
+    }
+  ],
+  "variables": [
+    {
+      "id": "18497bd0-2e51-4be9-bfd8-35237e25aa05",
+      "name": "rec_var",
+      "data_type": "entity",
+      "data_subtype": {
+        "id": "8c3f0149-6915-4370-940f-2e61848d6842",
+        "name": "object_with_workflow",
+        "description": null,
+        "entity_name": "object with workflow",
+        "object_name": "object with workflow",
+        "object_class": "custom_objects",
+        "object_type": "pipeline",
+        "default_on_activities": true,
+        "deleted": false
+      },
+      "input_format": null,
+      "output_format": null,
+      "created": "2026-12-08T14:37:04.846523Z",
+      "deleted": false,
+      "is_array": false,
+      "is_return_variable": false,
+      "is_array_item_variable": false,
+      "source_array_variable": null
+    },
+    {
+      "id": "ccc0331f-87d7-4f81-b36e-772d681d3929",
+      "name": "got_msg",
+      "data_type": "string",
+      "data_subtype": null,
+      "input_format": null,
+      "output_format": null,
+      "created": "2026-12-08T14:37:04.853599Z",
+      "deleted": false,
+      "is_array": false,
+      "is_return_variable": false,
+      "is_array_item_variable": false,
+      "source_array_variable": null
+    }
+  ],
+  "revision": 6,
+  "error_notification_email": null,
+  "skip_non_working_days": false,
+  "number_active": 0,
+  "number_paused": 0,
+  "number_completed": 0,
+  "priority_rank": 10,
+  "trigger_throttle_seconds": 0.0,
+  "created": "2026-12-08T08:35:24.813862-06:00",
+  "updated": "2026-12-08T08:47:53.239180-06:00",
+  "debug_next_n_executions": 0,
+  "error_notification_severity_level": "error",
+  "is_callable": false,
+  "repeated_return_behavior": "skip",
+  "concurrency_limit": "only_one_active_per_record",
+  "concurrent_execution_behavior": "queue"
+}
