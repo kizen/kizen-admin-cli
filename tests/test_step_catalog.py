@@ -376,7 +376,15 @@ def _built_variants(type_name, target="patients", **fills):
 
 
 def test_create_related_entity_variants_build_a_payload(patch_live_lookups):
-    for variant, block in _built_variants("create_related_entity"):
+    for variant, block in _built_variants(
+        "create_related_entity",
+        **{
+            "<field api_name>": "chief_complaint",
+            "<another field api_name>": "department",
+            "<value or option label>": "Chest pain",
+            "<object>.<field>": "patients.mrn",
+        },
+    ):
         assert set(variant.block) <= set(block), variant.name
         for key in ("new_entity_owner_type", "new_entity_owner_sub_type"):
             assert block.get(key) == variant.block.get(key), variant.name

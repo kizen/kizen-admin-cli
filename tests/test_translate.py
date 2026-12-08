@@ -41,6 +41,7 @@ ALL_FIXTURES = [
     "automations/condition_variable_rhs.raw.json",
     "automations/condition_variable_rhs_pipeline.raw.json",
     "automations/create_and_modify_related.raw.json",
+    "automations/create_related_new_entity_fields.raw.json",
     "automations/email_received.raw.json",
     "automations/extraction_input_sources.raw.json",
     "automations/find_single_record.raw.json",
@@ -790,20 +791,6 @@ _FALLBACK_APP = {
     "secrets": [{"name": "api_key", "value": "sk-****"}],
 }
 _RELEASE_KEYS = {
-    "create_related_entity": {
-        "new_entity_owner_resolution": "update_if_blank",
-        "new_entity_stage_resolution": "update_if_blank",
-        "new_entity_fields": [
-            {
-                "id": "5d1e2f3a-4b5c-4d6e-8f70-81a2b3c4d5e6",
-                "field_to_modify": {"id": "e7f1ddd1-7861-4328-94b3-1f9008c81f24"},
-                "field_resolution": "overwrite",
-                "value_source": {"type": "specific_value", "value": "zz"},
-                "specific_field_value": "zz",
-                "field_value_mappings": [],
-            }
-        ],
-    },
     "call_llm": {
         "fallback_model_name": "openai/gpt-5.4-mini",
         "fallback_business_plugin_app": _FALLBACK_APP,
