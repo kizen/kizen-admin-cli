@@ -335,9 +335,15 @@ def _get_json(
         "user_description": payload.get("user_description", ""),
         "skip_non_working_days": payload["skip_non_working_days"],
     }
-    for field in ("error_notification_email", "priority_rank"):
+    for field in (
+        "error_notification_email",
+        "priority_rank",
+        "repeated_return_behavior",
+    ):
         if payload.get(field) is not None:
             top[field] = payload[field]
+    if result.get("is_callable") is not None:
+        top["is_callable"] = result["is_callable"]
     return _fit(
         {
             **top,
@@ -766,6 +772,12 @@ def _print_start_result(result: dict[str, Any]) -> None:
         if overrides:
             seeded = ", ".join(f"{o['variable_name']}={o['value']}" for o in overrides)
             console.print(f"[dim]seeded:[/dim] {seeded}")
+        if result.get("return_values"):
+            returned = ", ".join(
+                f"{name}={value.get('display_value') or ''}"
+                for name, value in result["return_values"].items()
+            )
+            console.print(f"[dim]returned:[/dim] {escape(returned)}", emoji=False)
         console.print(f"[dim]View it with:[/dim] kizen automations runs view {exec_id}")
     else:
         console.print("[yellow]started — no execution ID in response[/yellow]")

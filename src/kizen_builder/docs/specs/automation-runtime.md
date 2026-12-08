@@ -41,6 +41,9 @@ view --wait` below, and so are the exit codes (`completed` → 0,
 `failed`/`cancelled` → 1, timeout or `paused*` → 3).
 `--json --wait` never interleaves streaming text with the JSON blob; with
 `--show-logs` its payload also carries the full step history under `steps`.
+When the finished run returned values (an automation with return
+variables), `--wait` ends with a `returned: name=value, …` line of each
+value's display text, and `--json` carries them under `return_values`.
 
 ## Watching a run
 

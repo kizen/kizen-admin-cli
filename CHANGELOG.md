@@ -14,6 +14,15 @@ called out explicitly under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- **Automations can call another agentic workflow and use what it returns.**
+  A `call_automation` step starts it, waits, and maps its return values to
+  variables or fields. A `return_values` step sets them, and
+  `is_return_variable: true` on a variable makes it one. `kizen automations
+  step-types show call_automation` lists the choices. `start --wait` prints
+  what a run returned.
+
 ### Changed
 
 - **`automations activate` and `deactivate` send only the `active` flag**
@@ -34,6 +43,10 @@ called out explicitly under **Changed** or **Removed**.
 - **Automations with an AI step or a plugin step can be shown, diffed,
   activated, deactivated, round-tripped and edited with `steps` again.** Since
   Kizen's 2026-12-07 release the CLI refused them.
+
+- **Automations with a Return Values or Call Agentic Workflow step can be
+  edited again.** `update`, `roundtrip --execute`, `activate`, `deactivate`
+  and `steps` failed on them with a 400 since Kizen's 2026-12-07 release.
 
 ## [0.8.0] — 2026-11-30
 

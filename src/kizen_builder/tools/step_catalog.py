@@ -1818,6 +1818,262 @@ _EXIT_LOOP = Guide(
         "The CLI sends the loop's key. Kizen reads it back as the loop's id, "
         "and `steps get` and `roundtrip` show the key again; `diff` counts "
         "the two as no change.",
+        'A CLI-created exit loop reads back as "Exit Loop"; the UI writes '
+        '"Exit <array> Loop", so set `description` to match.',
+    ),
+)
+
+_RETURN_VARIABLE_NOTE = (
+    "`variable.is_return_variable: true` makes the variable a value this "
+    "automation returns to a call_automation caller. Every return_values "
+    "step must assign it (`kizen automations step-types show "
+    "return_values`). Kizen's builder adds one from a Return Values step's "
+    "Add Return Variable. Left out on update or `steps edit`, the live "
+    "value stays."
+)
+_INITIALIZE_VARIABLE = Guide(notes=(*_VARIABLE_SOURCES.notes, _RETURN_VARIABLE_NOTE))
+
+_VALUE_SOURCE_TYPES = (
+    Option("automation_variable", ("variable",), "Agentic Workflow Variable"),
+    Option("context_entity_field", ("field",), "<object> Field Value"),
+    Option(
+        "related_object_field",
+        ("relationship_field", "field"),
+        "Related Object Field",
+    ),
+    Option(
+        "automation_entity_variable_field",
+        ("variable", "field"),
+        "Agentic Workflow Variable Record Field",
+    ),
+    Option("specific_value", ("value", "value_datatype"), "Specific Value"),
+    Option("blank", note="Blank Value"),
+)
+
+_CALL_AUTOMATION = Guide(
+    variants=(
+        Variant(
+            "this_record",
+            "Run a record-based automation on this record with one variable "
+            "set, and keep one of its return values in a variable.",
+            {
+                "target_automation": "<automation api_name>",
+                "target_record_source": {"type": "context_entity"},
+                "variable_overrides": [
+                    {
+                        "source": {
+                            "type": "specific_value",
+                            "value": "<value>",
+                            "value_datatype": "string",
+                        },
+                        "destination": {
+                            "type": "automation_variable",
+                            "variable": "<variable of the called automation>",
+                        },
+                    }
+                ],
+                "return_value_assignments": [
+                    {
+                        "source": {
+                            "type": "automation_variable",
+                            "variable": "<return variable of the called automation>",
+                        },
+                        "destination": {
+                            "type": "automation_variable",
+                            "variable": "<variable>",
+                        },
+                    }
+                ],
+            },
+        ),
+        Variant(
+            "global_target",
+            "Run a global automation and write one of its return values to a "
+            "field on this record.",
+            {
+                "target_automation": "<global automation api_name>",
+                "return_value_assignments": [
+                    {
+                        "source": {
+                            "type": "automation_variable",
+                            "variable": "<return variable of the called automation>",
+                        },
+                        "destination": {
+                            "type": "context_entity_field",
+                            "field": "<object>.<field>",
+                        },
+                        "value_resolution": "overwrite",
+                    }
+                ],
+            },
+        ),
+    ),
+    selectors=(
+        Selector(
+            "target_record_source.type",
+            (
+                Option("context_entity", note="This <object> Record"),
+                Option(
+                    "automation_variable",
+                    ("variable",),
+                    "Record from Agentic Workflow Variable",
+                ),
+                Option(
+                    "context_entity_field",
+                    ("field",),
+                    "a relationship field on this record; the UI's Related Object save is unobserved",
+                ),
+            ),
+        ),
+        Selector("variable_overrides[].source.type", _VALUE_SOURCE_TYPES),
+        Selector(
+            "return_value_assignments[].destination.type",
+            (
+                Option("automation_variable", ("variable",), "Variable"),
+                Option("context_entity_field", ("field",), "Field on this Object"),
+                Option(
+                    "related_object_field",
+                    ("relationship_field", "field"),
+                    "Field on Related Object",
+                ),
+                Option(
+                    "automation_entity_variable_field",
+                    ("variable", "field"),
+                    "Field on Record Variable",
+                ),
+            ),
+        ),
+        Selector(
+            "return_value_assignments[].value_resolution",
+            (
+                Option("overwrite", note="Overwrite"),
+                Option("overwrite_except_null", note="Overwrite (Skip Blanks)"),
+                Option("update_if_blank", note="Update if Blank"),
+                Option("add_only", note="an array variable or a multi-value field"),
+            ),
+            default="overwrite",
+        ),
+    ),
+    lookups=(
+        Lookup(
+            "target_automation",
+            "kizen automations list",
+            "an active automation: api_name or UUID",
+        ),
+        Lookup(
+            "return_value_assignments[].source.variable",
+            "kizen automations get <target_automation> --json",
+            "its variables with is_return_variable: true",
+        ),
+    ),
+    notes=(
+        "Only an active automation can be called. A step saved against one "
+        'that is later switched off pauses each run with "Called agentic '
+        'workflow is deleted or inactive" (confirmed live 2026-12-08); the '
+        "CLI warns when a target is inactive.",
+        "`target_record_source` is required when the called automation is "
+        "record-based and left out when it is global. `context_entity` runs "
+        "it on this record, `automation_variable` on the record an entity "
+        "variable holds, and `context_entity_field` on the record a "
+        "relationship field on this record points at. The record must be "
+        "of the called automation's object.",
+        "A variable override's destination is a variable of the called "
+        "automation, and a capture's source is one of its return variables. "
+        "Each override replaces that variable's initial value for the run.",
+        _numbered(
+            "At run time (confirmed live 2026-12-08):",
+            "The step waits for the called run. The first Return Values step "
+            "that runs there sets what comes back: a later change to the "
+            "variable, or a later Return Values step, doesn't change it.",
+            "When no Return Values step runs, the return variables' values "
+            "when the run completes come back.",
+            "A called run that pauses on a failure leaves this run active and "
+            'waiting. It pauses only when that run is cancelled ("Called '
+            'agentic workflow execution is cancelled").',
+        ),
+    ),
+)
+
+_RETURN_VALUES = Guide(
+    variants=(
+        Variant(
+            "minimal",
+            "Return a variable's value and a field of this record, then stop.",
+            {
+                "after_return": "stop",
+                "assignments": [
+                    {
+                        "source": {
+                            "type": "automation_variable",
+                            "variable": "<variable>",
+                        },
+                        "destination": {
+                            "type": "automation_variable",
+                            "variable": "<return variable>",
+                        },
+                        "is_required": True,
+                    },
+                    {
+                        "source": {
+                            "type": "context_entity_field",
+                            "field": "<object>.<field>",
+                        },
+                        "destination": {
+                            "type": "automation_variable",
+                            "variable": "<another return variable>",
+                        },
+                    },
+                ],
+            },
+        ),
+    ),
+    selectors=(
+        Selector(
+            "assignments[].source.type",
+            tuple(
+                Option(o.value, o.needs, label)
+                for o, label in zip(
+                    _VALUE_SOURCE_TYPES,
+                    (
+                        "Variable",
+                        "Field on this Object",
+                        "Field from Related Object",
+                        "Agentic Workflow Variable Record Field",
+                        "Static Value",
+                        "Blank",
+                    ),
+                    strict=True,
+                )
+            ),
+        ),
+        Selector(
+            "after_return",
+            (
+                Option("continue", note="Continue the current Agentic Workflow"),
+                Option("stop", note="Stop the current Agentic Workflow"),
+            ),
+            default="continue",
+        ),
+    ),
+    notes=(
+        "Each return variable is an initialize_variable whose `variable` "
+        "sets `is_return_variable: true`. Every return_values step assigns "
+        "every return variable exactly once, and nothing else; the CLI "
+        "refuses one that doesn't, naming the variables.",
+        "A return variable named as its own source is accepted (confirmed "
+        "live 2026-12-08). It presumably returns the variable's current "
+        'value, Kizen\'s "Current Variable Value"; no UI-built step was '
+        "read to confirm it.",
+        "`is_required: true` pauses the run when the value is blank.",
+        _numbered(
+            "More than one Return Values step (confirmed live 2026-12-08):",
+            "The first one that runs sets what the caller gets.",
+            "The automation's `repeated_return_behavior` decides what a "
+            "later one does: `skip` it (Kizen's default) or `fail`, which "
+            'pauses the run with "Agentic workflow has already returned '
+            'values". The caller already has the first values either way.',
+            "`is_callable` reads true once the automation has one.",
+        ),
     ),
 )
 
@@ -1825,6 +2081,7 @@ _STEP_GUIDES: dict[str, Guide] = {
     "archive_record": _ARCHIVE_RECORD,
     "assign_team_member": _ASSIGN_TEAM_MEMBER,
     "audio_transcription": _EXTRACTION,
+    "call_automation": _CALL_AUTOMATION,
     "call_llm": _CALL_LLM,
     "change_field_value": _CHANGE_FIELD_VALUE,
     "code_step": _CODE_STEP,
@@ -1834,12 +2091,13 @@ _STEP_GUIDES: dict[str, Guide] = {
     "file_content_extraction": _EXTRACTION,
     "find_single_record": _FIND_SINGLE_RECORD,
     "goal": _GOAL,
-    "initialize_variable": _VARIABLE_SOURCES,
+    "initialize_variable": _INITIALIZE_VARIABLE,
     "math_operator": _MATH_OPERATOR,
     "modify_related_entities": _MODIFY_RELATED_ENTITIES,
     "notify_member_via_email": _NOTIFY_MEMBER_VIA_EMAIL,
     "notify_member_via_text": _SENDS_TEXT,
     "plugin_code_step": _PLUGIN_CODE_STEP,
+    "return_values": _RETURN_VALUES,
     "schedule_activity": _SCHEDULE_ACTIVITY,
     "search_records": _SEARCH_RECORDS,
     "send_related_contact_email": _SEND_RELATED_CONTACT_EMAIL,

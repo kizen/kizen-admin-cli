@@ -120,6 +120,9 @@ LOOP_STEPS = frozenset(
     }
 )
 
+#: `drift_called_automation` and `drift_call_steps`: a callee and its caller.
+CALL_STEPS = frozenset({"initialize_variable", "call_automation", "return_values"})
+
 #: Needs an installed plugin that ships steps; skipped when there is none.
 PLUGIN_STEPS = frozenset({"plugin_code_step"})
 
@@ -134,6 +137,7 @@ COVERED_STEP_TYPES = (
     | AI_STEPS
     | ACTIVITY_STEPS
     | PLUGIN_STEPS
+    | CALL_STEPS
 )
 
 #: Nine of the twelve wired trigger types ride on one record-based automation.
@@ -1432,6 +1436,215 @@ def test_activity_references_name_the_triggers(
         drift_control_flow["uuid"],
     }
     _assert_references_fidelity(load_fixture("references/activity_used.json"), [live])
+
+
+# ---------------------------------------------------------------------------
+# Call Agentic Workflow and Return Values: a callee and its caller
+# ---------------------------------------------------------------------------
+
+
+def _string_variable(key: str, parent: str | None, name: str, **variable) -> dict:
+    return {
+        "key": key,
+        "step_type": "initialize_variable",
+        "order": 0,
+        "parent_key": parent,
+        "action_initialize_variable": {
+            "variable": {"name": name, "data_type": "string", **variable},
+            "sources": [],
+        },
+    }
+
+
+def _ordered(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    for i, step in enumerate(steps):
+        step["order"] = i
+    return steps
+
+
+def _returned(source: dict[str, Any], name: str) -> dict[str, Any]:
+    return {
+        "source": source,
+        "destination": {"type": "automation_variable", "variable": name},
+    }
+
+
+@pytest.fixture(scope="session")
+def drift_called_automation(drift_client, scratch, drift_object) -> dict[str, Any]:
+    """An **active** callee with two return variables and two Return Values
+    steps, `continue` then `stop`. Kizen saves a call to an inactive one but
+    each run then pauses, so it's active. Safe to leave active: its only
+    trigger is the auto-prepended `manual` one."""
+    spec = _base_spec("callee", drift_object)
+    spec["active"] = True
+    spec["repeated_return_behavior"] = "fail"
+    spec["steps"] = _ordered(
+        [
+            _string_variable("v_in", None, "drift_in"),
+            _string_variable("v_a", "v_in", "drift_out_a", is_return_variable=True),
+            _string_variable("v_b", "v_a", "drift_out_b", is_return_variable=True),
+            {
+                "key": "first_return",
+                "step_type": "return_values",
+                "parent_key": "v_b",
+                "action_return_values": {
+                    "after_return": "continue",
+                    "assignments": [
+                        _returned(
+                            {"type": "automation_variable", "variable": "drift_in"},
+                            "drift_out_a",
+                        ),
+                        _returned({"type": "blank"}, "drift_out_b"),
+                    ],
+                },
+            },
+            {
+                "key": "second_return",
+                "step_type": "return_values",
+                "parent_key": "first_return",
+                "action_return_values": {
+                    "after_return": "stop",
+                    "assignments": [
+                        _returned(
+                            {
+                                "type": "specific_value",
+                                "value": "drift",
+                                "value_datatype": "string",
+                            },
+                            "drift_out_a",
+                        ),
+                        _returned({"type": "blank"}, "drift_out_b"),
+                    ],
+                },
+            },
+        ]
+    )
+    record = _create_automation(drift_client, scratch, spec)
+    assert record["live"]["active"] is True
+    return record
+
+
+@pytest.fixture(scope="session")
+def drift_call_steps(
+    drift_client, scratch, drift_object, drift_step_fields, drift_called_automation
+) -> dict[str, Any]:
+    """A caller: this record as the callee's record, one override, and one
+    capture into a variable and one into a field on this record."""
+    spec = _base_spec("caller", drift_object)
+    spec["steps"] = _ordered(
+        [
+            _string_variable("v_got", None, "drift_got"),
+            {
+                "key": "call",
+                "step_type": "call_automation",
+                "parent_key": "v_got",
+                "action_call_automation": {
+                    "target_automation": drift_called_automation["uuid"],
+                    "target_record_source": {"type": "context_entity"},
+                    "variable_overrides": [
+                        {
+                            "source": {
+                                "type": "specific_value",
+                                "value": "from the caller",
+                                "value_datatype": "string",
+                            },
+                            "destination": {
+                                "type": "automation_variable",
+                                "variable": "drift_in",
+                            },
+                        }
+                    ],
+                    "return_value_assignments": [
+                        {
+                            "source": {
+                                "type": "automation_variable",
+                                "variable": "drift_out_a",
+                            },
+                            "destination": {
+                                "type": "automation_variable",
+                                "variable": "drift_got",
+                            },
+                        },
+                        {
+                            "source": {
+                                "type": "automation_variable",
+                                "variable": "drift_out_b",
+                            },
+                            "destination": {
+                                "type": "context_entity_field",
+                                "field": drift_step_fields["text"]["id"],
+                            },
+                        },
+                    ],
+                },
+            },
+        ]
+    )
+    return _create_automation(drift_client, scratch, spec)
+
+
+def test_call_steps_are_accepted(drift_called_automation, drift_call_steps):
+    sent = _sent_step_types(drift_called_automation) | _sent_step_types(
+        drift_call_steps
+    )
+    assert sent == set(CALL_STEPS)
+    live = set(_live_steps_by_type(drift_called_automation)) | set(
+        _live_steps_by_type(drift_call_steps)
+    )
+    assert live == set(CALL_STEPS)
+
+
+def test_return_values_read_back_as_sent(drift_called_automation):
+    live = drift_called_automation["live"]
+    assert live["repeated_return_behavior"] == "fail"
+    assert live["is_callable"] is True
+    returns = [
+        s["action_return_values"]
+        for s in _live_steps_by_type(drift_called_automation)["return_values"]
+    ]
+    assert sorted(b["after_return"] for b in returns) == ["continue", "stop"]
+    for block in returns:
+        assert [a["destination"]["variable"]["name"] for a in block["assignments"]] == [
+            "drift_out_a",
+            "drift_out_b",
+        ]
+    declared = {
+        s["action_initialize_variable"]["variable"]["name"]: s[
+            "action_initialize_variable"
+        ]["variable"]["is_return_variable"]
+        for s in _live_steps_by_type(drift_called_automation)["initialize_variable"]
+    }
+    assert declared == {"drift_in": False, "drift_out_a": True, "drift_out_b": True}
+
+
+def test_call_automation_reads_back_as_sent(
+    drift_call_steps, drift_called_automation, drift_step_fields
+):
+    (step,) = _live_steps_by_type(drift_call_steps)["call_automation"]
+    block = step["action_call_automation"]
+    assert block["target_automation"]["id"] == drift_called_automation["uuid"]
+    assert block["target_record_source"]["type"] == "context_entity"
+    (override,) = block["variable_overrides"]
+    assert override["destination"]["variable"]["name"] == "drift_in"
+    captures = block["return_value_assignments"]
+    assert [c["source"]["variable"]["name"] for c in captures] == [
+        "drift_out_a",
+        "drift_out_b",
+    ]
+    assert captures[0]["destination"]["variable"]["name"] == "drift_got"
+    assert captures[1]["destination"]["field"]["id"] == drift_step_fields["text"]["id"]
+    assert [c["value_resolution"] for c in captures] == ["overwrite", "overwrite"]
+    assert drift_call_steps["live"]["is_callable"] is False
+
+
+def test_call_steps_put_back_unchanged(
+    drift_client, drift_called_automation, drift_call_steps
+):
+    """What `roundtrip --execute` does. Before 2026-12-08 the callee's PUT
+    400'd for want of `repeated_return_behavior`, and the caller's for its
+    echoed read dialect."""
+    _put_back_unchanged(drift_client, drift_called_automation)
+    _put_back_unchanged(drift_client, drift_call_steps)
 
 
 # ---------------------------------------------------------------------------
@@ -2989,6 +3202,8 @@ THEMED_AUTOMATIONS = (
     "drift_extraction_sources",
     "drift_plugin_steps",
     "drift_activity_steps",
+    "drift_called_automation",
+    "drift_call_steps",
 )
 
 

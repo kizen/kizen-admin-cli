@@ -40,6 +40,7 @@ automations are in `kizen docs show automation-patterns`.
 | `target_object` | api_name | **Required for `record_based`.** |
 | `active` | bool \| null | Left out on create, `false`: author inactive, then `automations activate`. Left out on update, the live value stays. |
 | `folder` | string | Folder name or UUID (`kizen automations folders list`). Left out on update, the current folder stays. |
+| `repeated_return_behavior` | enum | `skip` or `fail`: what a Return Values step after the first return does. Left out on create, `skip` when the automation has one; on update, the live value. |
 | `triggers` | `AutomationTriggerDef[]` | A `manual` trigger is added when the spec has none. |
 | `steps` | `AutomationStepDef[]` | The graph, below. |
 
@@ -118,8 +119,7 @@ has all five. `steps add` of a loop adds its closer and item variable
 (`kizen docs show automation-step`). Kizen's editor names a loop "For each
 item in '<array>'" and its item step "Item Reference Variable", but a
 CLI-created one reads back as "Loop" and "Initialize Variable", so set
-`description` to match. Confirmed live 2026-10-27. A CLI-created exit loop
-reads back as "Exit Loop"; the UI writes "Exit <array> Loop".
+`description` to match. Confirmed live 2026-10-27.
 
 ## Variables
 
@@ -145,11 +145,8 @@ reads back as "Exit Loop"; the UI writes "Exit <array> Loop".
   A new step (`create`, `steps add`, or one an `update` adds) that leaves it
   out on an array variable gets `add_only`, as Kizen's builder picks for a
   new step. A step with an `id` keeps its stored value, so deleting the key
-  doesn't clear it: set `overwrite`. In the builder it is "Append or
-  Replace": *Append Values to End of Array* is `add_only`, *Overwrite with
-  These Sources (Clear if Blank)* is `overwrite`, and *Overwrite with These
-  Sources (But Skip if Blank)* is `overwrite_except_null`. Observed
-  2026-11-11.
+  doesn't clear it: set `overwrite`. Builder labels: `step-types show
+  update_variable --json`.
 
 ## What an update keeps
 
@@ -161,15 +158,15 @@ live 2026-08-10), and Kizen's defaults for whatever the spec leaves out.
 An update replaces the whole automation, so `automations update` fills in
 what the spec leaves out from the live one: `active` (a spec that doesn't
 mention it never turns a running automation off), `folder`,
-`skip_non_working_days` and webhook auth; and on a step or trigger whose `id`
+`skip_non_working_days`, `repeated_return_behavior` and webhook auth; and on a step or trigger whose `id`
 matches, its descriptions, skip and failure settings, and per-type settings a
 Kizen PUT would reset, such as an LLM step's `merge_field_validation` and MCP
 server, a stop's `action`, a plugin step's `preview_user_id`, an
 `update_variable`'s `value_resolution`, an `initialize_variable`'s
 `is_return_variable`, an `exit_loop`'s target loop, a
 `schedule_activity`'s `target_variable`, a `find_single_record`'s no-match,
-many-match and conflict choices, and a goal's Activity Logged
-`scheduled_activity_variable`.
+many-match and conflict choices, a Return Values step's `after_return`, and a
+goal's Activity Logged `scheduled_activity_variable`.
 `--dry-run` names them as `keeps_live=[<key>, …]`. Kizen gives a goal's
 triggers new ids on every save, so inside a goal step matched by `id`, a
 trigger whose `id` is stale or missing still pairs with the live one of the

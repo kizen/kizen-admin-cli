@@ -119,7 +119,7 @@ def _run_step_patch(
         except ValidationError as e:
             exit_spec_errors(e)
         if warnings:
-            result["warnings"] = warnings
+            result["warnings"] = [*result.get("warnings", []), *warnings]
         return result
 
     preview = patch(execute=False)
