@@ -29,6 +29,8 @@ kizen automations step-types show <type> --variant <name>   # just that entry as
 kizen automations step-types skeleton [--object <api_name>] # a minimal automation spec to build on
 kizen automations step-types concepts        # ideas most steps share: who, when, variables, fields, value sources
 kizen automations llm-models                 # live model_name + business_plugin_app_id catalog (see `step-types show call_llm`)
+kizen business-apps list [--with-steps]      # installed plugins + business apps: api_name for plugin_code_step
+kizen business-apps steps <api_name> [<step>] # its steps' inputs/outputs; with <step>, a ready plugin step block
 kizen automations runs list <api_name>       # recent runs for an automation
 kizen automations runs view <exec_uuid>      # one run: summary + step-by-step trace (per-step status/duration)
 kizen automations runs view <exec_uuid> --no-steps   # summary only (status + record + start/finish)

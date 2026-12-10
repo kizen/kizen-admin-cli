@@ -1388,15 +1388,18 @@ _PLUGIN_CODE_STEP = Guide(
         "show code_step`. Kizen checks them against the plugin's manifest.",
         _numbered(
             "The install and its manifest:",
-            "`plugin_app_api_name` is the **installed** plugin's api_name. A "
-            "preview install is `<api_name>_preview_<branch>` (confirmed live "
-            "2026-10-05). `GET /external-integrations/bootstrap` lists each "
-            "install's steps under `automation_action_configs` (confirmed live "
-            "2026-10-14).",
+            "`plugin_app_api_name` is the **installed** plugin's api_name, as "
+            "`kizen business-apps list` prints it. A preview install is "
+            "`<api_name>_preview_<branch>` (confirmed live 2026-10-05). `kizen "
+            "business-apps steps <api_name> <step>` prints a step's inputs and "
+            "outputs and a block binding every required one.",
             "Kizen checks the names and the bindings against the manifest. An "
             "api_name with no install, a step the plugin doesn't ship, and a "
             "missing required input or output are each a 400 naming the key "
-            "(confirmed live 2026-10-14).",
+            "(confirmed live 2026-10-14). `--dry-run` refuses all three first.",
+            "An input or output name the manifest lacks is saved without "
+            "complaint, and the step never receives it (confirmed live "
+            "2026-12-03). `--dry-run` warns about it.",
             "What a step receives through a `business_plugin_config` input "
             "isn't confirmed live.",
             "A non-null `preview_user_id` on a plugin that isn't a business "

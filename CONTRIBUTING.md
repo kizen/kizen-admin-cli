@@ -156,6 +156,7 @@ src/kizen_builder/
   tools/                         # Tool functions. What the CLI mostly calls.
     activities.py                #   list/get activity types + logged/scheduled reads
     automations.py               #   get/list/show/roundtrip/start, executions, step patching
+    business_apps.py             #   installs and the steps they ship (list, resolve, spec block)
     business_variables.py        #   list business variables
     coderunner.py                #   run a code_step script standalone via /api/coderunner/run
     dashboards.py                #   list/detail, sharing helpers, config builders
@@ -249,6 +250,7 @@ src/kizen_builder/
     quick_filters.py             #   kizen quick-filters
     columns.py                   #   kizen columns
     toolbar_templates.py         #   kizen toolbar-templates
+    business_apps.py             #   kizen business-apps
     activities.py                #   kizen activities — types + shared object resolution
     activities_fields.py         #   kizen activities fields (+ options)
     activities_instances.py      #   kizen activities logged / scheduled

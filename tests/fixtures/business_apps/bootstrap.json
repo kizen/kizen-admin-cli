@@ -1,0 +1,204 @@
+{
+  "example_plugin": {
+    "id": "0b6f3f7e-1b8c-4d5e-9a10-111111111111",
+    "name": "Example Plugin",
+    "version": "1.2.0",
+    "installed_version": "1.2.0",
+    "upgradeable": false,
+    "automation_action_configs": [
+      {
+        "name": "Summarize Records",
+        "action_step_api_name": "summarize_records",
+        "action_description": "Summarizes the record into one paragraph.",
+        "overall_description": null,
+        "when": "",
+        "script": "def run(inputs):\n    return {'context': inputs['heading']}\n",
+        "script_runtime": "python-3-13",
+        "secrets": [],
+        "step_history_template": null,
+        "is_preview": false,
+        "preview_user_id": null,
+        "inputs": [
+          {
+            "name": "heading",
+            "label": "Heading",
+            "data_type": "string",
+            "order": 0,
+            "required": false,
+            "input_source": "static_value",
+            "hint_field_name": null,
+            "hint_related_object_field_name": null,
+            "is_list": false,
+            "options": null
+          },
+          {
+            "name": "prior",
+            "label": "Prior context",
+            "data_type": "string",
+            "order": 1,
+            "required": false,
+            "input_source": "static_value",
+            "hint_field_name": null,
+            "hint_related_object_field_name": null,
+            "is_list": false,
+            "options": null
+          }
+        ],
+        "outputs": [
+          {
+            "name": "context",
+            "label": "Context",
+            "data_type": "string",
+            "order": 0,
+            "required": false,
+            "input_source": "variable",
+            "hint_field_name": "context",
+            "hint_related_object_field_name": null,
+            "conflict_resolution": "overwrite",
+            "create_field_options": false,
+            "is_list": false
+          },
+          {
+            "name": "records_json",
+            "label": "Records (JSON)",
+            "data_type": "string",
+            "order": 1,
+            "required": false,
+            "input_source": "variable",
+            "hint_field_name": "records_json",
+            "hint_related_object_field_name": null,
+            "conflict_resolution": "overwrite",
+            "create_field_options": false,
+            "is_list": false
+          }
+        ]
+      },
+      {
+        "name": "Convert to PDF",
+        "action_step_api_name": "convert_to_pdf",
+        "action_description": null,
+        "overall_description": "Renders the record as a PDF.",
+        "when": "",
+        "script": "def run(inputs):\n    return {}\n",
+        "script_runtime": "python-3-13",
+        "secrets": [],
+        "step_history_template": null,
+        "is_preview": false,
+        "preview_user_id": null,
+        "inputs": [],
+        "outputs": []
+      },
+      {
+        "name": "Post Note",
+        "action_step_api_name": "post_note",
+        "action_description": "Posts a note to the record.",
+        "overall_description": null,
+        "when": "",
+        "script": "def run(inputs):\n    return {'note_id': '1'}\n",
+        "script_runtime": "python-3-13",
+        "secrets": [],
+        "step_history_template": null,
+        "is_preview": false,
+        "preview_user_id": null,
+        "inputs": [
+          {
+            "name": "note",
+            "label": "Note",
+            "data_type": "string",
+            "order": 0,
+            "required": true,
+            "input_source": "static_value",
+            "hint_field_name": null,
+            "hint_related_object_field_name": null,
+            "is_list": false,
+            "options": null
+          },
+          {
+            "name": "tone",
+            "label": "Tone",
+            "data_type": "string",
+            "order": 1,
+            "required": false,
+            "input_source": "static_value",
+            "hint_field_name": null,
+            "hint_related_object_field_name": null,
+            "is_list": false,
+            "options": [
+              {
+                "value": "plain",
+                "label": "Plain"
+              },
+              {
+                "value": "formal",
+                "label": "Formal"
+              }
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "name": "note_id",
+            "label": "Note ID",
+            "data_type": "string",
+            "order": 0,
+            "required": true,
+            "input_source": "variable",
+            "hint_field_name": "note_id",
+            "hint_related_object_field_name": null,
+            "conflict_resolution": "overwrite",
+            "create_field_options": false,
+            "is_list": false
+          }
+        ]
+      }
+    ]
+  },
+  "example_plugin_preview_some_branch": {
+    "id": "0b6f3f7e-1b8c-4d5e-9a10-222222222222",
+    "name": "Example Plugin (preview)",
+    "version": "1.3.0",
+    "installed_version": "1.3.0",
+    "upgradeable": false,
+    "automation_action_configs": [
+      {
+        "name": "Convert to PDF",
+        "action_step_api_name": "convert_to_pdf",
+        "action_description": null,
+        "overall_description": null,
+        "when": "",
+        "script": "",
+        "script_runtime": "python-3-13",
+        "secrets": [],
+        "step_history_template": null,
+        "is_preview": false,
+        "preview_user_id": null,
+        "inputs": [],
+        "outputs": []
+      }
+    ]
+  },
+  "field_tools_a1b2c3": {
+    "id": "0b6f3f7e-1b8c-4d5e-9a10-333333333333",
+    "name": "Field Tools",
+    "version": "2",
+    "installed_version": "2",
+    "upgradeable": false,
+    "automation_action_configs": []
+  },
+  "draft_app_a1b2c3": {
+    "id": "0b6f3f7e-1b8c-4d5e-9a10-444444444444",
+    "name": "Draft App",
+    "version": "",
+    "installed_version": "",
+    "upgradeable": false,
+    "automation_action_configs": []
+  },
+  "kizen_ai": {
+    "id": "0b6f3f7e-1b8c-4d5e-9a10-555555555555",
+    "name": "Kizen AI",
+    "version": "1.7.0",
+    "installed_version": "1.2.0",
+    "upgradeable": false,
+    "automation_action_configs": []
+  }
+}

@@ -542,3 +542,37 @@ def test_list_refuses_a_folder_name_two_folders_share() -> None:
     assert result.exit_code == 1, result.output
     assert "matches 2 folders" in result.output
     assert not listing.called
+
+
+def test_steps_add_prints_a_plugin_binding_warning_once(
+    live, tmp_path, monkeypatch
+) -> None:
+    from kizen_builder.tools.planners.automations import LiveContext
+
+    bootstrap = load_fixture("business_apps/bootstrap.json")
+    monkeypatch.setattr(LiveContext, "plugin_installs", lambda self: bootstrap)
+    note = {"name": "note", "input_type": "static_value", "static_value": "hi"}
+    spec = tmp_path / "step.json"
+    spec.write_text(
+        json.dumps(
+            {
+                "step_type": "plugin_code_step",
+                "action_plugin_code_step": {
+                    "plugin_app_api_name": "example_plugin",
+                    "action_step_api_name": "convert_to_pdf",
+                    "inputs": [note],
+                },
+            }
+        )
+    )
+
+    result = _invoke(
+        "steps", "add", API_NAME, "--root", "--dry-run", "--spec-file", str(spec)
+    )
+
+    assert result.exit_code == 0, result.output
+    warning = (
+        "plugin step 'convert_to_pdf' takes no input 'note'. Kizen saves it, but "
+        "the step never receives it."
+    )
+    assert plain(result.output).count(warning) == 1

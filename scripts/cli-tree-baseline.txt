@@ -51,6 +51,7 @@
 │ columns             Per-object saved column layouts: /columns.                                   │
 │ toolbar-templates   Toolbar templates: named top-of-page toolbars. Nothing here applies one to   │
 │                     anyone.                                                                      │
+│ business-apps       List installed plugins and business apps and the steps they ship.            │
 │ activities          Read and edit activity types (loggable definitions) and their fields, read   │
 │                     logged instances, and manage scheduled ones. An 'activity' here is the       │
 │                     type/template; logging an activity is done in the Kizen UI by users.         │
@@ -1051,7 +1052,7 @@
 │ *    api_name      <str>  Automation api_name. [required]                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --limit   -n      <int>  Max runs to return (max 100). [default: 25]                             │
+│ --limit   -n      <int>  Max runs to return (0 for all). [default: 25]                           │
 │ --output  -o      <str>  Output format: table (default), json, or csv.                           │
 │ --json                   Alias for --output json.                                                │
 │ --help                   Show this message and exit.                                             │
@@ -1443,6 +1444,56 @@
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                                                     
  Where-used endpoint and what it reports: see `kizen docs show automation`                          
+                                                                                                    
+                                                                                                    
+ Usage: business-apps [OPTIONS] COMMAND [ARGS]...                                                   
+                                                                                                    
+ List installed plugins and business apps and the steps they ship.                                  
+                                                                                                    
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --help          Show this message and exit.                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
+│ list   List every plugin and business app installed in the configured env.                       │
+│ steps  List the automation steps an install ships, with their inputs and                         │
+│        outputs (* marks required).                                                               │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                    
+ Usage: business-apps list [OPTIONS]                                                                
+                                                                                                    
+ List every plugin and business app installed in the configured env.                                
+                                                                                                    
+ `api_name` is what a plugin_code_step's plugin_app_api_name takes; `kizen                          
+ business-apps steps <api_name>` lists its steps.                                                   
+                                                                                                    
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --with-steps                 Only installs that ship automation steps.                           │
+│ --output      -o      <str>  Output format: table (default), json, or csv.                       │
+│ --json                       Alias for --output json.                                            │
+│ --help                       Show this message and exit.                                         │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                    
+ See `kizen docs show business-apps`                                                                
+                                                                                                    
+                                                                                                    
+ Usage: business-apps steps [OPTIONS] {api_name} [step]                                             
+                                                                                                    
+ List the automation steps an install ships, with their inputs and outputs (* marks required).      
+                                                                                                    
+ With a step, show its inputs and outputs in full and print an                                      
+ action_plugin_code_step block that binds every required one.                                       
+                                                                                                    
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    api_name      <str>  Install api_name, or a business app's base_api_name. [required]        │
+│      step          <str>  One step's action_step_api_name: its inputs, outputs and a spec block. │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --output  -o      <str>  Output format: table (default), json, or csv.                           │
+│ --json                   Alias for --output json.                                                │
+│ --help                   Show this message and exit.                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                    
+ See `kizen docs show business-apps`                                                                
                                                                                                     
                                                                                                     
  Usage: business-variables [OPTIONS] COMMAND [ARGS]...                                              
@@ -3899,7 +3950,7 @@
 │                               (e.g. --fields ticker_symbol,purchase_price). Must be api_names,   │
 │                               not display labels or field UUIDs; an unrecognized name is         │
 │                               rejected before any request is sent.                               │
-│ --limit        -n      <int>  Max records to return. [default: 100]                              │
+│ --limit        -n      <int>  Max records to return (0 for all). [default: 100]                  │
 │ --output       -o      <str>  Output format: table (default), json, or csv.                      │
 │ --json                        Alias for --output json.                                           │
 │ --help                        Show this message and exit.                                        │
@@ -4244,7 +4295,7 @@
 │ *    account      <str>  Service account name, api_name or UUID. [required]                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --limit   -n      <int>  Max events to return. [default: 25]                                     │
+│ --limit   -n      <int>  Max events to return (0 for all). [default: 25]                         │
 │ --output  -o      <str>  Output format: table (default), json, or csv.                           │
 │ --json                   Alias for --output json.                                                │
 │ --help                   Show this message and exit.                                             │
@@ -5279,7 +5330,7 @@
 │ *    name      <str>  Name or email fragment to search for. [required]                           │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --limit   -n      <int>  Max results to return. [default: 10]                                    │
+│ --limit   -n      <int>  Max results to return (0 for all). [default: 10]                        │
 │ --output  -o      <str>  Output format: table (default), json, or csv.                           │
 │ --json                   Alias for --output json.                                                │
 │ --help                   Show this message and exit.                                             │
@@ -5654,6 +5705,15 @@
 
 
 ===== automations where-used =====
+
+
+===== business-apps =====
+
+
+===== business-apps list =====
+
+
+===== business-apps steps =====
 
 
 ===== business-variables =====

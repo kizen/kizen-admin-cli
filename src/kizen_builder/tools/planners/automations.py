@@ -67,6 +67,12 @@ from kizen_builder.models.spec.automations_triggers import (
 from kizen_builder.tools import merge_fields
 from kizen_builder.tools import references as ref_tools
 from kizen_builder.tools.automations import get_automation, list_automations
+from kizen_builder.tools.business_apps import (
+    did_you_mean,
+    key_for_base,
+    read_installs,
+    viewer_previews,
+)
 from kizen_builder.tools.findings import Finding, SpecProblems
 from kizen_builder.tools.objects import get_object
 from kizen_builder.tools.plans import Plan, PlanError, PlanOperation
@@ -100,8 +106,12 @@ class LiveContext:
         self._secret_descriptions: dict[str, str] | None = None
         self._step_pickers: dict[str, list[dict[str, Any]]] = {}
         self._activity_types: dict[str, str] = {}
-        # `diff` previews an update without refusing it, so it warns instead.
-        self.refuse_inactive_start_targets = True
+        self._plugin_installs: dict[str, Any] | None = None
+        self._business_apps: list[dict[str, Any]] = []
+        self._plugin_installs_read = False
+        # `diff` previews an update without refusing an inactive start target
+        # or a plugin step Kizen would reject, so it warns instead.
+        self.refuse_live_target_problems = True
 
     def mcp_server_uuid(self, api_name: str) -> str:
         """UUID of an MCP server a call_llm step can attach, by api_name."""
@@ -171,6 +181,23 @@ class LiveContext:
                 "then plan again."
             )
         return row["business_plugin_app_id"]
+
+    def plugin_installs(self) -> dict[str, Any] | None:
+        """Each install's bootstrap entry by api_name, or None when it can't be
+        read: the plugin-step checks only advise, and Kizen checks again."""
+        if not self._plugin_installs_read:
+            self._plugin_installs_read = True
+            try:
+                bootstrap, self._business_apps = read_installs()
+            except KizenAPIError:
+                bootstrap = {}
+            self._plugin_installs = bootstrap or None
+        return self._plugin_installs
+
+    def business_apps(self) -> list[dict[str, Any]]:
+        """The business's own apps, read with `plugin_installs`."""
+        self.plugin_installs()
+        return self._business_apps
 
     def _step_picker(
         self, name: str, fetch: Callable[[Any], list[dict[str, Any]]]
@@ -532,7 +559,7 @@ def diff_automation(automation: dict[str, Any] | AutomationDef) -> dict[str, Any
 
     live_payload = live_to_payload(current)
     _show_stored_data_types(live_payload, current)
-    ctx.refuse_inactive_start_targets = False
+    ctx.refuse_live_target_problems = False
     spec_payload, _, unkept = _update_payload(auto, ctx, current)
     # Neither side carries the live folder, so a spec that names one would
     # always show a change. Compare against the live folder instead.
@@ -540,9 +567,16 @@ def diff_automation(automation: dict[str, Any] | AutomationDef) -> dict[str, Any
         live_payload["folder_id"] = current["folder"]["id"]
         spec_payload.setdefault("folder_id", live_payload["folder_id"])
 
+    plugin_problems = (
+        _plugin_step_problem(w["key"], w["action_plugin_code_step"], ctx)
+        for w in spec_payload["steps"]
+        if w.get("type") == "plugin_code_step"
+    )
     warnings = [
         *unkept,
         *inactive_start_targets(spec_payload["steps"], ctx.automations()),
+        *(p for p in plugin_problems if p),
+        *plugin_binding_warnings(spec_payload["steps"], ctx),
     ]
     return {
         "env": env,
@@ -1237,6 +1271,7 @@ def _automation_preview(
         *(_warning_line(f) for f in checked.warnings),
         *_unlaid_rule_warnings(auto, payload, ctx),
         *exit_loop_dead_end_warnings(payload["steps"]),
+        *plugin_binding_warnings(payload["steps"], ctx),
     ]
     defaults = [*checked.defaults, *_planned_defaults(auto, payload, current)]
     from kizen_builder.translate import planned_step_keys
@@ -2692,6 +2727,109 @@ def _find_single_record_problem(
     return None
 
 
+def _plugin_step_manifest(
+    block: dict[str, Any], ctx: LiveContext
+) -> dict[str, Any] | str | None:
+    """The bootstrap manifest of a built plugin step, why it has none, or None
+    when it can't be checked: a step pinned to a user's preview, a business
+    app bootstrap shows as the viewer's own preview (either can ship other
+    steps than the live version), or a failed bootstrap read."""
+    if block.get("preview_user_id"):
+        return None
+    installs = ctx.plugin_installs()
+    if installs is None:
+        return None
+    api_name = str(block.get("plugin_app_api_name"))
+    if api_name in viewer_previews(ctx.business_apps()):
+        return None
+    install = installs.get(api_name)
+    if not isinstance(install, dict):
+        key = key_for_base(ctx.business_apps(), api_name)
+        hint = (
+            f"; a business app takes its full api_name, '{key}'."
+            if key
+            else did_you_mean(api_name, sorted(installs)) or "."
+        )
+        return (
+            f"no install '{api_name}' in '{ctx.env}'{hint} "
+            "Run kizen business-apps list."
+        )
+    steps = install.get("automation_action_configs") or []
+    name = str(block.get("action_step_api_name"))
+    step = next((s for s in steps if s.get("action_step_api_name") == name), None)
+    if step is None:
+        names = [str(s.get("action_step_api_name")) for s in steps]
+        hint = did_you_mean(name, names)
+        return (
+            f"'{api_name}' ships no step '{name}'{hint or '.'} "
+            f"Run kizen business-apps steps {api_name}."
+        )
+    return step
+
+
+def _plugin_step_problem(
+    key: str, block: dict[str, Any], ctx: LiveContext
+) -> str | None:
+    """Why Kizen would 400 a built ``action_plugin_code_step``, or None: an
+    install it can't find, a step the install doesn't ship, or a required
+    input or output left unbound (confirmed live 2026-12-03)."""
+    where = f"plugin_code_step step '{key}'"
+    manifest = _plugin_step_manifest(block, ctx)
+    if manifest is None:
+        return None
+    if isinstance(manifest, str):
+        return f"{where}: {manifest}"
+    missing, unknown = [], []
+    for side in ("inputs", "outputs"):
+        bound = {p.get("name") for p in block.get(side) or []}
+        known = {p.get("name") for p in manifest.get(side) or []}
+        missing += [
+            f"{side[:-1]} '{p['name']}'"
+            for p in manifest.get(side) or []
+            if p.get("required") and p.get("name") not in bound
+        ]
+        unknown += [f"'{name}'" for name in bound - known]
+    if not missing:
+        return None
+    api_name = block.get("plugin_app_api_name")
+    step = manifest.get("action_step_api_name")
+    takes_none = (
+        f" It binds {', '.join(sorted(unknown))}, which '{step}' doesn't take."
+        if unknown
+        else ""
+    )
+    return (
+        f"{where}: '{step}' needs {', '.join(missing)}, which the step doesn't "
+        f"bind.{takes_none} Run kizen business-apps steps {api_name} {step}."
+    )
+
+
+def plugin_binding_warnings(steps: list[dict[str, Any]], ctx: LiveContext) -> list[str]:
+    """One warning per input or output a wire plugin step binds that its
+    manifest doesn't have. Kizen saves it, but the step never receives it
+    (confirmed live 2026-12-03)."""
+    warnings = []
+    for wire in steps:
+        if wire.get("type") != "plugin_code_step":
+            continue
+        block = wire.get("action_plugin_code_step") or {}
+        manifest = _plugin_step_manifest(block, ctx)
+        if not isinstance(manifest, dict):
+            continue
+        step = manifest.get("action_step_api_name")
+        for side in ("inputs", "outputs"):
+            known = [str(p.get("name")) for p in manifest.get(side) or []]
+            for p in block.get(side) or []:
+                name = str(p.get("name"))
+                if name not in known:
+                    warnings.append(
+                        f"step '{wire.get('key')}': plugin step '{step}' takes no "
+                        f"{side[:-1]} '{name}'{did_you_mean(name, known) or '.'} Kizen "
+                        "saves it, but the step never receives it."
+                    )
+    return warnings
+
+
 def _built_block_problem(
     step_type: str,
     key: str,
@@ -2739,6 +2877,8 @@ def _built_block_problem(
         findings = _to_many_related_field_findings(step_type, key, block, auto, ctx)
         if findings:
             raise SpecProblems(findings)
+    if step_type == "plugin_code_step" and ctx.refuse_live_target_problems:
+        return _plugin_step_problem(key, block, ctx)
     if step_type == "schedule_activity":
         finding = _date_field_finding(
             (block.get("schedule") or {}).get("on_or_around_date"),
@@ -2750,7 +2890,7 @@ def _built_block_problem(
         )
         if finding:
             raise SpecProblems([finding])
-    if step_type == "start_automation" and ctx.refuse_inactive_start_targets:
+    if step_type == "start_automation" and ctx.refuse_live_target_problems:
         problems = inactive_start_targets(
             [{"key": key, "type": step_type, "action_start_automation": block}],
             ctx.automations(),
