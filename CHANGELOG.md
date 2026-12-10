@@ -16,6 +16,21 @@ called out explicitly under **Changed** or **Removed**.
 
 ### Added
 
+- **`kizen business-apps list|steps`** shows every installed plugin and
+  business app and the automation steps each ships. `steps <api_name>
+  <step>` prints a step's inputs and outputs and a `plugin_code_step` block
+  that binds every required one.
+- **`--dry-run` checks plugin steps** against the installed plugin. A plugin
+  that isn't installed, a step it doesn't ship, or a required input or output
+  left unbound is now a plan error with a did-you-mean, not a 400 at apply.
+  An input or output name the step doesn't take is a warning: Kizen saves it,
+  but the step never receives it.
+- **Automations can call another agentic workflow and use what it returns.**
+  A `call_automation` step starts it, waits, and maps its return values to
+  variables or fields. A `return_values` step sets them, and
+  `is_return_variable: true` on a variable makes it one. `kizen automations
+  step-types show call_automation` lists the choices. `start --wait` prints
+  what a run returned.
 - **Concurrency settings in automation specs.** `concurrency_limit`,
   `concurrent_execution_behavior` and `trigger_throttle_seconds` set Kizen's
   Throttling and Concurrency settings, and an update keeps them when left
@@ -37,12 +52,27 @@ called out explicitly under **Changed** or **Removed**.
   `steps add|edit|remove` and `update --dry-run`. The CLI never changes the
   model itself.
 
+- **Kizen now writes the workflow editor's layout on automation filter
+  rules,** so the CLI no longer sends its own. In the editor, Kizen's layout
+  shows `stage` and `owner` rules, the stage-time ops and a sample of rules
+  on every other field type, including kinds the CLI never laid out. The dry
+  run no longer warns about rules without a layout. Integer `>=` and decimal `<`
+  rules send their value as a number again. `automations update` keeps the
+  layout of a rule the spec leaves as it is.
+
 ### Fixed
+
+- **`automations steps add|edit|remove` print each warning once**, and a
+  warning from checking the step spec no longer hides the others, such as a
+  loop with no way out.
 
 - **Automations with an AI step or a plugin step can be shown, diffed,
   activated, deactivated, round-tripped and edited with `steps` again.** Since
   Kizen's 2026-12-07 release the CLI refused them.
 
+- **Automations with a Return Values or Call Agentic Workflow step can be
+  edited again.** `update`, `roundtrip --execute`, `activate`, `deactivate`
+  and `steps` failed on them with a 400 since Kizen's 2026-12-07 release.
 - **`runs view` no longer shows a `finished_at` for a run that hasn't
   finished.**
 

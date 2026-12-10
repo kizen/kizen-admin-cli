@@ -67,6 +67,12 @@ from kizen_builder.models.spec.automations_triggers import (
 from kizen_builder.tools import merge_fields
 from kizen_builder.tools import references as ref_tools
 from kizen_builder.tools.automations import get_automation, list_automations
+from kizen_builder.tools.business_apps import (
+    did_you_mean,
+    key_for_base,
+    read_installs,
+    viewer_previews,
+)
 from kizen_builder.tools.findings import Finding, SpecProblems
 from kizen_builder.tools.objects import get_object
 from kizen_builder.tools.plans import Plan, PlanError, PlanOperation
@@ -100,11 +106,18 @@ class LiveContext:
         self._secret_descriptions: dict[str, str] | None = None
         self._step_pickers: dict[str, list[dict[str, Any]]] = {}
         self._activity_types: dict[str, str] = {}
+        self._plugin_installs: dict[str, Any] | None = None
+        self._business_apps: list[dict[str, Any]] = []
+        self._plugin_installs_read = False
         # `diff` previews an update without refusing a step Kizen would
         # reject, so it warns instead: an inactive start_automation target,
-        # or a deprecated model (collected in `deprecated_models` by key).
+        # a plugin step Kizen would reject, or a deprecated model (collected
+        # in `deprecated_models` by key).
         self.refuse_unsaveable_steps = True
         self.deprecated_models: dict[str, str] = {}
+        # The live return variables an update keeps when its spec leaves
+        # `is_return_variable` out (`_kept_return_variable`), by name.
+        self.live_return_variables: set[str] = set()
 
     def mcp_server_uuid(self, api_name: str) -> str:
         """UUID of an MCP server a call_llm step can attach, by api_name."""
@@ -174,6 +187,23 @@ class LiveContext:
                 "then plan again."
             )
         return row["business_plugin_app_id"]
+
+    def plugin_installs(self) -> dict[str, Any] | None:
+        """Each install's bootstrap entry by api_name, or None when it can't be
+        read: the plugin-step checks only advise, and Kizen checks again."""
+        if not self._plugin_installs_read:
+            self._plugin_installs_read = True
+            try:
+                bootstrap, self._business_apps = read_installs()
+            except KizenAPIError:
+                bootstrap = {}
+            self._plugin_installs = bootstrap or None
+        return self._plugin_installs
+
+    def business_apps(self) -> list[dict[str, Any]]:
+        """The business's own apps, read with `plugin_installs`."""
+        self.plugin_installs()
+        return self._business_apps
 
     def _step_picker(
         self, name: str, fetch: Callable[[Any], list[dict[str, Any]]]
@@ -404,6 +434,10 @@ def plan_create_automation(automation: dict[str, Any] | AutomationDef) -> Plan:
         auto = auto.model_copy(update={"active": False})
 
     payload = _build_automation_payload(auto, ctx, checked.warnings)
+    # Required once the automation has a Return Values step (confirmed live
+    # 2026-12-08); skip is what Kizen's builder saves.
+    if any(s["type"] == "return_values" for s in payload["steps"]):
+        payload.setdefault("repeated_return_behavior", "skip")
     return Plan.build(
         env=env,
         summary=f"Create automation '{auto.api_name}'",
@@ -553,9 +587,16 @@ def diff_automation(automation: dict[str, Any] | AutomationDef) -> dict[str, Any
         live_payload["folder_id"] = current["folder"]["id"]
         spec_payload.setdefault("folder_id", live_payload["folder_id"])
 
+    plugin_problems = (
+        _plugin_step_problem(w["key"], w["action_plugin_code_step"], ctx)
+        for w in spec_payload["steps"]
+        if w.get("type") == "plugin_code_step"
+    )
     warnings = [
         *unkept,
         *inactive_start_targets(spec_payload["steps"], ctx.automations()),
+        *(p for p in plugin_problems if p),
+        *plugin_binding_warnings(spec_payload["steps"], ctx),
         *ctx.deprecated_models.values(),
         *deprecated_model_warnings(
             current, spec_payload["steps"], ctx.llm_models, ctx.deprecated_models
@@ -595,10 +636,15 @@ def _update_payload(
     """The PUT body `update` sends and `diff` compares against live, the
     keys of the steps and triggers that keep live settings, and a warning
     per goal trigger whose live settings couldn't be paired."""
+    ctx.live_return_variables = {
+        v["name"]
+        for v in current.get("variables") or []
+        if v.get("is_return_variable") is True
+    }
     payload = _merge_server_state(
         _build_automation_payload(auto, ctx, warnings), current
     )
-    _keep_rule_descriptions(payload, current)
+    _keep_rule_descriptions_and_layouts(payload, current)
     # The model defaults this to False, which a PUT would write over a live
     # true (confirmed live 2026-10-30).
     if (
@@ -705,6 +751,8 @@ _KEPT_BLOCK_KEYS: dict[str, tuple[_KeptBlockKeys, ...]] = {
         _KeptBlockKeys(("when_multiple_records_found",), default="use_first"),
         _KeptBlockKeys(("conflict_resolution",), default="overwrite"),
     ),
+    # A PUT that leaves it out resets it (confirmed live 2026-12-08).
+    "return_values": (_KeptBlockKeys(("after_return",), default="continue"),),
 }
 
 
@@ -881,8 +929,7 @@ def _kept_return_variable(
 ) -> tuple[str | None, dict[str, Any], bool]:
     """`_kept_block` for an initialize_variable: a live `is_return_variable:
     true` the built variable leaves out is kept. Variables are rebuilt on
-    every PUT, so a left-out one resets to false (confirmed live 2026-11-25).
-    The spec has no field for it: it's API-only."""
+    every PUT, so a left-out one resets to false (confirmed live 2026-11-25)."""
     if (
         not isinstance(spec, AutomationStepDef)
         or spec.step_type != "initialize_variable"
@@ -1011,6 +1058,7 @@ def _merge_server_state(
         ]
     for field in (
         "priority_rank",
+        "repeated_return_behavior",
         "error_notification_severity_level",
         "trigger_throttle_seconds",
         "debug_next_n_executions",
@@ -1026,10 +1074,14 @@ def _merge_server_state(
     return merged
 
 
-def _keep_rule_descriptions(payload: dict[str, Any], current: dict[str, Any]) -> None:
-    """Carry each live filter rule's ``description`` (the editor's card text,
-    which a spec never writes) onto the outgoing rule in the same place of
-    the same step, when the spec leaves the rule as it is."""
+def _keep_rule_descriptions_and_layouts(
+    payload: dict[str, Any], current: dict[str, Any]
+) -> None:
+    """Carry each live filter rule's ``description`` (the editor's card text)
+    and ``view_model`` (its layout), which a spec doesn't write, onto the
+    outgoing rule in the same place of the same step, when the spec leaves
+    the rule as it is. Sent bare, the rule would get Kizen's layout in place
+    of the one it has, which may be the UI's."""
     live_steps = {s["id"]: s for s in current.get("steps") or []}
     for step in payload.get("steps") or []:
         live = live_steps.get(step.get("id"))
@@ -1045,12 +1097,15 @@ def _keep_rule_descriptions(payload: dict[str, Any], current: dict[str, Any]) ->
             rules = group["filters"] = list(group.get("filters") or [])
             live_rules = live_group.get("filters") or []
             for j, (rule, live_rule) in enumerate(zip(rules, live_rules, strict=False)):
-                if (
-                    "description" in live_rule
-                    and "description" not in rule
-                    and _rule_core(rule) == _rule_core(live_rule)
-                ):
-                    rules[j] = {**rule, "description": live_rule["description"]}
+                if _rule_core(rule) != _rule_core(live_rule):
+                    continue
+                kept = {
+                    k: live_rule[k]
+                    for k in ("description", "view_model")
+                    if k in live_rule and k not in rule
+                }
+                if kept:
+                    rules[j] = {**rule, **kept}
 
 
 def _rule_core(rule: dict[str, Any]) -> dict[str, Any]:
@@ -1257,9 +1312,11 @@ def _automation_preview(
 
     warnings = [
         *(_warning_line(f) for f in checked.warnings),
-        *_unlaid_rule_warnings(auto, payload, ctx),
         *exit_loop_dead_end_warnings(payload["steps"]),
+        *plugin_binding_warnings(payload["steps"], ctx),
     ]
+    if any(s["type"] == "call_automation" for s in payload["steps"]):
+        warnings += inactive_start_targets(payload["steps"], ctx.automations())
     defaults = [*checked.defaults, *_planned_defaults(auto, payload, current)]
     from kizen_builder.translate import planned_step_keys
 
@@ -1307,6 +1364,9 @@ def _planned_defaults(
                 built.get(cfg) or {},
                 (live_steps.get(step.id or "") or {}).get(cfg) or {},
             )
+    k = "repeated_return_behavior"
+    if k in payload and auto.repeated_return_behavior is None and not live.get(k):
+        lines.append(f"{k}: '{payload[k]}' (there is a return_values step)")
     return lines
 
 
@@ -1411,77 +1471,6 @@ def _fan_out_warnings(auto: AutomationDef) -> list[str]:
     ]
 
 
-def _unlaid_rule_warnings(
-    auto: AutomationDef, payload: dict[str, Any], ctx: LiveContext
-) -> list[str]:
-    """One line per outgoing field rule in a condition or search step that
-    has no ``view_model``: the Kizen editor may not show it. A compiled spec
-    rule lacks one when its kind has no captured layout; a raw rule, when
-    whoever wrote it left it out.
-
-    The editor uses a step's stored layouts only if every rule in the step
-    has one. Otherwise it rebuilds them all from the rules' keys, which
-    can't resolve a default field such as ``created`` or ``owner``. So a
-    step that mixes the two gets one more line for the ignored layouts."""
-    spec_steps = {s.key: s for s in auto.steps}
-    warnings = []
-    for step in payload.get("steps") or []:
-        if step["type"] not in ("condition", "search_records", "find_single_record"):
-            continue
-        cfg_field = _block_field_for(step["type"])
-        fc = (step.get(cfg_field) or {}).get("filter_config")
-        if not fc:
-            continue
-        spec_block = _to_dict(getattr(spec_steps.get(step["key"]), cfg_field, None))
-        authored = spec_block.get("filter_config") or {}
-        compiled = "all" in authored or "any" in authored
-        if step["type"] == "condition":
-            obj = auto.target_object
-        else:
-            ref = spec_block.get("custom_object")
-            obj = _api_name_of(ref) or _unwrap_id(ref)
-        clauses = [c for g in fc.get("query") or [] for c in g.get("filters") or []]
-        for clause in clauses:
-            if (
-                clause.get("type") not in ("fields", "fields_v2")
-                or "view_model" in clause
-            ):
-                continue
-            wire_field = clause.get("field")
-            field = _rule_field(ctx, obj, wire_field)
-            name = field["api_name"] if compiled and field else wire_field
-            field_type = field["field_type"] if field else "unknown type"
-            warnings.append(
-                f"step '{step['key']}': the rule on '{name}' ({field_type}, "
-                f"{clause.get('condition')}) is saved without the Kizen "
-                "editor's layout, so the editor may not show it. It still runs."
-            )
-        laid_out = sum("view_model" in c for c in clauses)
-        if 0 < laid_out < len(clauses):
-            warnings.append(
-                f"step '{step['key']}': the Kizen editor uses a step's rule "
-                "layouts only when every rule has one, so it ignores the layout "
-                f"on this step's other {laid_out} rule(s) too; a rule on a "
-                "default field such as 'created' or 'owner' then shows no field."
-            )
-    return warnings
-
-
-def _rule_field(
-    ctx: LiveContext, obj: str | None, wire_field: Any
-) -> dict[str, Any] | None:
-    """The live field a rule's wire ``field`` names (``"custom"::<uuid>`` or
-    a default field's api_name), or None if it can't be found."""
-    if not obj or not isinstance(wire_field, str):
-        return None
-    ref = wire_field.removeprefix('"custom"::')
-    try:
-        fields = ctx.object_data(obj)["fields"]
-    except PlanError:
-        return None
-    return next((f for f in fields if ref in (f["id"], f["api_name"])), None)
-
-
 # ---------------------------------------------------------------------------
 # Top-level payload builder
 # ---------------------------------------------------------------------------
@@ -1517,6 +1506,8 @@ def _build_automation_payload(
     ):
         if (value := getattr(auto, key)) is not None:
             payload[key] = value
+    if auto.repeated_return_behavior is not None:
+        payload["repeated_return_behavior"] = auto.repeated_return_behavior
 
     triggers = triggers_with_manual(auto)
     payload["triggers"] = [_build_trigger_payload(t, auto, ctx) for t in triggers]
@@ -2284,6 +2275,7 @@ class KnownChoices:
 
 _SCHEMA_2026_10_30 = "GET /api/docs/schema, 2026-10-30"
 _SCHEMA_2026_11_25 = "GET /api/docs/schema, 2026-11-25"
+_SCHEMA_2026_12_08 = "GET /api/docs/schema, 2026-12-08"
 
 # `KNOWN_ENUM_CHOICES` (steps, next to `_STEP_BUILDERS` below) and
 # `KNOWN_ENUM_CHOICES_TRIGGERS` (triggers, here) are keyed by
@@ -2341,6 +2333,7 @@ _ACTION_STEP_TYPES = {
     "create_related_entity",
     "delete_scheduled_activity",
     "archive_record",
+    "call_automation",
     "file_content_extraction",
     "find_single_record",
     "go_to_automation_step",
@@ -2353,6 +2346,7 @@ _ACTION_STEP_TYPES = {
     "notify_member_via_email",
     "notify_member_via_text",
     "request_info_via_text",
+    "return_values",
     "schedule_activity",
     "search_records",
     "send_email",
@@ -2372,6 +2366,16 @@ _CONFIGLESS_STEP_TYPES = frozenset({"branch", "merge_branches", "next_or_finish"
 
 def _prefix_for(step_type: str) -> str:
     return "action" if step_type in _ACTION_STEP_TYPES else "step"
+
+
+def _action_on_failure(step_type: str, value: str) -> str:
+    """What Kizen accepts: a condition can't `notify_continue`, and a
+    return_values step only takes `notify_pause` (confirmed live 2026-12-08)."""
+    if step_type == "return_values" or (
+        step_type == "condition" and value == "notify_continue"
+    ):
+        return "notify_pause"
+    return value
 
 
 def _block_field_for(step_type: str) -> str:
@@ -2433,10 +2437,6 @@ def _build_step_payload(
     step: AutomationStepDef, auto: AutomationDef, ctx: LiveContext
 ) -> dict[str, Any]:
     branch = step.parent_branch or ""
-    # Kizen rejects notify_continue for condition steps
-    action_on_failure = step.action_on_failure
-    if step.step_type == "condition" and action_on_failure == "notify_continue":
-        action_on_failure = "notify_pause"
     p: dict[str, Any] = {
         "key": step.key,
         "parent_key": step.parent_key,
@@ -2446,7 +2446,7 @@ def _build_step_payload(
         "prefix": _prefix_for(step.step_type),
         "order": step.order,
         "user_description": step.user_description,
-        "action_on_failure": action_on_failure,
+        "action_on_failure": _action_on_failure(step.step_type, step.action_on_failure),
         "should_skip_execution": step.should_skip_execution,
         "goal_type": step.step_type == "goal",
     }
@@ -2723,6 +2723,109 @@ def _find_single_record_problem(
     return None
 
 
+def _plugin_step_manifest(
+    block: dict[str, Any], ctx: LiveContext
+) -> dict[str, Any] | str | None:
+    """The bootstrap manifest of a built plugin step, why it has none, or None
+    when it can't be checked: a step pinned to a user's preview, a business
+    app bootstrap shows as the viewer's own preview (either can ship other
+    steps than the live version), or a failed bootstrap read."""
+    if block.get("preview_user_id"):
+        return None
+    installs = ctx.plugin_installs()
+    if installs is None:
+        return None
+    api_name = str(block.get("plugin_app_api_name"))
+    if api_name in viewer_previews(ctx.business_apps()):
+        return None
+    install = installs.get(api_name)
+    if not isinstance(install, dict):
+        key = key_for_base(ctx.business_apps(), api_name)
+        hint = (
+            f"; a business app takes its full api_name, '{key}'."
+            if key
+            else did_you_mean(api_name, sorted(installs)) or "."
+        )
+        return (
+            f"no install '{api_name}' in '{ctx.env}'{hint} "
+            "Run kizen business-apps list."
+        )
+    steps = install.get("automation_action_configs") or []
+    name = str(block.get("action_step_api_name"))
+    step = next((s for s in steps if s.get("action_step_api_name") == name), None)
+    if step is None:
+        names = [str(s.get("action_step_api_name")) for s in steps]
+        hint = did_you_mean(name, names)
+        return (
+            f"'{api_name}' ships no step '{name}'{hint or '.'} "
+            f"Run kizen business-apps steps {api_name}."
+        )
+    return step
+
+
+def _plugin_step_problem(
+    key: str, block: dict[str, Any], ctx: LiveContext
+) -> str | None:
+    """Why Kizen would 400 a built ``action_plugin_code_step``, or None: an
+    install it can't find, a step the install doesn't ship, or a required
+    input or output left unbound (confirmed live 2026-12-03)."""
+    where = f"plugin_code_step step '{key}'"
+    manifest = _plugin_step_manifest(block, ctx)
+    if manifest is None:
+        return None
+    if isinstance(manifest, str):
+        return f"{where}: {manifest}"
+    missing, unknown = [], []
+    for side in ("inputs", "outputs"):
+        bound = {p.get("name") for p in block.get(side) or []}
+        known = {p.get("name") for p in manifest.get(side) or []}
+        missing += [
+            f"{side[:-1]} '{p['name']}'"
+            for p in manifest.get(side) or []
+            if p.get("required") and p.get("name") not in bound
+        ]
+        unknown += [f"'{name}'" for name in bound - known]
+    if not missing:
+        return None
+    api_name = block.get("plugin_app_api_name")
+    step = manifest.get("action_step_api_name")
+    takes_none = (
+        f" It binds {', '.join(sorted(unknown))}, which '{step}' doesn't take."
+        if unknown
+        else ""
+    )
+    return (
+        f"{where}: '{step}' needs {', '.join(missing)}, which the step doesn't "
+        f"bind.{takes_none} Run kizen business-apps steps {api_name} {step}."
+    )
+
+
+def plugin_binding_warnings(steps: list[dict[str, Any]], ctx: LiveContext) -> list[str]:
+    """One warning per input or output a wire plugin step binds that its
+    manifest doesn't have. Kizen saves it, but the step never receives it
+    (confirmed live 2026-12-03)."""
+    warnings = []
+    for wire in steps:
+        if wire.get("type") != "plugin_code_step":
+            continue
+        block = wire.get("action_plugin_code_step") or {}
+        manifest = _plugin_step_manifest(block, ctx)
+        if not isinstance(manifest, dict):
+            continue
+        step = manifest.get("action_step_api_name")
+        for side in ("inputs", "outputs"):
+            known = [str(p.get("name")) for p in manifest.get(side) or []]
+            for p in block.get(side) or []:
+                name = str(p.get("name"))
+                if name not in known:
+                    warnings.append(
+                        f"step '{wire.get('key')}': plugin step '{step}' takes no "
+                        f"{side[:-1]} '{name}'{did_you_mean(name, known) or '.'} Kizen "
+                        "saves it, but the step never receives it."
+                    )
+    return warnings
+
+
 def _built_block_problem(
     step_type: str,
     key: str,
@@ -2760,6 +2863,8 @@ def _built_block_problem(
         return _scalar_value_resolution_problem(key, block, auto)
     if step_type == "find_single_record":
         return _find_single_record_problem(key, block, auto, ctx)
+    if step_type == "return_values":
+        return _return_values_problem(key, block, auto, ctx)
     if step_type == "assign_team_member":
         return _assign_team_member_problem(key, block, auto, ctx)
     if step_type == "call_llm":
@@ -2770,6 +2875,8 @@ def _built_block_problem(
         findings = _to_many_related_field_findings(step_type, key, block, auto, ctx)
         if findings:
             raise SpecProblems(findings)
+    if step_type == "plugin_code_step" and ctx.refuse_unsaveable_steps:
+        return _plugin_step_problem(key, block, ctx)
     if step_type == "schedule_activity":
         finding = _date_field_finding(
             (block.get("schedule") or {}).get("on_or_around_date"),
@@ -2791,30 +2898,91 @@ def _built_block_problem(
 
 
 def inactive_start_targets(
-    steps: list[dict[str, Any]], automations: list[dict[str, Any]]
+    steps: list[dict[str, Any]],
+    automations: list[dict[str, Any]],
+    *,
+    activating: bool = False,
 ) -> list[str]:
-    """One message per `start_automation` target in wire ``steps`` that is
-    inactive in ``automations`` (`list_automations` rows). Kizen rejects a
-    POST or PUT carrying such a step with "Automation not found", whatever
-    the record source (confirmed live 2026-10-30)."""
+    """One message per `start_automation` or `call_automation` target in wire
+    ``steps`` that is inactive in ``automations`` (`list_automations` rows).
+    Kizen rejects a POST or PUT carrying such a start_automation step with
+    "Automation not found", whatever the record source (confirmed live
+    2026-10-30), but accepts a PATCH that activates the automation, the
+    ``activating`` case. It saves a call_automation step, and each run then
+    pauses (confirmed live 2026-12-08)."""
     by_id = {a.get("id"): a for a in automations}
     out = []
     for step in steps:
-        if step.get("type") != "start_automation":
+        step_type = step.get("type")
+        if step_type == "start_automation":
+            target_ids = (step.get("action_start_automation") or {}).get(
+                "automation_ids"
+            ) or []
+        elif step_type == "call_automation":
+            target_ids = [
+                (step.get("action_call_automation") or {}).get("target_automation_id")
+            ]
+        else:
             continue
-        for target_id in (step.get("action_start_automation") or {}).get(
-            "automation_ids"
-        ) or []:
+        for target_id in target_ids:
             target = by_id.get(target_id)
             if target is None or target.get("active"):
                 continue
             name = target.get("api_name")
-            out.append(
-                f"step '{step.get('key')}': start_automation target '{name}' is "
-                'inactive. Kizen rejects the step with "Automation not found". '
-                f"Run kizen automations activate {name} first."
+            inactive = (
+                f"step '{step.get('key')}': {step_type} target '{name}' is inactive."
             )
+            if step_type == "call_automation":
+                out.append(
+                    f'{inactive} Each run will pause with "Called agentic '
+                    'workflow is deleted or inactive" until you run kizen '
+                    f"automations activate {name}."
+                )
+            elif activating:
+                out.append(f"{inactive} Run kizen automations activate {name} first.")
+            else:
+                out.append(
+                    f'{inactive} Kizen rejects the step with "Automation not '
+                    f'found". Run kizen automations activate {name} first.'
+                )
     return out
+
+
+def _return_values_problem(
+    key: str, block: dict[str, Any], auto: AutomationDef, ctx: LiveContext
+) -> str | None:
+    """Why a built ``action_return_values`` would be refused, or None: each
+    return variable takes exactly one value. Kizen's 400 ("Must define
+    exactly one value for every return variable.") names none of them."""
+    returned = []
+    for s in auto.steps:
+        variable = _to_dict(_to_dict(s).get("action_initialize_variable")).get(
+            "variable"
+        )
+        if not isinstance(variable, dict) or not variable.get("name"):
+            continue
+        flag = variable.get("is_return_variable")
+        if flag or (flag is None and variable["name"] in ctx.live_return_variables):
+            returned.append(variable["name"])
+    assigned = Counter(
+        _unwrap_variable_name((a.get("destination") or {}).get("variable"))
+        for a in block.get("assignments") or []
+    )
+    parts = [
+        f"{label}: {', '.join(names)}"
+        for label, names in (
+            ("missing", [n for n in returned if n not in assigned]),
+            ("not return variables", [str(n) for n in assigned if n not in returned]),
+            ("more than once", [n for n in returned if assigned[n] > 1]),
+        )
+        if names
+    ]
+    if not parts:
+        return None
+    return (
+        f"return_values step '{key}' must give each return variable one value; "
+        + "; ".join(parts)
+    )
 
 
 def _contact_creation_problem(
@@ -2929,8 +3097,8 @@ def _render_filter_config(
     ``variables`` (condition and search steps) are the automation's
     declared variables, which a spec condition's ``"variable"`` may name.
 
-    A compiled spec writes the Kizen editor's ``view_model`` on each rule
-    whose layout has been captured; see ``filtering._EDITOR_RULES``.
+    A compiled spec carries no ``view_model``: Kizen writes the editor's
+    layout on each rule saved without one.
 
     ``object_api_name`` is the condition/search step's own target object —
     the automation's ``target_object`` for a condition step, but a search
@@ -2947,7 +3115,7 @@ def _render_filter_config(
                 "automations must provide a raw filter_config instead."
             )
         try:
-            with filtering.filter_context(object_api_name, view_model=True):
+            with filtering.filter_context(object_api_name):
                 return filtering.as_filter_config(filtering.from_spec(fc, variables))
         except filtering.VariableReferenceError:
             raise
@@ -3282,26 +3450,100 @@ def _step_start_automation(
         autos_in = [block["automation_api_name"]]
     if not autos_in and block.get("automation_id"):
         autos_in = [block["automation_id"]]
-    resolved: list[str] = []
-    for a in autos_in:
-        if isinstance(a, dict) and a.get("id"):
-            resolved.append(a["id"])
-        elif isinstance(a, str):
-            if is_uuid(a):
-                resolved.append(a)
-            else:
-                uuid = ctx.automation_uuid(a)
-                if uuid is None:
-                    raise PlanError(
-                        f"start_automation references unknown automation '{a}'"
-                    )
-                resolved.append(uuid)
-    out["automation_ids"] = resolved
+    out["automation_ids"] = [
+        uuid
+        for a in autos_in
+        if (uuid := _automation_ref_id(a, ctx, "start_automation"))
+    ]
     if block.get("automation_variable_overrides"):
         out["automation_variable_overrides"] = _collapse_variable_overrides(
             block["automation_variable_overrides"]
         )
     return out
+
+
+def _automation_ref_id(ref: Any, ctx: LiveContext, step_type: str) -> str | None:
+    """An automation a step points at, as its UUID: from a read's `{id, …}`,
+    a UUID, or an api_name."""
+    if isinstance(ref, dict):
+        return ref.get("id")
+    if not isinstance(ref, str):
+        return None
+    if is_uuid(ref):
+        return ref
+    uuid = ctx.automation_uuid(ref)
+    if uuid is None:
+        raise PlanError(f"{step_type} references unknown automation '{ref}'")
+    return uuid
+
+
+@honours(
+    "target_automation",
+    "target_automation_id",
+    "target_record_source",
+    "variable_overrides",
+    "return_value_assignments",
+)
+def _step_call_automation(
+    block: dict[str, Any], auto: AutomationDef, ctx: LiveContext
+) -> dict[str, Any]:
+    """Runs another automation, waits, and maps what it returns. The target
+    goes as `target_automation_id`, a bare UUID: an api_name or a read's
+    `target_automation` dict is a 400 (confirmed live 2026-12-08). Every
+    source and destination is a value source. A capture without
+    `value_resolution` gets `overwrite`, what Kizen's builder saves for a
+    variable."""
+    target = block.get("target_automation") or block.get("target_automation_id")
+    out: dict[str, Any] = {
+        "target_automation_id": _automation_ref_id(target, ctx, "call_automation")
+    }
+    if block.get("target_record_source"):
+        out["target_record_source"] = _value_source(
+            block["target_record_source"], auto, ctx
+        )
+    out["variable_overrides"] = [
+        {
+            "source": _value_source(o["source"], auto, ctx),
+            "destination": _value_source(o["destination"], auto, ctx),
+        }
+        for o in block.get("variable_overrides") or []
+    ]
+    out["return_value_assignments"] = [
+        {
+            **_value_assignment(c, auto, ctx),
+            "value_resolution": c.get("value_resolution") or "overwrite",
+        }
+        for c in block.get("return_value_assignments") or []
+    ]
+    return out
+
+
+@honours("after_return", "assignments")
+def _step_return_values(
+    block: dict[str, Any], auto: AutomationDef, ctx: LiveContext
+) -> dict[str, Any]:
+    """Sets what this automation returns to its caller. `after_return` goes
+    only when set: Kizen's default is `continue`."""
+    out: dict[str, Any] = {
+        "assignments": [
+            _value_assignment(a, auto, ctx) for a in block.get("assignments") or []
+        ]
+    }
+    if block.get("after_return") is not None:
+        out["after_return"] = block["after_return"]
+    return out
+
+
+def _value_assignment(
+    item: dict[str, Any], auto: AutomationDef, ctx: LiveContext
+) -> dict[str, Any]:
+    """A return_values assignment or a call_automation capture: two value
+    sources and `is_required`."""
+    return {
+        "source": _value_source(item["source"], auto, ctx),
+        "destination": _value_source(item["destination"], auto, ctx),
+        "is_required": bool(item.get("is_required")),
+    }
 
 
 # Every value-carrying key an override entry can hold, and how the write
@@ -3885,9 +4127,10 @@ def _value_source(
     source: dict[str, Any], auto: AutomationDef, ctx: LiveContext
 ) -> dict[str, Any]:
     """One value source (an extraction step's `input_value_source`, a
-    find_single_record `destination`) in write dialect: bare UUIDs, the
-    variable by name, and `field`/`relationship_field` given as
-    'object.field' resolved."""
+    find_single_record `destination`, a call_automation or return_values
+    source or destination) in write dialect: bare UUIDs, the variable by
+    name, and `field`/`relationship_field` given as 'object.field'
+    resolved."""
     (out,) = _normalize_variable_sources([source], auto, ctx)
     for key in ("field", "relationship_field"):
         ref = out.get(key)
@@ -5155,6 +5398,8 @@ _STEP_BUILDERS: dict[str, Any] = {
     "math_operator": _step_math_operator,
     "search_records": _step_search_records,
     "find_single_record": _step_find_single_record,
+    "call_automation": _step_call_automation,
+    "return_values": _step_return_values,
 }
 
 # One line per wired step type, for `kizen automations step-types list`.
@@ -5192,6 +5437,8 @@ STEP_PURPOSES: dict[str, str] = {
     "math_operator": "arithmetic into a variable or field",
     "search_records": "search an object into an array variable",
     "find_single_record": "find one record of an object into a variable or field",
+    "call_automation": "run another automation, wait, and map what it returns",
+    "return_values": "set what this automation returns to its caller",
     "branch": "run its children in parallel (a branch group)",
     "merge_branches": "rejoin a branch group",
     "next_or_finish": "close a loop body",
@@ -5286,6 +5533,22 @@ KNOWN_ENUM_CHOICES: dict[str, dict[str, KnownChoices]] = {
             source=_SCHEMA_2026_11_25,
         ),
     },
+    "call_automation": {
+        "return_value_assignments[].value_resolution": KnownChoices(
+            values=(
+                "overwrite",
+                "overwrite_except_null",
+                "update_if_blank",
+                "add_only",
+            ),
+            source=_SCHEMA_2026_12_08,
+        ),
+    },
+    "return_values": {
+        "after_return": KnownChoices(
+            values=("continue", "stop"), source=_SCHEMA_2026_12_08
+        ),
+    },
 }
 
 assert set(KNOWN_ENUM_CHOICES) <= set(_STEP_BUILDERS), (
@@ -5314,7 +5577,8 @@ _KNOWN_CHOICES_BLOCK_TABLES: dict[str, tuple[str, dict[str, KnownChoices]]] = {
 
 
 def _flatten_error_leaves(node: Any, prefix: str = "") -> list[tuple[str, Any]]:
-    """Dotted-path leaves of a nested DRF error dict.
+    """Dotted-path leaves of a nested DRF error dict, a list's items as
+    ``[]``.
 
     ``{"team_member": {"type": ["... not a valid choice."]}}`` ->
     ``[("team_member.type", ["... not a valid choice."])]``.
@@ -5325,6 +5589,13 @@ def _flatten_error_leaves(node: Any, prefix: str = "") -> list[tuple[str, Any]]:
             child = f"{prefix}.{key}" if prefix else key
             out.extend(_flatten_error_leaves(value, child))
         return out
+    if isinstance(node, list) and any(isinstance(item, dict) for item in node):
+        return [
+            leaf
+            for item in node
+            if isinstance(item, dict)
+            for leaf in _flatten_error_leaves(item, f"{prefix}[]")
+        ]
     return [(prefix, node)]
 
 

@@ -344,17 +344,13 @@ class ActionSearchRecordsConfig(BaseModel):
     )
 
 
-class FindSingleRecordDestination(BaseModel):
-    """Where a find_single_record step writes the record it found."""
+class ValueSourceKeys(BaseModel):
+    """The keys of a value source. Each use narrows `type` to the kinds it
+    takes."""
 
     model_config = ConfigDict(extra="allow")
 
-    type: Literal[
-        "automation_variable",
-        "context_entity_field",
-        "related_object_field",
-        "automation_entity_variable_field",
-    ]
+    type: str
     variable: str | dict[str, Any] | None = Field(
         default=None,
         description="The variable's name: automation_variable, automation_entity_variable_field.",
@@ -362,7 +358,7 @@ class FindSingleRecordDestination(BaseModel):
     field: str | dict[str, Any] | None = Field(
         default=None,
         description=(
-            "The field written, as 'object.field' or a UUID: on the record, the "
+            "The field, as 'object.field' or a UUID: on the record, the "
             "related record, or the variable's record."
         ),
     )
@@ -370,6 +366,19 @@ class FindSingleRecordDestination(BaseModel):
         default=None,
         description="related_object_field: the record's relationship field to hop.",
     )
+
+
+class FindSingleRecordDestination(ValueSourceKeys):
+    """Where a value is written: a variable, or a field on this record, a
+    related record or a record variable's record. A find_single_record step
+    writes the record it found."""
+
+    type: Literal[
+        "automation_variable",
+        "context_entity_field",
+        "related_object_field",
+        "automation_entity_variable_field",
+    ]
 
 
 class ActionFindSingleRecordConfig(BaseModel):

@@ -423,6 +423,30 @@ def test_automations_get_json_shows_concurrency_settings():
     )
 
 
+def test_automations_get_json_shows_the_return_settings():
+    raw = load_fixture("automations/return_values.raw.json")
+    with respx.mock:
+        mock_automation_lookup(raw)
+        result = runner.invoke(
+            cli.app, ["automations", "get", raw["api_name"], "--json"]
+        )
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    keys = list(data)
+    assert keys[keys.index("priority_rank") + 1 : keys.index("variables")] == [
+        "trigger_throttle_seconds",
+        "concurrency_limit",
+        "repeated_return_behavior",
+        "is_callable",
+    ]
+    assert data["repeated_return_behavior"] == "fail"
+    assert data["is_callable"] is True
+    assert [v["name"] for v in data["variables"] if v["is_return_variable"]] == [
+        "out_msg",
+        "out_date",
+    ]
+
+
 def test_automations_get_leads_step_rows_with_the_step_key():
     raw, result = _get_branching()
     step_ids = [s["id"] for s in raw["steps"]]
@@ -913,6 +937,14 @@ def test_start_rejects_malformed_var(monkeypatch):
 # pattern) for the streaming behaviour that only shows up across real polls.
 # ---------------------------------------------------------------------------
 
+
+@pytest.fixture(autouse=True)
+def _no_return_values(monkeypatch):
+    """`start --wait` reads what the run returned; these runs return nothing
+    unless a test says otherwise."""
+    monkeypatch.setattr(auto_tools, "get_execution_return_values", lambda _id: None)
+
+
 _START_RESULT = {
     "execution_id": "e0000000-0000-4000-8000-000000000099",
     "record_id": "rec-1",
@@ -965,6 +997,54 @@ def test_start_wait_composes_start_and_wait_in_order(monkeypatch):
         ("start", "flow", "rec-1"),
         ("wait", _START_RESULT["execution_id"]),
     ]
+
+
+@pytest.mark.parametrize("json_out", [False, True])
+def test_start_wait_prints_what_the_run_returned(monkeypatch, json_out):
+    returned = {
+        "out_msg": {"data_type": "string", "raw_value": "hi", "display_value": "hi"},
+        "out_date": {
+            "data_type": "date",
+            "raw_value": "2026-01-02",
+            "display_value": "01/02/2026",
+        },
+    }
+    monkeypatch.setattr(
+        auto_tools, "start_automation", lambda *a, **k: dict(_START_RESULT)
+    )
+    monkeypatch.setattr(
+        auto_tools,
+        "wait_for_execution",
+        lambda *a, **k: {"status": "completed", "timed_out": False, "polls": 1},
+    )
+    monkeypatch.setattr(auto_tools, "get_execution_return_values", lambda _id: returned)
+    args = ["automations", "start", "--yes", "flow", "-r", "rec-1", "--wait"]
+
+    result = runner.invoke(cli.app, [*args, "--json"] if json_out else args)
+
+    assert result.exit_code == 0
+    if json_out:
+        assert json.loads(result.stdout)["return_values"] == returned
+    else:
+        assert "returned: out_msg=hi, out_date=01/02/2026" in plain(result.stdout)
+
+
+def test_start_wait_prints_no_returned_line_for_a_run_that_returns_nothing(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        auto_tools, "start_automation", lambda *a, **k: dict(_START_RESULT)
+    )
+    monkeypatch.setattr(
+        auto_tools,
+        "wait_for_execution",
+        lambda *a, **k: {"status": "completed", "timed_out": False, "polls": 1},
+    )
+    result = runner.invoke(
+        cli.app, ["automations", "start", "--yes", "flow", "-r", "rec-1", "--wait"]
+    )
+    assert result.exit_code == 0
+    assert "returned:" not in result.stdout
 
 
 def test_start_without_wait_never_calls_wait_for_execution(monkeypatch):

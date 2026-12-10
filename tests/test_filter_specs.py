@@ -333,10 +333,7 @@ def _captured(path):
         if s["step_type"] == "initialize_variable"
     }
     clauses = step["step_condition"]["filter_config"]["query"][0]["filters"]
-    # `description` is UI display text the server doesn't need.
-    return [{k: v for k, v in c.items() if k != "description"} for c in clauses], (
-        variables
-    )
+    return [_wire(c) for c in clauses], variables
 
 
 def _compile(spec, obj, variables):
@@ -349,9 +346,6 @@ def _compile(spec, obj, variables):
 
 def test_variable_clauses_match_the_ui_capture():
     expected, variables = _captured("condition_variable_rhs.raw.json")
-    # The UI wrote `false` on the one rule it edited from a CLI-built one;
-    # rules it adds fresh carry `true`.
-    expected[0]["view_model"][0][1]["vars"][0] = ["fields_settings_search", True]
     specs = [
         {"field": "encounter_class", "op": "is_any_of", "variable": "zz_strings"},
         {"field": "special_arrangements", "op": "not_any_of", "variable": "zz_uuids"},
@@ -769,10 +763,11 @@ def test_ui_built_stage_clauses_normalize_unchanged():
 
 
 # ---------------------------------------------------------------------------
-# The Kizen editor's view_model on literal rules (automation steps only)
+# Literal rules against the UI's (automation steps)
 #
-# The expected clauses are the UI's own (see the fixtures); the lookups are
-# faked from the same objects.
+# The expected clauses are the UI's own (see the fixtures), less the editor's
+# card text and layout, which Kizen writes; the lookups are faked from the
+# same objects.
 # ---------------------------------------------------------------------------
 
 _FIRST_NAMES = "ceed733b-9dd9-4bf9-8c52-8ba1ac41da45"
@@ -831,28 +826,20 @@ class _LiteralRuleSchema(_CapturedSchema):
         ],
     }
 
-    def __init__(self, tags_field_id="f6a89dd0-7e37-42fb-92f6-eef59ddade10"):
-        self.tags_field_id = tags_field_id
 
-    def get_field(self, obj, name):
-        if obj in ("client_client", "contacts-object-id") and name == "tags":
-            return {"id": self.tags_field_id, "name": "tags"}
-        return super().get_field(obj, name)
-
-
-def _laid_out(rule, obj, schema=None, view_model=True):
+def _laid_out(rule, obj, schema=None):
     """Compile one rule (a spec, or a callable building a DSL condition) the
     way the automation planner does."""
-    with filter_context(
-        obj, client=schema or _LiteralRuleSchema(), view_model=view_model
-    ):
+    with filter_context(obj, client=schema or _LiteralRuleSchema()):
         expr = rule() if callable(rule) else from_spec({"all": [rule]})
         (clause,) = as_filter_config(expr)["query"][0]["filters"]
     return clause
 
 
-def _without_description(clause):
-    return {k: v for k, v in clause.items() if k != "description"}
+def _wire(clause):
+    """A saved rule less the editor's card text and layout, which Kizen
+    writes when the rule is saved."""
+    return {k: v for k, v in clause.items() if k not in ("description", "view_model")}
 
 
 _LITERAL_RULES = [
@@ -891,7 +878,7 @@ _LITERAL_RULES = [
     ],
 )
 def test_literal_rules_match_the_ui_capture(rule, obj, captured):
-    assert _laid_out(rule, obj) == _without_description(captured)
+    assert _laid_out(rule, obj) == _wire(captured)
 
 
 def test_dropdown_rule_matches_the_ui_capture():
@@ -905,36 +892,7 @@ def test_dropdown_rule_matches_the_ui_capture():
         if c["type"] == "fields_v2"
     ]
     spec = {"field": "classification_schema_flag", "op": "=", "value": "Schema 1"}
-    schema = _LiteralRuleSchema("b2c26f96-abe0-46e5-afcd-0f6fbb3a9029")
-    assert _laid_out(spec, _CLASSIFIED, schema) == _without_description(captured)
-
-
-def test_view_model_only_when_the_context_asks():
-    rule = {"field": "patient_first_name", "op": "=", "value": "j"}
-    assert "view_model" not in _laid_out(rule, _FIRST_NAMES, view_model=False)
-    assert render_search_filters(
-        {"all": [rule]}, _FIRST_NAMES, client=_LiteralRuleSchema()
-    )[0]["filters"] == [_laid_out(rule, _FIRST_NAMES, view_model=False)]
-
-
-@pytest.mark.parametrize(
-    ("rule", "obj"),
-    [
-        (
-            {"field": "patient_first_name", "op": "starts_with", "value": "j"},
-            _FIRST_NAMES,
-        ),
-        ({"field": "created", "op": ">", "value": "2026-06-01T04:00Z"}, _PIPELINE),
-        (
-            {"field": "related_branch_records", "op": "contains", "value": "r"},
-            _PIPELINE,
-        ),
-        (lambda: Field("stage").time_in_stage("Stage 2", less_than=4), _PIPELINE),
-    ],
-    ids=["text starts_with", "datetime >", "relationship contains", "time_in_stage <"],
-)
-def test_uncaptured_rule_kinds_get_no_view_model(rule, obj):
-    assert "view_model" not in _laid_out(rule, obj)
+    assert _laid_out(spec, _CLASSIFIED) == _wire(captured)
 
 
 @pytest.mark.parametrize(
@@ -955,10 +913,8 @@ def test_uncaptured_rule_kinds_get_no_view_model(rule, obj):
     ],
     ids=["time_in_stage", "entered_stage", "left_stage"],
 )
-def test_stage_op_specs_get_the_dsl_layout(spec, dsl):
-    clause = _laid_out({"field": "stage", **spec}, _PIPELINE)
-    assert "view_model" in clause
-    assert clause == _laid_out(dsl, _PIPELINE)
+def test_stage_op_specs_compile_like_the_dsl(spec, dsl):
+    assert _laid_out({"field": "stage", **spec}, _PIPELINE) == _laid_out(dsl, _PIPELINE)
 
 
 # The "UI Capture" step's rules and the Contacts rules, saved in the editor
@@ -1123,7 +1079,11 @@ def _ui_capture_rules():
 @pytest.mark.parametrize(("rule", "captured"), _ui_capture_rules())
 def test_ui_capture_rules_match(rule, captured):
     clause = _laid_out(rule, _RULE_KINDS, _RuleKindsSchema())
-    assert clause == _without_description(captured)
+    expected = _wire(captured)
+    if isinstance(rule, dict) and rule["field"] in ("rk_integer", "rk_decimal"):
+        # The editor writes a number as a string; the CLI sends the number.
+        expected["value"] = rule["value"]
+    assert clause == expected
 
 
 def _contacts_rules():
@@ -1144,38 +1104,25 @@ def test_contacts_rules_match_the_ui_capture():
     found, checked = _contacts_rules()
     schema = _RuleKindsSchema()
     spec = {"field": "email", "op": "=", "value": "person@example.com"}
-    assert _laid_out(spec, "client_client", schema) == _without_description(found)
+    assert _laid_out(spec, "client_client", schema) == _wire(found)
     spec = {"field": "email", "op": "contains", "value": "@"}
-    assert _laid_out(spec, "client_client", schema) == _without_description(checked)
+    assert _laid_out(spec, "client_client", schema) == _wire(checked)
 
 
-def test_contacts_variable_rule_takes_the_contacts_head():
-    _, checked = _contacts_rules()
+def test_contacts_variable_rule_on_a_custom_field():
     spec = {"field": "special_arrangements", "op": "is_any_of", "variable": "strs"}
     with filter_context("client_client", client=_RuleKindsSchema()):
         (clause,) = as_filter_config(from_spec({"all": [spec]}, _STRINGS))["query"][0][
             "filters"
         ]
-    head = checked["view_model"][:2]
-    field_id = head[1][1]
-    expected_head = [
-        head[0],
-        [
-            "field_id",
-            {
-                **field_id,
-                "url": "/client/fields/e70a46ea-dac6-4e75-8896-0c8ce972ea95",
-                "error_response": {
-                    "name": "special_arrangements",
-                    "relation": {},
-                    "field_type": "checkboxes",
-                },
-            },
-        ],
-    ]
-    assert clause["view_model"][:2] == expected_head
-    assert clause["condition"] == "has_any"
-    assert clause["value_type"] == "variable"
+    assert clause == {
+        "type": "fields_v2",
+        "subtype": "custom",
+        "field": '"custom"::e70a46ea-dac6-4e75-8896-0c8ce972ea95',
+        "condition": "has_any",
+        "value": "strs",
+        "value_type": "variable",
+    }
 
 
 _EMAIL_VARIABLE = {"contact_email": {"data_type": "string", "is_array": False}}
@@ -1187,7 +1134,7 @@ def _contacts_variable_rule():
     ((rule,),) = [
         g["filters"] for g in step["step_condition"]["filter_config"]["query"]
     ]
-    return _without_description(rule)
+    return _wire(rule)
 
 
 def _string_variable_clause(spec, obj):
@@ -1204,20 +1151,18 @@ def test_email_contains_a_string_variable_matches_the_ui_capture():
     assert clause == _contacts_variable_rule()
 
 
-def test_email_equals_a_string_variable_takes_the_equals_token():
+def test_email_equals_a_string_variable():
     spec = {"field": "email", "op": "=", "variable": "contact_email"}
     clause = _string_variable_clause(spec, "client_client")
     expected = _contacts_variable_rule()
     expected["condition"] = "="
-    expected["view_model"][2] = ["condition", "equals"]
     assert clause == expected
 
 
-@pytest.mark.parametrize(("op", "token"), [("=", "equals"), ("contains", "contains")])
-def test_custom_text_field_compared_to_a_string_variable(op, token):
+@pytest.mark.parametrize("op", ["=", "contains"])
+def test_custom_text_field_compared_to_a_string_variable(op):
     spec = {"field": "rk_text", "op": op, "variable": "contact_email"}
-    clause = _string_variable_clause(spec, _RULE_KINDS)
-    assert {k: v for k, v in clause.items() if k != "view_model"} == {
+    assert _string_variable_clause(spec, _RULE_KINDS) == {
         "type": "fields_v2",
         "subtype": "custom",
         "field": '"custom"::20ec6f12-3876-4281-a9d4-62ba71f592ca',
@@ -1225,23 +1170,21 @@ def test_custom_text_field_compared_to_a_string_variable(op, token):
         "value": "contact_email",
         "value_type": "variable",
     }
-    assert clause["view_model"][2:] == [
-        ["condition", token],
-        ["value_type", "variable"],
-        [
-            "variable",
-            {"name": "contact_email", "is_array": False, "data_type": "string"},
-        ],
-    ]
 
 
-def test_rating_value_with_no_option_is_refused():
-    rule = {"field": "rk_rating", "op": ">=", "value": 7}
+def test_number_values_stay_numbers():
+    rule = {"field": "rk_integer", "op": ">=", "value": 90}
+    assert _laid_out(rule, _RULE_KINDS, _RuleKindsSchema())["value"] == 90
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"field": "rk_rating", "op": ">=", "value": 7},
+        {"field": "rk_rating", "op": "is_any_of", "value": [3, 7]},
+    ],
+    ids=["single", "list"],
+)
+def test_rating_value_with_no_option_is_refused(rule):
     with pytest.raises(ValueError, match="no option '7'. Valid options: 2, 3"):
         _laid_out(rule, _RULE_KINDS, _RuleKindsSchema())
-
-
-def test_number_values_stay_numbers_outside_automations():
-    rule = {"field": "rk_integer", "op": ">=", "value": 90}
-    clause = _laid_out(rule, _RULE_KINDS, _RuleKindsSchema(), view_model=False)
-    assert clause["value"] == 90
