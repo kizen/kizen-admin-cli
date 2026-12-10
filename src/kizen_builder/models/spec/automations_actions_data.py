@@ -113,11 +113,100 @@ RecordFieldResolution = Literal["overwrite", "update_if_blank", "add_only"]
 _UUID_OR_READ = "a UUID, or the {id, ...} a read gives"
 
 
+class ValueSourceRefs(BaseModel):
+    """The references a value source carries beside its `type`. Each use
+    narrows `type` to the kinds it takes."""
+
+    model_config = ConfigDict(extra="allow")
+
+    type: str
+    variable: str | dict[str, Any] | None = Field(
+        default=None,
+        description="The variable's name: automation_variable, automation_entity_variable_field.",
+    )
+    field: str | dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "The field, as 'object.field' or a UUID: on the record, the "
+            "related record, or the variable's record."
+        ),
+    )
+    relationship_field: str | dict[str, Any] | None = Field(
+        default=None,
+        description="related_object_field: the record's relationship field to hop.",
+    )
+
+
+class NewEntityValueSource(ValueSourceRefs):
+    """Where a `new_entity_fields` item's value comes from."""
+
+    # Kizen refuses `blank` ("is not supported") and 500s on `context_entity`
+    # (confirmed live 2026-12-08).
+    type: Literal[
+        "specific_value",
+        "context_entity_field",
+        "related_object_field",
+        "automation_variable",
+        "automation_entity_variable_field",
+    ]
+    value: str | int | float | None = Field(
+        default=None,
+        description=(
+            "specific_value: the value, or an option's label or UUID. "
+            '"" clears the field.'
+        ),
+    )
+    field: str | dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "The field read, as 'object.field' or a UUID: on the record, the "
+            "related record, or the variable's record."
+        ),
+    )
+
+
+class NewEntityFieldConfig(BaseModel):
+    """One `new_entity_fields` item: a field set on the record a
+    create_related_entity step creates or unarchives."""
+
+    model_config = ConfigDict(extra="allow")
+
+    field_to_modify: str | dict[str, Any] = Field(
+        description=(
+            "A field on the new record's object: its api_name, "
+            "'object.field' or a UUID. Not name, owner or stage."
+        )
+    )
+    field_resolution: (
+        Literal[
+            "overwrite",
+            "update_if_blank",
+            "overwrite_except_null",
+            "add_only",
+            "remove_only",
+        ]
+        | None
+    ) = Field(
+        default=None,
+        description=(
+            "On a record the step unarchives, update_if_blank keeps a value "
+            "already there. add_only and remove_only are for multi-value "
+            "fields. Left out: overwrite."
+        ),
+    )
+    value_source: NewEntityValueSource
+    field_value_mappings: list[dict[str, Any]] | None = None
+
+
+_UNARCHIVED_RESOLUTION = (
+    "On a record the step unarchives: overwrite gives it the step's {0}, "
+    "update_if_blank keeps its own. Left out of a new step: overwrite. An "
+    "update keeps the live value."
+)
+
+
 class ActionCreateRelatedEntityConfig(BaseModel):
-    """Config for `step_type: create_related_entity`. Field values can't be
-    set at creation: Kizen accepted a `field_values` key and stored nothing
-    (confirmed live 2026-10-05), so set them in a following
-    `modify_related_entities` step through the same `context_entity_field`."""
+    """Config for `step_type: create_related_entity`."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -183,6 +272,19 @@ class ActionCreateRelatedEntityConfig(BaseModel):
     new_entity_stage: str | dict[str, Any] | None = Field(
         default=None,
         description=f"The starting stage on a pipeline object: {_UUID_OR_READ}.",
+    )
+    new_entity_owner_resolution: Literal["overwrite", "update_if_blank"] | None = Field(
+        default=None, description=_UNARCHIVED_RESOLUTION.format("owner")
+    )
+    new_entity_stage_resolution: Literal["overwrite", "update_if_blank"] | None = Field(
+        default=None, description=_UNARCHIVED_RESOLUTION.format("stage")
+    )
+    new_entity_fields: list[NewEntityFieldConfig] | None = Field(
+        default=None,
+        description=(
+            "Fields set on the new record, each with a value_source. An update "
+            "sends the whole list: left out, it clears the live one."
+        ),
     )
     # After the step runs, the field holds the new record's id (confirmed
     # live 2026-08-13).
@@ -344,31 +446,7 @@ class ActionSearchRecordsConfig(BaseModel):
     )
 
 
-class ValueSourceKeys(BaseModel):
-    """The keys of a value source. Each use narrows `type` to the kinds it
-    takes."""
-
-    model_config = ConfigDict(extra="allow")
-
-    type: str
-    variable: str | dict[str, Any] | None = Field(
-        default=None,
-        description="The variable's name: automation_variable, automation_entity_variable_field.",
-    )
-    field: str | dict[str, Any] | None = Field(
-        default=None,
-        description=(
-            "The field, as 'object.field' or a UUID: on the record, the "
-            "related record, or the variable's record."
-        ),
-    )
-    relationship_field: str | dict[str, Any] | None = Field(
-        default=None,
-        description="related_object_field: the record's relationship field to hop.",
-    )
-
-
-class FindSingleRecordDestination(ValueSourceKeys):
+class FindSingleRecordDestination(ValueSourceRefs):
     """Where a value is written: a variable, or a field on this record, a
     related record or a record variable's record. A find_single_record step
     writes the record it found."""

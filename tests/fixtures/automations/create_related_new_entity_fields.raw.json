@@ -1,0 +1,240 @@
+{
+ "id": "a041cc25-c93c-4ca4-8876-8da551aa6ff2",
+ "name": "create-record-example",
+ "api_name": "zz_ui_probe_20261208_caller",
+ "ai_description": null,
+ "active": false,
+ "type": "record_based",
+ "custom_object": {
+  "id": "8c3f0149-6915-4370-940f-2e61848d6842",
+  "name": "object_with_workflow",
+  "description": null,
+  "entity_name": "object with workflow",
+  "object_name": "object with workflow",
+  "object_class": "custom_objects",
+  "object_type": "pipeline",
+  "default_on_activities": true,
+  "deleted": false
+ },
+ "user_description": "",
+ "folder": {
+  "id": "44b300c0-ce2c-4c49-a427-44a25f85bfad",
+  "name": "<business_root>"
+ },
+ "triggers": [
+  {
+   "id": "7b4d8569-7841-4dea-80a6-2b9c01a45c8b",
+   "description": "Manual",
+   "user_description": "",
+   "trigger_type": "manual",
+   "stats": {
+    "number_completed": 0
+   }
+  }
+ ],
+ "steps": [
+  {
+   "id": "a3c752f8-3042-45c5-a47d-978827a195d1",
+   "step_type": "initialize_variable",
+   "order": 0,
+   "description": "rec_var = <i>empty</i>",
+   "user_description": "",
+   "stats": {
+    "number_completed": 0,
+    "number_failed": 0,
+    "number_pending": 0
+   },
+   "parent_step_id": null,
+   "parent_condition": "",
+   "action_initialize_variable": {
+    "sources": [],
+    "variable": {
+     "id": "18497bd0-2e51-4be9-bfd8-35237e25aa05",
+     "name": "rec_var",
+     "data_type": "entity",
+     "data_subtype": {
+      "id": "8c3f0149-6915-4370-940f-2e61848d6842",
+      "name": "object_with_workflow",
+      "description": null,
+      "entity_name": "object with workflow",
+      "object_name": "object with workflow",
+      "object_class": "custom_objects",
+      "object_type": "pipeline",
+      "default_on_activities": true,
+      "deleted": false
+     },
+     "input_format": null,
+     "output_format": null,
+     "created": "2026-12-08T14:37:04.846523Z",
+     "deleted": false,
+     "is_array": false,
+     "is_return_variable": false,
+     "is_array_item_variable": false,
+     "source_array_variable": null
+    },
+    "is_required": false,
+    "array_aggregation_mode": "add_all",
+    "deduplicate_array": false
+   },
+   "action_on_failure": "notify_pause",
+   "should_skip_execution": false,
+   "error_notification_severity_level": "inherit",
+   "is_branch_group_initiator": false
+  },
+  {
+   "id": "823edece-36c7-4e75-9468-a70cc4ff8c33",
+   "step_type": "create_related_entity",
+   "order": 1,
+   "description": "Create \u2018object with workflow\u2019 and update variable \u2018rec_var\u2019",
+   "user_description": "",
+   "stats": {
+    "number_completed": 0,
+    "number_failed": 0,
+    "number_pending": 0
+   },
+   "parent_step_id": "a3c752f8-3042-45c5-a47d-978827a195d1",
+   "parent_condition": "",
+   "action_create_related_entity": {
+    "new_entity_name": "zz probe rec",
+    "new_entity_name_html": "<p>zz probe rec</p>",
+    "new_entity_owner_type": "newly_assigned_owner",
+    "new_entity_owner_sub_type": "round_robin_any_role",
+    "new_entity_stage": {
+     "id": "7855ba7b-e9e9-46d1-9fbb-16fde74eb4bc",
+     "name": "Stage 1",
+     "deleted": false
+    },
+    "new_entity_owner_role": null,
+    "new_entity_owner_variable": null,
+    "context_entity_field": null,
+    "target_custom_object": {
+     "id": "8c3f0149-6915-4370-940f-2e61848d6842",
+     "name": "object_with_workflow",
+     "entity_name": "object with workflow",
+     "object_name": "object with workflow",
+     "object_type": "pipeline",
+     "deleted": false
+    },
+    "target_variable": {
+     "id": "18497bd0-2e51-4be9-bfd8-35237e25aa05",
+     "name": "rec_var",
+     "data_type": "entity",
+     "data_subtype": "8c3f0149-6915-4370-940f-2e61848d6842",
+     "deleted": false,
+     "is_array": false,
+     "is_return_variable": false
+    },
+    "variable_field_resolution": "update_if_blank",
+    "context_entity_field_resolution": "overwrite",
+    "new_entity_owner_employees": [],
+    "automations_to_start": [],
+    "existing_record_found_action": "error_do_not_create",
+    "archived_record_found_action": "overwrite",
+    "new_entity_owner_resolution": "update_if_blank",
+    "new_entity_stage_resolution": "overwrite",
+    "new_entity_fields": [
+     {
+      "id": "aa14b254-4e2d-49e6-ae48-fc9fdf795e79",
+      "field_to_modify": {
+       "id": "e7f1ddd1-7861-4328-94b3-1f9008c81f24",
+       "name": "long_text",
+       "display_name": "long text",
+       "deleted": false,
+       "field_type": "longtext",
+       "options": [],
+       "relation": null,
+       "rating": null
+      },
+      "field_resolution": "overwrite",
+      "value_source": {
+       "type": "specific_value",
+       "value_custom_object": null,
+       "value_datatype": "string",
+       "value": "probe text",
+       "field": null,
+       "relationship_field": null,
+       "variable": null
+      },
+      "specific_field_value": {
+       "value": "probe text"
+      },
+      "field_value_mappings": []
+     },
+     {
+      "id": "1e80f635-f0bc-41fb-b397-e615acadaab4",
+      "field_to_modify": {
+       "id": "26a5e221-1ecb-46c7-bca4-7b7e53481cd0",
+       "name": "percentage_chance_to_close",
+       "display_name": "% Chance to Close",
+       "deleted": false,
+       "field_type": "integer",
+       "options": [],
+       "relation": null,
+       "rating": null
+      },
+      "field_resolution": "update_if_blank",
+      "value_source": {
+       "type": "specific_value",
+       "value_custom_object": null,
+       "value_datatype": "number",
+       "value": "42",
+       "field": null,
+       "relationship_field": null,
+       "variable": null
+      },
+      "specific_field_value": {
+       "value": "42"
+      },
+      "field_value_mappings": []
+     }
+    ]
+   },
+   "action_on_failure": "notify_pause",
+   "should_skip_execution": false,
+   "error_notification_severity_level": "inherit",
+   "is_branch_group_initiator": false
+  }
+ ],
+ "variables": [
+  {
+   "id": "18497bd0-2e51-4be9-bfd8-35237e25aa05",
+   "name": "rec_var",
+   "data_type": "entity",
+   "data_subtype": {
+    "id": "8c3f0149-6915-4370-940f-2e61848d6842",
+    "name": "object_with_workflow",
+    "description": null,
+    "entity_name": "object with workflow",
+    "object_name": "object with workflow",
+    "object_class": "custom_objects",
+    "object_type": "pipeline",
+    "default_on_activities": true,
+    "deleted": false
+   },
+   "input_format": null,
+   "output_format": null,
+   "created": "2026-12-08T14:37:04.846523Z",
+   "deleted": false,
+   "is_array": false,
+   "is_return_variable": false,
+   "is_array_item_variable": false,
+   "source_array_variable": null
+  }
+ ],
+ "revision": 6,
+ "error_notification_email": null,
+ "skip_non_working_days": false,
+ "number_active": 0,
+ "number_paused": 0,
+ "number_completed": 0,
+ "priority_rank": 10,
+ "trigger_throttle_seconds": 0.0,
+ "created": "2026-12-08T08:35:24.813862-06:00",
+ "updated": "2026-12-08T08:47:53.239180-06:00",
+ "debug_next_n_executions": 0,
+ "error_notification_severity_level": "error",
+ "is_callable": false,
+ "repeated_return_behavior": "skip",
+ "concurrency_limit": "only_one_active_per_record",
+ "concurrent_execution_behavior": "queue"
+}

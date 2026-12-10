@@ -1798,6 +1798,445 @@ def test_create_related_entity_on_contacts_refused(patch_live_lookups, target):
     )
 
 
+# ---------------------------------------------------------------------------
+# create_related_entity: new_entity_fields and the owner/stage resolutions
+# ---------------------------------------------------------------------------
+
+_ENCOUNTERS_ID = "98649f6d-b809-4c9a-980d-8ee54708a8a6"
+_CHIEF_COMPLAINT = "917f55b0-ee54-49d6-a386-a9975f27fffd"
+_PRIORITY = "b60325b2-2b94-4128-aabe-e1b01c0da0df"
+
+
+def _new_fields_spec(*items, **extra) -> dict:
+    spec = _one_step_spec(
+        "create_related_entity",
+        {
+            "target_custom_object": "encounters",
+            "new_entity_name": "Follow-up",
+            "new_entity_owner_type": "assign_from_context_record",
+            "new_entity_fields": list(items),
+            **extra,
+        },
+    )
+    spec["steps"].insert(
+        0,
+        {
+            "key": "declare",
+            "step_type": "initialize_variable",
+            "order": 0,
+            "parent_key": None,
+            "action_initialize_variable": {
+                "variable": {
+                    "name": "visit",
+                    "data_type": "entity",
+                    "data_subtype": "encounters",
+                }
+            },
+        },
+    )
+    spec["steps"][1].update(order=1, parent_key="declare")
+    return spec
+
+
+def _built_new_fields(*items, **extra) -> dict:
+    payload = _build(_new_fields_spec(*items, **extra))
+    return payload["steps"][1]["action_create_related_entity"]
+
+
+def _field_id(obj: str, field: str) -> str:
+    fields = load_fixture(f"objects/{obj}.json")["fields"]
+    return next(f["id"] for f in fields if f["api_name"] == field)
+
+
+@pytest.mark.parametrize(
+    "source, sent",
+    [
+        (
+            {"type": "specific_value", "value": "Chest pain"},
+            {"type": "specific_value", "value": "Chest pain"},
+        ),
+        (
+            {"type": "context_entity_field", "field": "patients.mrn"},
+            {"type": "context_entity_field", "field": _field_id("patients", "mrn")},
+        ),
+        (
+            {
+                "type": "related_object_field",
+                "relationship_field": "patients.encounters",
+                "field": "encounters.department",
+            },
+            {
+                "type": "related_object_field",
+                "relationship_field": _field_id("patients", "encounters"),
+                "field": _field_id("encounters", "department"),
+            },
+        ),
+        (
+            {"type": "automation_variable", "variable": {"name": "visit"}},
+            {"type": "automation_variable", "variable": "visit"},
+        ),
+        (
+            {
+                "type": "automation_entity_variable_field",
+                "variable": "visit",
+                "field": "encounters.department",
+            },
+            {
+                "type": "automation_entity_variable_field",
+                "variable": "visit",
+                "field": _field_id("encounters", "department"),
+            },
+        ),
+    ],
+    ids=lambda v: v["type"] if isinstance(v, dict) and "value" not in v else None,
+)
+def test_new_entity_fields_value_sources(patch_live_lookups, source, sent):
+    block = _built_new_fields(
+        {"field_to_modify": "chief_complaint", "value_source": source}
+    )
+    assert block["new_entity_fields"] == [
+        {
+            "field_to_modify": _CHIEF_COMPLAINT,
+            "field_resolution": "overwrite",
+            "field_value_mappings": [],
+            "value_source": sent,
+        }
+    ]
+
+
+def test_new_entity_fields_take_a_field_as_dotted_ref_or_uuid(patch_live_lookups):
+    block = _built_new_fields(
+        {
+            "field_to_modify": "encounters.chief_complaint",
+            "field_resolution": "update_if_blank",
+            "value_source": {"type": "specific_value", "value": "a"},
+        },
+        {
+            "field_to_modify": _CHIEF_COMPLAINT,
+            "value_source": {"type": "specific_value", "value": "b"},
+        },
+    )
+    assert [
+        (f["field_to_modify"], f["field_resolution"])
+        for f in block["new_entity_fields"]
+    ] == [(_CHIEF_COMPLAINT, "update_if_blank"), (_CHIEF_COMPLAINT, "overwrite")]
+
+
+def test_new_entity_fields_option_label_becomes_its_uuid(patch_live_lookups):
+    """Kizen saves a label, then 500s reading the automation (confirmed live
+    2026-12-08)."""
+    emergency = _option_id("encounters", "encounter_priority", "Emergency")
+    for field in ("encounter_priority", _PRIORITY):
+        block = _built_new_fields(
+            {
+                "field_to_modify": field,
+                "value_source": {"type": "specific_value", "value": "Emergency"},
+            }
+        )
+        (item,) = block["new_entity_fields"]
+        assert item["value_source"] == {"type": "specific_value", "value": emergency}
+    with pytest.raises(PlanError, match="'Someday' isn't an option of"):
+        _built_new_fields(
+            {
+                "field_to_modify": "encounter_priority",
+                "value_source": {"type": "specific_value", "value": "Someday"},
+            }
+        )
+
+
+@pytest.mark.parametrize("value, sent", [(42, "42"), (12.5, "12.5"), ("", "")])
+def test_new_entity_fields_numbers_go_as_strings(patch_live_lookups, value, sent):
+    block = _built_new_fields(
+        {
+            "field_to_modify": "duration_minutes",
+            "value_source": {"type": "specific_value", "value": value},
+        }
+    )
+    assert block["new_entity_fields"][0]["value_source"]["value"] == sent
+
+
+def test_new_entity_fields_left_out_is_sent_empty(patch_live_lookups):
+    """A PUT of `[]` clears the live list, as `fields_to_modify` does."""
+    block = _build(_related_entity_spec("patients", "encounters"))["steps"][0][
+        "action_create_related_entity"
+    ]
+    assert block["new_entity_fields"] == []
+    assert "new_entity_owner_resolution" not in block
+    assert "new_entity_stage_resolution" not in block
+
+
+def test_new_entity_resolutions_are_sent_when_set(patch_live_lookups):
+    block = _built_new_fields(
+        new_entity_owner_resolution="update_if_blank",
+        new_entity_stage_resolution="overwrite",
+    )
+    assert block["new_entity_owner_resolution"] == "update_if_blank"
+    assert block["new_entity_stage_resolution"] == "overwrite"
+
+
+@pytest.mark.parametrize("field", ["name", "owner", "encounters.owner"])
+def test_new_entity_fields_refuse_name_owner_and_stage(patch_live_lookups, field):
+    name = field.rsplit(".", 1)[-1]
+    with pytest.raises(PlanError) as e:
+        _built_new_fields(
+            {
+                "field_to_modify": field,
+                "value_source": {"type": "specific_value", "value": "x"},
+            }
+        )
+    assert str(e.value) == (
+        f"step 'only': new_entity_fields can't set {name}; use new_entity_name, "
+        "new_entity_owner_type or new_entity_stage"
+    )
+
+
+def test_new_entity_fields_refuse_stage_on_a_pipeline(patch_live_lookups):
+    deals = load_fixture("objects/deals.json")
+    stage = next(f["id"] for f in deals["fields"] if f["api_name"] == "stage")
+    spec = _new_fields_spec(
+        {"field_to_modify": stage, "value_source": {"type": "specific_value"}}
+    )
+    spec["steps"][1]["action_create_related_entity"]["target_custom_object"] = "deals"
+    with pytest.raises(PlanError, match="new_entity_fields can't set stage"):
+        _build(spec)
+
+
+def test_new_entity_fields_refuse_a_stray_item_key(patch_live_lookups):
+    """`specific_field_value` is a read mirror; a value goes in value_source."""
+    with pytest.raises(PlanError) as e:
+        _built_new_fields(
+            {
+                "field_to_modify": "chief_complaint",
+                "value_source": {"type": "specific_value", "value": "x"},
+                "value_type": "specific_value",
+            }
+        )
+    assert str(e.value) == (
+        "step 'only': new_entity_fields[0]: value_type isn't an item key. Item "
+        "keys: field_resolution, field_to_modify, field_value_mappings, "
+        "value_source"
+    )
+
+
+def test_new_entity_fields_never_send_read_only_item_keys(patch_live_lookups):
+    block = _built_new_fields(
+        {
+            "id": "aa14b254-4e2d-49e6-ae48-fc9fdf795e79",
+            "field_to_modify": {"id": _CHIEF_COMPLAINT, "field_type": "text"},
+            "value_source": {
+                "type": "specific_value",
+                "value": "x",
+                "field": None,
+                "variable": None,
+                "relationship_field": None,
+                "value_custom_object": None,
+            },
+            "specific_field_value": {"value": "x"},
+        }
+    )
+    assert block["new_entity_fields"] == [
+        {
+            "field_to_modify": _CHIEF_COMPLAINT,
+            "field_resolution": "overwrite",
+            "field_value_mappings": [],
+            "value_source": {"type": "specific_value", "value": "x"},
+        }
+    ]
+
+
+def test_steps_edit_takes_new_entity_fields(patch_live_lookups):
+    from kizen_builder.tools.automations import normalize_step_patch
+
+    block = _new_fields_spec(
+        {
+            "field_to_modify": "encounter_priority",
+            "value_source": {"type": "specific_value", "value": "Urgent"},
+        },
+        new_entity_owner_resolution="update_if_blank",
+    )["steps"][1]["action_create_related_entity"]
+    patch = normalize_step_patch(
+        {"action_create_related_entity": block},
+        "edited",
+        "create_related_entity",
+        _LIVE_PAYLOAD,
+        "patients",
+    )
+    built = patch["action_create_related_entity"]
+    assert built["new_entity_owner_resolution"] == "update_if_blank"
+    assert built["new_entity_fields"][0]["value_source"]["value"] == _option_id(
+        "encounters", "encounter_priority", "Urgent"
+    )
+
+
+def test_modify_related_bare_field_resolves_on_object_to_modify(patch_live_lookups):
+    """It used to resolve on the automation's own object."""
+    spec = _one_step_spec(
+        "modify_related_entities",
+        {
+            "object_to_modify": "encounters",
+            "relationship_field_ref": "patients.encounters",
+            "fields_to_modify": [
+                {
+                    "field_to_modify": "name",
+                    "value_type": "specific_value",
+                    "specific_field_value": "x",
+                }
+            ],
+        },
+    )
+    action = _build(spec)["steps"][0]["action_modify_related_entities"]
+    assert action["fields_to_modify"][0]["field_to_modify"] == _field_id(
+        "encounters", "name"
+    )
+
+
+# The UI-built capture: two items and an update_if_blank owner resolution.
+_NEF_FIXTURE = "automations/create_related_new_entity_fields.raw.json"
+
+
+def test_new_entity_fields_read_rebuilds_to_the_write_shape():
+    """Item ids, the `specific_field_value` mirror, `value_datatype` and the
+    null value-source keys stay behind, with no lookup."""
+    from kizen_builder.models.spec.automations_actions_data import (
+        ActionCreateRelatedEntityConfig,
+    )
+    from kizen_builder.translate import live_to_payload
+
+    raw = load_fixture(_NEF_FIXTURE)
+    (block,) = [
+        s["action_create_related_entity"]
+        for s in live_to_payload(raw)["steps"]
+        if s["type"] == "create_related_entity"
+    ]
+    ActionCreateRelatedEntityConfig.model_validate(block)
+    assert block["new_entity_owner_resolution"] == "update_if_blank"
+    assert block["new_entity_stage_resolution"] == "overwrite"
+    assert block["new_entity_fields"] == [
+        {
+            "field_to_modify": "e7f1ddd1-7861-4328-94b3-1f9008c81f24",
+            "field_resolution": "overwrite",
+            "field_value_mappings": [],
+            "value_source": {
+                "type": "specific_value",
+                "value": "probe text",
+            },
+        },
+        {
+            "field_to_modify": "26a5e221-1ecb-46c7-bca4-7b7e53481cd0",
+            "field_resolution": "update_if_blank",
+            "field_value_mappings": [],
+            "value_source": {
+                "type": "specific_value",
+                "value": "42",
+            },
+        },
+    ]
+
+
+@pytest.fixture
+def nef_live(patch_live_lookups, monkeypatch):
+    """The UI-built capture as the live automation, its object served by the
+    patients fixture and the created record's by encounters."""
+    import kizen_builder.tools.planners.automations as ma
+
+    raw = load_fixture(_NEF_FIXTURE)
+    patients = load_fixture("objects/patients.json")
+    raw["custom_object"].update(id=patients["id"], name="patients")
+    (step,) = [s for s in raw["steps"] if s["step_type"] == "create_related_entity"]
+    block = step["action_create_related_entity"]
+    block["target_custom_object"].update(id=_ENCOUNTERS_ID, name="encounters")
+    for item, field in zip(
+        block["new_entity_fields"], ("clinical_notes", "duration_minutes"), strict=True
+    ):
+        item["field_to_modify"]["id"] = _field_id("encounters", field)
+    listing = [*ma.list_automations(), {"id": raw["id"], "api_name": raw["api_name"]}]
+    monkeypatch.setattr(ma, "list_automations", lambda: listing)
+    monkeypatch.setattr(ma, "get_automation", lambda api_name: {"raw": raw})
+    return raw
+
+
+def _nef_spec(raw: dict) -> dict:
+    spec = _capture_spec(raw)
+    spec["target_object"] = "patients"
+    for step in spec["steps"]:
+        if step["step_type"] == "initialize_variable":
+            step["action_initialize_variable"]["variable"].pop("is_return_variable")
+    return spec
+
+
+def _nef_block(spec: dict) -> dict:
+    (step,) = [s for s in spec["steps"] if s["step_type"] == "create_related_entity"]
+    return step["action_create_related_entity"]
+
+
+def test_diff_of_the_unchanged_new_entity_fields_capture_is_empty(nef_live):
+    """The spec has no `value_datatype`, as a hand-written one wouldn't; the
+    live read has it."""
+    assert diff_automation(_nef_spec(nef_live))["diff"] == []
+
+
+def test_a_spec_items_value_datatype_is_never_sent(nef_live):
+    """Kizen sets it from the target field's type."""
+    spec = _nef_spec(nef_live)
+    for item in _nef_block(spec)["new_entity_fields"]:
+        item["value_source"]["value_datatype"] = "string"
+    assert diff_automation(spec)["diff"] == []
+
+
+def test_diff_shows_a_dropped_new_entity_field_without_item_ids(nef_live):
+    spec = _nef_spec(nef_live)
+    _nef_block(spec)["new_entity_fields"].pop()
+    (change,) = diff_automation(spec)["diff"]
+    assert change["path"].endswith("action_create_related_entity.new_entity_fields[1]")
+    assert change["before"]["field_to_modify"] == _field_id(
+        "encounters", "duration_minutes"
+    )
+    assert "id" not in change["before"]
+    assert change["after"] == "<absent>"
+
+
+_CRE_KEPT = {
+    "variable_field_resolution": ("update_if_blank", "overwrite"),
+    "existing_record_found_action": ("create_append_suffix", "error_do_not_create"),
+    "archived_record_found_action": ("unarchive", "overwrite"),
+    "new_entity_owner_resolution": ("update_if_blank", "overwrite"),
+    "new_entity_stage_resolution": ("update_if_blank", "overwrite"),
+}
+
+
+@pytest.mark.parametrize("key", sorted(_CRE_KEPT))
+def test_update_omitting_a_create_record_setting_keeps_live(nef_live, key):
+    """Each one used to reset to its default, which turned a live unarchive
+    into delete-and-create."""
+    live_value, default = _CRE_KEPT[key]
+    (live,) = [
+        s for s in nef_live["steps"] if s["step_type"] == "create_related_entity"
+    ]
+    live["action_create_related_entity"][key] = live_value
+    spec = _nef_spec(nef_live)
+    _nef_block(spec).pop(key)
+    payload, keeps_live = _planned(spec)
+    assert _nef_block_of(payload)[key] == live_value
+    assert "s01_create_related_entity" in keeps_live
+
+    _nef_block(spec)[key] = default
+    payload, keeps_live = _planned(spec)
+    assert _nef_block_of(payload)[key] == default
+
+
+def test_update_omitting_a_default_create_record_setting_names_no_step(nef_live):
+    spec = _nef_spec(nef_live)
+    _nef_block(spec).pop("new_entity_stage_resolution")
+    payload, keeps_live = _planned(spec)
+    assert _nef_block_of(payload)["new_entity_stage_resolution"] == "overwrite"
+    assert "s01_create_related_entity" not in keeps_live
+
+
+def _nef_block_of(payload: dict) -> dict:
+    (step,) = [s for s in payload["steps"] if s["type"] == "create_related_entity"]
+    return step["action_create_related_entity"]
+
+
 def test_notify_member_via_email_normalizes_team_member_and_message_id(
     patch_live_lookups,
 ):
@@ -7433,16 +7872,6 @@ def test_create_related_entity_field_values_is_a_plan_error(patch_live_lookups):
 @pytest.mark.parametrize(
     "step_type, block, key",
     [
-        (
-            "create_related_entity",
-            {"target_custom_object": "patients", "new_entity_name": "Follow-up"},
-            "new_entity_owner_resolution",
-        ),
-        (
-            "create_related_entity",
-            {"target_custom_object": "patients", "new_entity_name": "Follow-up"},
-            "new_entity_fields",
-        ),
         (
             "call_llm",
             {"model_name": "kizen/pro", "prompt": "Hi"},

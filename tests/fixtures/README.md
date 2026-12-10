@@ -37,6 +37,13 @@ automation steps).
   into a chain, and the manual trigger, `revision`, timestamps and the
   remaining top-level keys come from `extraction_input_sources.raw.json`.
   Object and field names were renamed to `claims`/`policies`.
+- `automations/create_related_new_entity_fields.raw.json` — a
+  create_related_entity step built in Kizen's builder 2026-12-08 on a
+  pipeline object, with two `new_entity_fields` items (a longtext and an
+  integer, the second `update_if_blank`) and `new_entity_owner_resolution:
+  update_if_blank`. Trimmed to that step and the `rec_var` variable step it
+  writes to: the steps between them were removed, the variable list cut to
+  `rec_var`, and `order` and `parent_step_id` renumbered into a chain.
 - `automations/return_values.raw.json` — an automation built in Kizen's
   builder 2026-12-08: two return variables (`out_msg`, `out_date`) and a
   third variable, then two Return Values steps (`continue`, then `stop`),

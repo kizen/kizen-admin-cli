@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from kizen_builder.models.spec.automations_actions_data import (
     FindSingleRecordDestination,
-    ValueSourceKeys,
+    ValueSourceRefs,
 )
 from kizen_builder.models.spec.automations_shared import (
     AutomationVariableDataType,
@@ -259,7 +259,7 @@ class ActionStartAutomationConfig(BaseModel):
     )
 
 
-class ValueSource(ValueSourceKeys):
+class ValueSource(ValueSourceRefs):
     """Where a value comes from: a variable, a field, a specific value, or
     blank."""
 
@@ -277,7 +277,7 @@ class ValueSource(ValueSourceKeys):
     )
 
 
-class CallRecordSource(ValueSourceKeys):
+class CallRecordSource(ValueSourceRefs):
     """The record a record-based called automation runs on."""
 
     type: Literal["context_entity", "automation_variable", "context_entity_field"] = (

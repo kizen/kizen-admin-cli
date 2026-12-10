@@ -536,6 +536,34 @@ _CREATE_RELATED_ENTITY = Guide(
                 "existing_record_found_action": "create_append_suffix",
             },
         ),
+        Variant(
+            "with_fields",
+            "Two fields set on the new record. A record of that name found "
+            "archived is unarchived instead, keeping the second field's value "
+            "if it has one.",
+            {
+                **_NEW_RECORD,
+                "new_entity_owner_type": "assign_from_context_record",
+                "archived_record_found_action": "unarchive",
+                "new_entity_fields": [
+                    {
+                        "field_to_modify": "<field api_name>",
+                        "value_source": {
+                            "type": "specific_value",
+                            "value": "<value or option label>",
+                        },
+                    },
+                    {
+                        "field_to_modify": "<another field api_name>",
+                        "field_resolution": "update_if_blank",
+                        "value_source": {
+                            "type": "context_entity_field",
+                            "field": "<object>.<field>",
+                        },
+                    },
+                ],
+            },
+        ),
     ),
     selectors=(
         Selector(
@@ -582,6 +610,37 @@ _CREATE_RELATED_ENTITY = Guide(
             ),
             "overwrite",
         ),
+        *(
+            Selector(
+                key,
+                (
+                    Option("overwrite", note="an unarchived record gets the step's"),
+                    Option(
+                        "update_if_blank", note="an unarchived record keeps its own"
+                    ),
+                ),
+                "overwrite",
+            )
+            for key in ("new_entity_owner_resolution", "new_entity_stage_resolution")
+        ),
+        Selector(
+            "new_entity_fields[].value_source.type",
+            (
+                Option("specific_value", ("value",)),
+                Option("context_entity_field", ("field",), "a field on this record"),
+                Option(
+                    "related_object_field",
+                    ("relationship_field", "field"),
+                    "a field on a related record",
+                ),
+                Option("automation_variable", ("variable",)),
+                Option(
+                    "automation_entity_variable_field",
+                    ("variable", "field"),
+                    "a field on a record variable's record",
+                ),
+            ),
+        ),
     ),
     lookups=(
         Lookup("target_custom_object", "kizen objects list", "api_name or UUID"),
@@ -597,10 +656,19 @@ _CREATE_RELATED_ENTITY = Guide(
             "kizen objects get <object>",
             "the stage field's options",
         ),
+        Lookup(
+            "new_entity_fields[].field_to_modify",
+            "kizen objects get <object>",
+            "a field on the new record's object",
+        ),
     ),
     notes=(
-        "Field values can't be set at creation: set them in a following "
-        "`modify_related_entities` step through the same `context_entity_field`.",
+        "`new_entity_fields` sets field values on the new record, or on the "
+        "record it unarchives, where each item's `field_resolution` applies "
+        "(`update_if_blank` keeps a value already there). To clear a field, "
+        'give `value: ""`: Kizen refuses the `blank` type. Source and target '
+        "fields must be the same type. Left at `overwrite`, the owner and stage "
+        "resolutions give an unarchived record the step's owner and stage.",
         "It can't create a Contact (client_client): Kizen refuses it. Use a "
         f'code step ({_PATTERNS_DOC}, "Find or create a Contact by email").',
         "Left out, `context_entity_field_resolution` is `add_only` when "

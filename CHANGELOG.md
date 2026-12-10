@@ -36,6 +36,15 @@ called out explicitly under **Changed** or **Removed**.
   Throttling and Concurrency settings, and an update keeps them when left
   out. A run queued behind another shows as waiting instead of a bare
   `blocked`.
+- **Create Record can set field values on the record it creates.**
+  `create_related_entity` takes `new_entity_fields`, a list of fields with a
+  value from a literal, a field on the record, a related record, or a
+  variable. Each field has its own resolution, so a record the step
+  unarchives keeps the values it has under `update_if_blank`.
+  `new_entity_owner_resolution` and `new_entity_stage_resolution` choose
+  whether an unarchived record keeps its owner and stage.
+  `kizen automations step-types show create_related_entity` lists the
+  choices.
 
 ### Changed
 
@@ -75,6 +84,12 @@ called out explicitly under **Changed** or **Removed**.
   and `steps` failed on them with a 400 since Kizen's 2026-12-07 release.
 - **`runs view` no longer shows a `finished_at` for a run that hasn't
   finished.**
+- **`automations update` no longer resets a Create Record step's settings
+  that the spec leaves out.** It used to reset the variable resolution and the
+  existing- and archived-record actions to their defaults, which turned
+  *unarchive* into *delete and create*. A bare field name in
+  `modify_related_entities`' `fields_to_modify` now resolves on
+  `object_to_modify`.
 
 ## [0.8.0] — 2026-11-30
 

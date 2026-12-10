@@ -742,9 +742,20 @@ _KEPT_BLOCK_KEYS: dict[str, tuple[_KeptBlockKeys, ...]] = {
     "update_variable": (_KeptBlockKeys(("value_resolution",)),),
     # Read as the loop's id; `resolve_exit_loop_targets` turns it into the key.
     "exit_loop": (_KeptBlockKeys(("step",), set_by=("loop_to_exit", "step")),),
-    # The planner always sends this one. Carried so its add_only default
-    # for a to-many field doesn't replace a live overwrite.
-    "create_related_entity": (_KeptBlockKeys(("context_entity_field_resolution",)),),
+    # The planner always sends the first four, so its defaults would replace
+    # a live value: a live unarchive would become overwrite, which deletes
+    # the archived record. Kizen keeps the two resolutions when a PUT leaves
+    # them out (confirmed live 2026-12-08); they're carried for `diff`.
+    "create_related_entity": (
+        _KeptBlockKeys(("context_entity_field_resolution",)),
+        _KeptBlockKeys(("variable_field_resolution",), default="overwrite"),
+        _KeptBlockKeys(
+            ("existing_record_found_action",), default="error_do_not_create"
+        ),
+        _KeptBlockKeys(("archived_record_found_action",), default="overwrite"),
+        _KeptBlockKeys(("new_entity_owner_resolution",), default="overwrite"),
+        _KeptBlockKeys(("new_entity_stage_resolution",), default="overwrite"),
+    ),
     # A PUT that leaves them out resets them (confirmed live 2026-11-25).
     "find_single_record": (
         _KeptBlockKeys(("when_no_records_found",), default="error"),
@@ -2870,7 +2881,9 @@ def _built_block_problem(
     if step_type == "call_llm":
         return _llm_tools_pairing_problem(key, block)
     if step_type == "create_related_entity":
-        return _contact_creation_problem(key, block, ctx)
+        return _contact_creation_problem(key, block, ctx) or _new_entity_fields_problem(
+            key, block, ctx
+        )
     if step_type in ("code_step", "plugin_code_step"):
         findings = _to_many_related_field_findings(step_type, key, block, auto, ctx)
         if findings:
@@ -2999,6 +3012,25 @@ def _contact_creation_problem(
         '/records/client_client/add — see "Find or create a Contact by email" in '
         "kizen docs show automation-patterns."
     )
+
+
+def _new_entity_fields_problem(
+    key: str, block: dict[str, Any], ctx: LiveContext
+) -> str | None:
+    """Kizen refuses these three as new entity fields (confirmed live
+    2026-12-08); the step has its own keys for them."""
+    target = block.get("target_custom_object")
+    if not target:
+        return None
+    for item in block.get("new_entity_fields") or []:
+        field = ctx.field_by_id(target, item.get("field_to_modify"))
+        name = field and (field.get("name") or field.get("api_name"))
+        if name in ("name", "owner", "stage"):
+            return (
+                f"step '{key}': new_entity_fields can't set {name}; use "
+                "new_entity_name, new_entity_owner_type or new_entity_stage"
+            )
+    return None
 
 
 def _llm_tools_pairing_problem(key: str, block: dict[str, Any]) -> str | None:
@@ -3673,17 +3705,14 @@ def _change_field_value_action(
     field_object: str | None,
 ) -> dict[str, Any]:
     """One field change. ``field_object`` is the object the field lives on
-    (api_name or UUID), for finding a field given by UUID."""
-    out: dict[str, Any] = {
-        "field_resolution": a.get("field_resolution") or "overwrite",
-        "update_mode": a.get("update_mode") or "update_fields",
-        "field_value_mappings": a.get("field_value_mappings") or [],
-        # Read expands each entry to a full field object; write wants bare
-        # UUIDs, same as the tag-list handling below.
-        "fields_to_clear": [
-            _unwrap_id(f) or f for f in (a.get("fields_to_clear") or [])
-        ],
-    }
+    (api_name or UUID)."""
+    out, field = _field_target(a, auto, ctx, field_object)
+    out["update_mode"] = a.get("update_mode") or "update_fields"
+    # Read expands each entry to a full field object; write wants bare
+    # UUIDs, same as the tag-list handling below.
+    out["fields_to_clear"] = [
+        _unwrap_id(f) or f for f in (a.get("fields_to_clear") or [])
+    ]
     # Dialect quirk: change_field_value actions use `change_type`;
     # modify_related_entities fields_to_modify items use `value_type`.
     # Emit whichever key the input carried (default: change_type).
@@ -3691,11 +3720,6 @@ def _change_field_value_action(
         out["value_type"] = a.get("value_type") or "specific_value"
     else:
         out["change_type"] = a.get("change_type") or "specific_value"
-    # field_to_modify: bare UUID
-    field = a.get("field_to_modify") or a.get("field_ref") or a.get("field")
-    field_uuid = _resolve_field(field, auto, ctx)
-    if field_uuid:
-        out["field_to_modify"] = field_uuid
 
     if "specific_field_value" in a:
         sfv = a["specific_field_value"]
@@ -3751,6 +3775,30 @@ def _change_field_value_action(
         v = a["variable"]
         out["variable"] = v.get("name") if isinstance(v, dict) else v
     return out
+
+
+def _field_target(
+    a: dict[str, Any],
+    auto: AutomationDef,
+    ctx: LiveContext,
+    field_object: str | None,
+) -> tuple[dict[str, Any], Any]:
+    """The field a change writes, in write dialect: `field_to_modify` as a
+    bare UUID, its `field_resolution` (default overwrite) and its
+    `field_value_mappings`. A bare api_name is a field of ``field_object``
+    (api_name or UUID). Also returns the field as `_option_labels_to_ids`
+    looks it up: as given, or the UUID a bare api_name resolved to."""
+    field = a.get("field_to_modify") or a.get("field_ref") or a.get("field")
+    out: dict[str, Any] = {}
+    name = None if isinstance(field, dict) and field.get("id") else _api_name_of(field)
+    if name and "." not in name and field_object:
+        field = ctx.field_uuid(field_object, name)
+        out["field_to_modify"] = field
+    elif field_uuid := _resolve_field(field, auto, ctx):
+        out["field_to_modify"] = field_uuid
+    out["field_resolution"] = a.get("field_resolution") or "overwrite"
+    out["field_value_mappings"] = a.get("field_value_mappings") or []
+    return out, field
 
 
 # Field types whose values are option UUIDs: a change_field_value write, and
@@ -3924,18 +3972,21 @@ def _step_modify_related_entities(
     "automations_to_start",
     "existing_record_found_action",
     "archived_record_found_action",
-    # API-only, and a PUT that leaves them out keeps them (confirmed live
-    # 2026-11-25).
-    unsent_on_read=(
-        "new_entity_fields",
-        "new_entity_owner_resolution",
-        "new_entity_stage_resolution",
-    ),
+    "new_entity_owner_resolution",
+    "new_entity_stage_resolution",
+    "new_entity_fields",
 )
 def _step_create_related_entity(
     block: dict[str, Any], auto: AutomationDef, ctx: LiveContext
 ) -> dict[str, Any]:
+    """`new_entity_fields` is always sent: a PUT of `[]` clears the live
+    list, the way `modify_related_entities`' `fields_to_modify` does. The
+    owner and stage resolutions go only when set; a PUT that leaves them
+    out keeps them (confirmed live 2026-12-08)."""
     context_field = _resolve_field(block.get("context_entity_field"), auto, ctx)
+    target_ref = block.get("target_custom_object") or block.get("target_object")
+    target = _resolve_object(target_ref, ctx)
+    field_object = _api_name_of(target_ref) or target
     out: dict[str, Any] = {
         "new_entity_name": block.get("new_entity_name"),
         "new_entity_name_html": block.get("new_entity_name_html"),
@@ -3950,9 +4001,7 @@ def _step_create_related_entity(
             _unwrap_id(e) for e in (block.get("new_entity_owner_employees") or []) if e
         ],
         "context_entity_field": context_field,
-        "target_custom_object": _resolve_object(
-            block.get("target_custom_object") or block.get("target_object"), ctx
-        ),
+        "target_custom_object": target,
         "target_variable": _unwrap_variable_name(block.get("target_variable")),
         "variable_field_resolution": block.get(
             "variable_field_resolution", "overwrite"
@@ -3968,8 +4017,59 @@ def _step_create_related_entity(
         "archived_record_found_action": block.get(
             "archived_record_found_action", "overwrite"
         ),
+        "new_entity_owner_resolution": block.get("new_entity_owner_resolution"),
+        "new_entity_stage_resolution": block.get("new_entity_stage_resolution"),
+        "new_entity_fields": [
+            _new_entity_field(i, item, auto, ctx, field_object)
+            for i, item in enumerate(block.get("new_entity_fields") or [])
+        ],
     }
     return {k: v for k, v in out.items() if v is not None}
+
+
+# What a read's `new_entity_fields` item carries that is never sent back:
+# Kizen gives each item a new id on every PUT that sends the list
+# (confirmed live 2026-12-08), and `specific_field_value` mirrors the value.
+_NEW_ENTITY_FIELD_UNSENT = {"id", "specific_field_value"}
+_NEW_ENTITY_FIELD_KEYS = {
+    "field_to_modify",
+    "field_resolution",
+    "value_source",
+    "field_value_mappings",
+}
+
+
+def _new_entity_field(
+    i: int,
+    item: dict[str, Any],
+    auto: AutomationDef,
+    ctx: LiveContext,
+    field_object: str | None,
+) -> dict[str, Any]:
+    """One `new_entity_fields` item in write dialect. Its value goes in a
+    `value_source`; a `specific_value` option label becomes the option's
+    UUID, since Kizen saves a label and then 500s reading the automation
+    (confirmed live 2026-12-08). `value_datatype` is never sent: Kizen sets
+    it from the target field's type, as the UI stores it (12 probes,
+    2026-12-08)."""
+    stray = set(item) - _NEW_ENTITY_FIELD_KEYS - _NEW_ENTITY_FIELD_UNSENT
+    if stray:
+        isnt = "isn't an item key" if len(stray) == 1 else "aren't item keys"
+        raise PlanError(
+            f"new_entity_fields[{i}]: {', '.join(sorted(stray))} {isnt}. "
+            f"Item keys: {', '.join(sorted(_NEW_ENTITY_FIELD_KEYS))}"
+        )
+    if not isinstance(item.get("value_source"), dict):
+        raise PlanError(f"new_entity_fields[{i}]: value_source is required")
+    out, field = _field_target(item, auto, ctx, field_object)
+    source = _value_source(item["value_source"], auto, ctx)
+    source.pop("value_datatype", None)
+    value = source.get("value")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        source["value"] = str(value)
+    elif isinstance(value, str) and source.get("type") == "specific_value":
+        source["value"] = _option_labels_to_ids(field, value, field_object, auto, ctx)
+    return {**out, "value_source": source}
 
 
 def _context_field_resolution(
@@ -5456,6 +5556,14 @@ KNOWN_ENUM_CHOICES: dict[str, dict[str, KnownChoices]] = {
                 "tests/fixtures/automations/create_and_modify_related.raw.json, "
                 "form_submission.raw.json"
             ),
+        ),
+        "new_entity_owner_resolution": KnownChoices(
+            values=("overwrite", "update_if_blank"),
+            source="GET /api/docs/schema, 2026-12-08",
+        ),
+        "new_entity_stage_resolution": KnownChoices(
+            values=("overwrite", "update_if_blank"),
+            source="GET /api/docs/schema, 2026-12-08",
         ),
     },
     "schedule_activity": {

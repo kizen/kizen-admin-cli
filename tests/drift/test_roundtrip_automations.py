@@ -2125,6 +2125,16 @@ def drift_related_steps(
                 "new_entity_name_html": f"<p>{debris_name('related record')}</p>",
                 "new_entity_owner_type": "assign_from_context_record",
                 "context_entity_field": hop_id,
+                "new_entity_owner_resolution": "update_if_blank",
+                "new_entity_fields": [
+                    {
+                        "field_to_modify": drift_related_object["text_field"]["id"],
+                        "value_source": {
+                            "type": "specific_value",
+                            "value": "set at creation by the drift suite",
+                        },
+                    }
+                ],
             },
         },
         {
@@ -2196,6 +2206,30 @@ def test_create_related_entity_reduces_references_to_bare_ids(
     (live,) = _live_steps_by_type(drift_related_steps)["create_related_entity"]
     block = live["action_create_related_entity"]
     assert block["target_custom_object"]["id"] == drift_related_object["uuid"]
+
+
+def test_create_related_entity_new_entity_fields_read_back(
+    drift_related_steps, drift_related_object
+):
+    """The item reads back with an id, its field expanded and a
+    `specific_field_value` mirror; the CLI sends none of those."""
+    (live,) = _live_steps_by_type(drift_related_steps)["create_related_entity"]
+    block = live["action_create_related_entity"]
+    assert block["new_entity_owner_resolution"] == "update_if_blank"
+    assert block["new_entity_stage_resolution"] == "overwrite"
+    (item,) = block["new_entity_fields"]
+    assert item["id"]
+    assert item["field_to_modify"]["id"] == drift_related_object["text_field"]["id"]
+    assert item["field_resolution"] == "overwrite"
+    assert item["value_source"]["type"] == "specific_value"
+    assert item["value_source"]["value"] == "set at creation by the drift suite"
+    sent = next(
+        s
+        for s in drift_related_steps["sent"]["steps"]
+        if s["type"] == "create_related_entity"
+    )["action_create_related_entity"]
+    (sent_item,) = sent["new_entity_fields"]
+    assert not {"id", "specific_field_value"} & set(sent_item)
 
 
 # ---------------------------------------------------------------------------
