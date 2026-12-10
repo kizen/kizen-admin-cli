@@ -330,6 +330,34 @@ def test_three_independent_problems_print_together_with_no_live_call():
     ]
 
 
+@pytest.mark.parametrize(
+    "keys, message",
+    [
+        (
+            {"concurrency_limit": "only_one_active_per_record"},
+            'concurrency_limit "only_one_active_per_record" needs '
+            'concurrent_execution_behavior: "queue" or "cancel".',
+        ),
+        (
+            {"concurrency_limit": "no_limit", "concurrent_execution_behavior": "queue"},
+            "concurrent_execution_behavior works only with concurrency_limit "
+            '"only_one_active_per_record"; set both, or leave both out to keep the '
+            "live settings.",
+        ),
+    ],
+)
+def test_dry_run_lists_a_half_concurrency_pair_as_a_spec_problem(keys, message):
+    with respx.mock(assert_all_called=False) as router:
+        result = runner.invoke(
+            cli.app,
+            ["automations", "create", "--dry-run"],
+            input=json.dumps(_spec(_activity(), **keys)),
+        )
+    assert result.exit_code == 1, result.output
+    assert router.calls.call_count == 0
+    assert f"spec error: {message}" in result.stderr.splitlines()
+
+
 def test_dry_run_json_puts_findings_under_errors_and_warnings():
     spec = _three_problems()
     spec["steps"][0]["action_schedule_activity"]["assigned_to"] = {

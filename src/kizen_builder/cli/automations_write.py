@@ -257,7 +257,8 @@ def autos_duplicate(
 
 @autos_app.command(
     "where-used",
-    epilog="Where-used endpoint and what it reports: see `kizen docs show automation`",
+    epilog="Reads `GET /api/references/automations/{id}` (UUID or api_name). "
+    "What it reports: see `kizen docs show automation`",
 )
 def autos_where_used(
     api_name: str = typer.Argument(..., help="Automation api_name."),

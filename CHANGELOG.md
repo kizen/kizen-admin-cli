@@ -16,6 +16,36 @@ called out explicitly under **Changed** or **Removed**.
 
 ### Added
 
+- **`kizen business-apps list|steps`** shows every installed plugin and
+  business app and the automation steps each ships. `steps <api_name>
+  <step>` prints a step's inputs and outputs and a `plugin_code_step` block
+  that binds every required one.
+- **`--dry-run` checks plugin steps** against the installed plugin. A plugin
+  that isn't installed, a step it doesn't ship, or a required input or output
+  left unbound is now a plan error with a did-you-mean, not a 400 at apply.
+  An input or output name the step doesn't take is a warning: Kizen saves it,
+  but the step never receives it.
+- **Automations can call another agentic workflow and use what it returns.**
+  A `call_automation` step starts it, waits, and maps its return values to
+  variables or fields. A `return_values` step sets them, and
+  `is_return_variable: true` on a variable makes it one. `kizen automations
+  step-types show call_automation` lists the choices. `start --wait` prints
+  what a run returned.
+- **Concurrency settings in automation specs.** `concurrency_limit`,
+  `concurrent_execution_behavior` and `trigger_throttle_seconds` set Kizen's
+  Throttling and Concurrency settings, and an update keeps them when left
+  out. A run queued behind another shows as waiting instead of a bare
+  `blocked`.
+- **Create Record can set field values on the record it creates.**
+  `create_related_entity` takes `new_entity_fields`, a list of fields with a
+  value from a literal, a field on the record, a related record, or a
+  variable. Each field has its own resolution, so a record the step
+  unarchives keeps the values it has under `update_if_blank`.
+  `new_entity_owner_resolution` and `new_entity_stage_resolution` choose
+  whether an unarchived record keeps its owner and stage.
+  `kizen automations step-types show create_related_entity` lists the
+  choices.
+
 - **Relative date filters.** Date and date-time fields take `within_past`,
   `within_future`, `not_within_past` and `not_within_future` with `days`
   (date-time fields also `hours`), for example
@@ -65,9 +95,25 @@ called out explicitly under **Changed** or **Removed**.
 
 ### Fixed
 
+- **`automations steps add|edit|remove` print each warning once**, and a
+  warning from checking the step spec no longer hides the others, such as a
+  loop with no way out.
+
 - **Automations with an AI step or a plugin step can be shown, diffed,
   activated, deactivated, round-tripped and edited with `steps` again.** Since
   Kizen's 2026-12-07 release the CLI refused them.
+
+- **Automations with a Return Values or Call Agentic Workflow step can be
+  edited again.** `update`, `roundtrip --execute`, `activate`, `deactivate`
+  and `steps` failed on them with a 400 since Kizen's 2026-12-07 release.
+- **`runs view` no longer shows a `finished_at` for a run that hasn't
+  finished.**
+- **`automations update` no longer resets a Create Record step's settings
+  that the spec leaves out.** It used to reset the variable resolution and the
+  existing- and archived-record actions to their defaults, which turned
+  *unarchive* into *delete and create*. A bare field name in
+  `modify_related_entities`' `fields_to_modify` now resolves on
+  `object_to_modify`.
 
 ## [0.8.0] — 2026-11-30
 

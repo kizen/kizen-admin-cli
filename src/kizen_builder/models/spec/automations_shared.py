@@ -86,6 +86,13 @@ class AutomationVariableConfig(BaseModel):
     data_subtype: str | dict[str, Any] | None = None
     input_format: str | None = None
     output_format: str | None = None
+    is_return_variable: bool | None = Field(
+        default=None,
+        description=(
+            "A value this automation returns to a call_automation caller; "
+            "every return_values step must assign it."
+        ),
+    )
     # Carried by live reads (`steps get`); the builder strips or ignores them.
     id: Any = None
     created: Any = None

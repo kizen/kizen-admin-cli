@@ -147,6 +147,17 @@ def get_execution(client: KizenClient, execution_id: str) -> dict[str, Any]:
     return client.get(f"/api/automation2/automation-execution/{execution_id}")
 
 
+def get_execution_return_values(
+    client: KizenClient, execution_id: str
+) -> dict[str, Any]:
+    """GET /api/automation2/automation-execution/{execution_id}/return-values:
+    ``{status, error, return_values}``, the values null for a run that
+    returns none."""
+    return client.get(
+        f"/api/automation2/automation-execution/{execution_id}/return-values"
+    )
+
+
 def get_execution_history(
     client: KizenClient, execution_id: str
 ) -> list[dict[str, Any]]:

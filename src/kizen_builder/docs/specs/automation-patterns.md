@@ -215,6 +215,37 @@ Kizen rejects a `start_automation` whose target is inactive. Confirmed live
 2026-10-30: the manual run found two deals and started the target once on
 each, and both briefs were written.
 
+## One run per record at a time
+
+Use this when two runs on one record would race, such as a `field_updated`
+trigger firing again while the first run is still writing. Add to the
+automation's top level:
+
+```json
+{ "concurrency_limit": "only_one_active_per_record",
+  "concurrent_execution_behavior": "queue",
+  "trigger_throttle_seconds": 0 }
+```
+
+- **`queue`** holds a run started while another is active on the record. It
+  shows `blocked` (the UI's "Active (Waiting on Previous Execution)"), with
+  only its trigger row, and goes `active` once the earlier run completes or
+  is cancelled. Pick it when every start carries work that must happen.
+- **`cancel`** drops it: the start answers with a run already `cancelled`, and
+  the earlier run carries on. Pick it when a run reads the record fresh, so a
+  second one would only repeat the work.
+- A paused run counts as active: a run paused on a failure holds the record
+  until it's resumed or cancelled.
+- On a `global` automation the same value means one active run in all.
+- `trigger_throttle_seconds` is the UI's throttling "Seconds to Wait",
+  0–172800; `0` turns it off.
+- The two concurrency keys go together, or `concurrency_limit: "no_limit"`
+  alone. Leave all three out on update to keep the live settings.
+
+Use this, not a lock field or a wait-and-reread step, for runs that race on
+one record. It doesn't cover two records racing on one value, such as two new
+records with the same email. Confirmed live 2026-12-08.
+
 ## Single-step examples
 
 Entries the step-type cards point at. Each step's rules are on its card.

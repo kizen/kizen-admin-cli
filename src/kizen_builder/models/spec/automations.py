@@ -17,9 +17,11 @@ from kizen_builder.models.spec.automations_actions_code import (
 )
 from kizen_builder.models.spec.automations_actions_control import (
     ActionArchiveRecordConfig,
+    ActionCallAutomationConfig,
     ActionExitLoopConfig,
     ActionGoToAutomationStepConfig,
     ActionModifyAutomationConfig,
+    ActionReturnValuesConfig,
     ActionStartAutomationConfig,
     ActionStopExecutionConfig,
     StepConditionConfig,
@@ -91,6 +93,8 @@ _STEP_TYPE_TO_CONFIG_FIELD: dict[str, str | None] = {
     "archive_record": "action_archive_record",
     "search_records": "action_search_records",
     "find_single_record": "action_find_single_record",
+    "call_automation": "action_call_automation",
+    "return_values": "action_return_values",
     "branch": None,
     "merge_branches": None,
     "next_or_finish": None,
@@ -117,6 +121,8 @@ _STEPS_REQUIRING_CONFIG = {
     "update_variable",
     "search_records",
     "find_single_record",
+    "call_automation",
+    "return_values",
 }
 
 
@@ -246,6 +252,8 @@ class AutomationStepDef(BaseModel):
     action_archive_record: ActionArchiveRecordConfig | None = None
     action_search_records: ActionSearchRecordsConfig | None = None
     action_find_single_record: ActionFindSingleRecordConfig | None = None
+    action_call_automation: ActionCallAutomationConfig | None = None
+    action_return_values: ActionReturnValuesConfig | None = None
 
     @model_validator(mode="after")
     def _validate_step_config(self) -> Self:
@@ -304,8 +312,62 @@ class AutomationDef(BaseModel):
     error_notification_email: str | None = None
     skip_non_working_days: bool = False
     priority_rank: int | None = Field(default=None, ge=0)
+    trigger_throttle_seconds: float | None = Field(
+        default=None,
+        ge=0,
+        le=172800,
+        description=(
+            'Throttling "Seconds to Wait". 0 turns throttling off. Left out on '
+            "create, Kizen uses 0.5; left out on update, the live value stays."
+        ),
+    )
+    concurrency_limit: Literal["no_limit", "only_one_active_per_record"] | None = Field(
+        default=None,
+        description=(
+            '"only_one_active_per_record" allows one active run per record at a '
+            "time (on a global automation, one active run in all). A paused run "
+            "counts as active. Left out on update, the live setting stays."
+        ),
+    )
+    concurrent_execution_behavior: Literal["cancel", "queue"] | None = Field(
+        default=None,
+        description=(
+            "What happens to a run started while another is active: "
+            '"queue" waits (status blocked) and runs after it, "cancel" drops '
+            "it. Required with only_one_active_per_record; only with it."
+        ),
+    )
+    repeated_return_behavior: Literal["skip", "fail"] | None = Field(
+        default=None,
+        description=(
+            "Multiple Return Values Step Setting. A later Return Values step "
+            "after the first return: skip it, or fail the run. Kizen's "
+            "default: skip."
+        ),
+    )
     triggers: list[AutomationTriggerDef] = Field(default_factory=list)
     steps: list[AutomationStepDef] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_concurrency_pair(self) -> Self:
+        if (
+            self.concurrency_limit == "only_one_active_per_record"
+            and self.concurrent_execution_behavior is None
+        ):
+            raise ValueError(
+                'concurrency_limit "only_one_active_per_record" needs '
+                'concurrent_execution_behavior: "queue" or "cancel".'
+            )
+        if (
+            self.concurrent_execution_behavior is not None
+            and self.concurrency_limit != "only_one_active_per_record"
+        ):
+            raise ValueError(
+                "concurrent_execution_behavior works only with concurrency_limit "
+                '"only_one_active_per_record"; set both, or leave both out to keep '
+                "the live settings."
+            )
+        return self
 
     @model_validator(mode="after")
     def _validate_automation(self, info: ValidationInfo) -> Self:

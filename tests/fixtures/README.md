@@ -55,6 +55,24 @@ automation steps).
   fields renamed to `projects` (`summary`, `score`, `due`) and the automation
   renamed. `test_filter_specs.py` compiles each rule's spec form to these
   rules, with the layout where the CLI writes one.
+- `automations/create_related_new_entity_fields.raw.json` — a
+  create_related_entity step built in Kizen's builder 2026-12-08 on a
+  pipeline object, with two `new_entity_fields` items (a longtext and an
+  integer, the second `update_if_blank`) and `new_entity_owner_resolution:
+  update_if_blank`. Trimmed to that step and the `rec_var` variable step it
+  writes to: the steps between them were removed, the variable list cut to
+  `rec_var`, and `order` and `parent_step_id` renumbered into a chain.
+- `automations/return_values.raw.json` — an automation built in Kizen's
+  builder 2026-12-08: two return variables (`out_msg`, `out_date`) and a
+  third variable, then two Return Values steps (`continue`, then `stop`),
+  with `repeated_return_behavior: fail` and `is_callable: true`. Read back
+  unchanged; the automation and object names were renamed.
+- `automations/call_automation.raw.json` — its caller, built in Kizen's
+  builder 2026-12-08: a Call Agentic Workflow step on an entity variable's
+  record, with a specific-value and a record-variable-field override and a
+  variable and a field capture. Trimmed to that step and the two variables
+  before it: the condition and create-record steps after it were removed.
+  The automation and object names were renamed.
 - `records/`, `executions/`, `team/` — tool-level `--json` output.
   Exceptions: `executions/detail_form_submission.json` and
   `executions/history_form_submission.json` are hand-authored to the OpenAPI

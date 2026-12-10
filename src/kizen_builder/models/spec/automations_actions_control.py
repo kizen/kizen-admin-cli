@@ -6,7 +6,14 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from kizen_builder.models.spec.automations_shared import FilterConfig
+from kizen_builder.models.spec.automations_actions_data import (
+    FindSingleRecordDestination,
+    ValueSourceRefs,
+)
+from kizen_builder.models.spec.automations_shared import (
+    AutomationVariableDataType,
+    FilterConfig,
+)
 
 
 class StepConditionConfig(BaseModel):
@@ -249,4 +256,164 @@ class ActionStartAutomationConfig(BaseModel):
     )
     automation_id: str | None = Field(
         default=None, description="Direct UUID fallback for automation_api_name."
+    )
+
+
+class ValueSource(ValueSourceRefs):
+    """Where a value comes from: a variable, a field, a specific value, or
+    blank."""
+
+    type: Literal[
+        "automation_variable",
+        "context_entity_field",
+        "related_object_field",
+        "automation_entity_variable_field",
+        "specific_value",
+        "blank",
+    ]
+    value: Any = Field(default=None, description="specific_value: the value.")
+    value_datatype: AutomationVariableDataType | None = Field(
+        default=None, description="specific_value: the value's data type."
+    )
+
+
+class CallRecordSource(ValueSourceRefs):
+    """The record a record-based called automation runs on."""
+
+    type: Literal["context_entity", "automation_variable", "context_entity_field"] = (
+        Field(
+            description=(
+                "context_entity: this record; automation_variable: the record an "
+                "entity variable holds; context_entity_field: the record a "
+                "relationship field on this record points at."
+            )
+        )
+    )
+
+
+class VariableRef(BaseModel):
+    """One automation variable, by name."""
+
+    model_config = ConfigDict(extra="allow")
+
+    type: Literal["automation_variable"]
+    variable: str | dict[str, Any]
+
+
+ValueResolution = Literal[
+    "overwrite", "overwrite_except_null", "update_if_blank", "add_only"
+]
+
+
+def _refuse_value_resolution(data: Any, where: str) -> Any:
+    if isinstance(data, dict) and data.get("value_resolution") is not None:
+        raise ValueError(
+            f"{where} takes no value_resolution; Kizen refuses it "
+            '("Is not supported for this step.")'
+        )
+    return data
+
+
+class VariableOverride(BaseModel):
+    """A value given to one of the called automation's variables."""
+
+    model_config = ConfigDict(extra="allow")
+
+    source: ValueSource
+    destination: VariableRef = Field(description="A variable of the called automation.")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_value_resolution(cls, data: Any) -> Any:
+        return _refuse_value_resolution(data, "a variable override")
+
+
+class ReturnValueCapture(BaseModel):
+    """Where one of the called automation's return values goes."""
+
+    model_config = ConfigDict(extra="allow")
+
+    source: VariableRef = Field(
+        description="A return variable of the called automation."
+    )
+    destination: FindSingleRecordDestination
+    is_required: bool | None = None
+    value_resolution: ValueResolution | None = Field(
+        default=None,
+        description=(
+            "Left out: overwrite, what Kizen's builder saves for a variable. "
+            "add_only needs an array variable or a multi-value field."
+        ),
+    )
+
+
+class ReturnValueAssignment(BaseModel):
+    """The value one return variable gets."""
+
+    model_config = ConfigDict(extra="allow")
+
+    source: ValueSource
+    destination: VariableRef = Field(
+        description="A return variable of this automation."
+    )
+    is_required: bool | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_value_resolution(cls, data: Any) -> Any:
+        return _refuse_value_resolution(data, "a return_values assignment")
+
+
+class ActionCallAutomationConfig(BaseModel):
+    """Config for `step_type: call_automation`: run another agentic workflow,
+    wait for it, and map what it returns. Choices: `GET /api/docs/schema`,
+    2026-12-08 (`WriteActionCallAutomationRequest`)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    target_automation: str | dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "The automation called: api_name, UUID, or a read's {id, ...}. It "
+            "must be active."
+        ),
+    )
+    target_automation_id: str | None = Field(
+        default=None,
+        description=(
+            "The wire spelling of `target_automation`: a UUID, as `steps get` "
+            "prints it."
+        ),
+    )
+    target_record_source: CallRecordSource | None = Field(
+        default=None,
+        description=(
+            "Required when the called automation is record-based, and left "
+            "out when it is global."
+        ),
+    )
+    variable_overrides: list[VariableOverride] = Field(default_factory=list)
+    return_value_assignments: list[ReturnValueCapture] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _one_target(self) -> Self:
+        if bool(self.target_automation) == bool(self.target_automation_id):
+            raise ValueError(
+                "call_automation takes one of 'target_automation' (api_name, "
+                "UUID or {id}) or 'target_automation_id' (its wire spelling)"
+            )
+        return self
+
+
+class ActionReturnValuesConfig(BaseModel):
+    """Config for `step_type: return_values`: set what this automation returns
+    to its caller."""
+
+    model_config = ConfigDict(extra="allow")
+
+    after_return: Literal["continue", "stop"] | None = Field(
+        default=None, description="Kizen's default: continue."
+    )
+    assignments: list[ReturnValueAssignment] = Field(
+        description="One per return variable, each exactly once."
     )

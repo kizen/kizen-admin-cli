@@ -35,6 +35,27 @@ def wait_exit_code(summary: dict[str, Any]) -> int:
     return 0
 
 
+_QUEUED = "waiting for an earlier run"
+
+
+def status_note(status: str | None, *, at_start: bool = False) -> str | None:
+    """The line saying why a run has ``status`` when a concurrency limit is
+    the reason, or None. A `blocked` run is queued behind an earlier one. A
+    `cancelled` one is the limit's doing only as the start's own answer
+    (``at_start``); later, anyone may have cancelled it."""
+    if status == "blocked":
+        return (
+            f"[yellow]queued[/yellow] — {_QUEUED} of this automation to finish "
+            "(concurrency limit)."
+        )
+    if status == "cancelled" and at_start:
+        return (
+            "[yellow]cancelled[/yellow] — another run of this automation is "
+            "already active (concurrency limit: cancel), so this one didn't run."
+        )
+    return None
+
+
 def print_wait_outcome(
     execution_id: str, summary: dict[str, Any], timeout: float
 ) -> None:
@@ -44,11 +65,18 @@ def print_wait_outcome(
     run is broken (see wait_for_execution's docstring)."""
     status = summary.get("status")
     if summary.get("timed_out"):
+        lead = (
+            f"[yellow]still {_QUEUED} of this automation to finish (concurrency "
+            f"limit: queue)[/yellow] after {timeout:g}s — "
+            if status == "blocked"
+            else f"[yellow]still {status or 'unknown'}[/yellow] after {timeout:g}s — "
+            "the run may still complete; "
+        )
         console.print(
-            f"[yellow]still {status or 'unknown'}[/yellow] after {timeout:g}s — "
-            "the run may still complete; this is not a failure. Re-check with "
+            f"{lead}this is not a failure. Re-check with "
             f"`kizen automations runs view {execution_id}`, or raise --timeout "
-            f"(currently {timeout:g}s)."
+            f"(currently {timeout:g}s).",
+            soft_wrap=True,
         )
     elif status == "paused_by_failure":
         console.print(
