@@ -293,6 +293,7 @@ def show_automation(api_name: str) -> dict[str, Any]:
         "active": raw.get("active"),
         "name": raw.get("name"),
         "custom_object_name": (raw.get("custom_object") or {}).get("name"),
+        "is_callable": raw.get("is_callable"),
         "payload": payload,
         **({"warnings": warnings} if warnings else {}),
     }
@@ -312,6 +313,7 @@ def patch_steps(
     ``step_keys`` maps each step's key in the report to the key a read gives
     it after the write: planned, then read from the re-GET once applied.
     """
+    from kizen_builder.tools.planners.automations import inactive_start_targets
     from kizen_builder.translate import (
         exit_loop_dead_end_warnings,
         live_to_payload,
@@ -324,14 +326,16 @@ def patch_steps(
 
     config = load_env_config()
     with KizenClient(config) as client:
-        before = _fetch_raw(client, api_name)
+        before, listing = _fetch_with_listing(client, api_name)
         payload = live_to_payload(before)
         report = mutate(payload, before)
         resolve_exit_loop_targets(payload["steps"])
         problems = validate_payload(payload)
+        calls = [s for s in payload["steps"] if s["type"] == "call_automation"]
         warnings = [
             *exit_loop_dead_end_warnings(payload["steps"]),
             *_deprecated_model_warnings(client, before, payload),
+            *inactive_start_targets(calls, listing),
         ]
         result: dict[str, Any] = {
             "env": config.name,
@@ -409,25 +413,34 @@ def _inactive_start_targets_in_raw(
     raw: dict[str, Any], listing: list[dict[str, Any]]
 ) -> list[str]:
     """Kizen accepts a PATCH that activates an automation whose
-    start_automation target is inactive (confirmed live 2026-12-08), so
-    `activate` warns. Read from the raw GET: the steps aren't translated."""
+    start_automation or call_automation target is inactive (confirmed live
+    2026-12-08), so `activate` warns. Read from the raw GET: the steps aren't
+    translated."""
+    from kizen_builder.tools.planners.automations import inactive_start_targets
     from kizen_builder.translate import synthesize_step_keys
 
-    by_id = {a.get("id"): a for a in listing}
     keys = synthesize_step_keys(raw)
-    out = []
-    for step in raw.get("steps") or []:
-        block = step.get("action_start_automation") or {}
-        for ref in block.get("automations") or []:
-            target = by_id.get(ref.get("id"))
-            if target is None or target.get("active"):
-                continue
-            name = target.get("api_name")
-            out.append(
-                f"step '{keys[step['id']]}': start_automation target '{name}' is "
-                f"inactive. Run kizen automations activate {name} first."
-            )
-    return out
+    steps = [
+        {
+            "key": keys[s["id"]],
+            "type": s.get("step_type"),
+            "action_start_automation": {
+                "automation_ids": [
+                    a.get("id")
+                    for a in (s.get("action_start_automation") or {}).get("automations")
+                    or []
+                ]
+            },
+            "action_call_automation": {
+                "target_automation_id": (
+                    (s.get("action_call_automation") or {}).get("target_automation")
+                    or {}
+                ).get("id")
+            },
+        }
+        for s in raw.get("steps") or []
+    ]
+    return inactive_start_targets(steps, listing, activating=True)
 
 
 def set_active(api_name: str, active: bool, execute: bool = False) -> dict[str, Any]:
@@ -680,8 +693,8 @@ def normalize_step_patch(
     (`_render_text_html`, `_resolve_llm_plugin_app`, `_built_block_problem`).
     A `stop_execution` block keeps the live step's `action` and `notify`
     where it leaves them out, and gets `stop_and_complete` when neither has
-    an action. An initialize_variable keeps the live `is_return_variable`; a
-    patch that changes it is refused.
+    an action. An initialize_variable keeps the live `is_return_variable`
+    when the patch leaves it out.
     """
     from pydantic import ValidationError
     from pydantic_core import InitErrorDetails
@@ -712,23 +725,15 @@ def normalize_step_patch(
         variable = patch[cfg_key].get("variable")
         keep_return_variable = False
         if step_type == "initialize_variable" and isinstance(variable, dict):
-            # API-only, but every read carries it since Kizen's 2026-11-23
-            # release, so `steps get` prints it. A PUT without it resets the
-            # variable to false, so the live value is kept, as `update` keeps it.
+            # A PUT without it resets the variable to false, so a patch that
+            # leaves it out keeps the live value, as `update` does.
             live_variable = (find_step(payload, key).get(cfg_key) or {}).get(
                 "variable"
             ) or {}
-            keep_return_variable = live_variable.get("is_return_variable") is True
-            if (
-                variable.get("is_return_variable", keep_return_variable)
-                != keep_return_variable
-            ):
-                raise PlanError(
-                    f"step '{key}': is_return_variable is API-only and the CLI "
-                    "can't change it. Leave it out to keep the live value."
-                )
-            variable = {k: v for k, v in variable.items() if k != "is_return_variable"}
-            patch[cfg_key] = {**patch[cfg_key], "variable": variable}
+            keep_return_variable = (
+                "is_return_variable" not in variable
+                and live_variable.get("is_return_variable") is True
+            )
             try:
                 AutomationVariableConfig.model_validate(variable)
             except ValidationError as e:
@@ -1044,6 +1049,8 @@ def start_and_wait(
     keys (`execution_id`, `record_id`, `client_id`, `variable_overrides`,
     `raw`) — `raw` stays the `/start` response, not overwritten by the
     execution GET's `raw`, so callers keep both without a naming collision.
+    A wait that ends on a terminal status also adds `return_values`, by
+    variable name, when the run returned any.
     """
     result = start_automation(
         api_name, record_id, client_id=client_id, variables=variables
@@ -1064,12 +1071,26 @@ def start_and_wait(
         poll_interval=poll_interval,
         on_poll=on_poll,
     )
-    return {
+    out = {
         **result,
         "status": summary.get("status"),
         "timed_out": summary.get("timed_out"),
         "polls": summary.get("polls"),
     }
+    if not summary.get("timed_out"):
+        returned = get_execution_return_values(execution_id)
+        if returned:
+            out["return_values"] = returned
+    return out
+
+
+def get_execution_return_values(execution_id: str) -> dict[str, Any] | None:
+    """What a run returned to a caller, by variable name: each value's
+    `data_type`, `raw_value` and `display_value`. None for a run that
+    returns nothing."""
+    with KizenClient(load_env_config()) as client:
+        raw = auto_api.get_execution_return_values(client, execution_id)
+    return raw.get("return_values")
 
 
 def list_executions(api_name: str, limit: int | None = 25) -> list[dict[str, Any]]:

@@ -167,6 +167,20 @@ def test_inactive_automation_errors_before_start():
 EXEC_BASE = f"{FAKE_BASE_URL}/api/automation2/automation-execution"
 
 
+def _return_values_route(return_values=None) -> respx.Route:
+    """GET .../return-values, the shape captured live 2026-12-08."""
+    return respx.get(f"{EXEC_BASE}/exec-123/return-values").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "status": "completed",
+                "error": None,
+                "return_values": return_values,
+            },
+        )
+    )
+
+
 @respx.mock
 def test_start_and_wait_false_returns_exactly_start_automations_result():
     """wait=False: no status GET at all, and the return is exactly what
@@ -202,6 +216,7 @@ def test_start_and_wait_merges_start_and_wait_results(monkeypatch):
             httpx.Response(200, json={"id": "exec-123", "status": "completed"}),
         ]
     )
+    _return_values_route()
 
     result = start_and_wait("form_submission", "rec-1", timeout=60.0, poll_interval=1.0)
 
@@ -211,6 +226,63 @@ def test_start_and_wait_merges_start_and_wait_results(monkeypatch):
     assert result["status"] == "completed"
     assert result["timed_out"] is False
     assert result["polls"] == 2
+    assert "return_values" not in result
+
+
+_RETURNED = {
+    "out_msg": {
+        "data_type": "string",
+        "data_subtype": None,
+        "is_array": False,
+        "raw_value": "default",
+        "display_value": "default",
+    },
+    "out_date": {
+        "data_type": "date",
+        "data_subtype": None,
+        "is_array": False,
+        "raw_value": "2026-01-02",
+        "display_value": "01/02/2026",
+    },
+}
+
+
+@respx.mock
+def test_start_and_wait_adds_what_a_run_returned():
+    _mock_automation(
+        api_name="form_submission", object_name="cd_activity", variables=[]
+    )
+    _start_route("form_submission")
+    respx.get(f"{EXEC_BASE}/exec-123").mock(
+        return_value=httpx.Response(200, json={"id": "exec-123", "status": "completed"})
+    )
+    route = _return_values_route(_RETURNED)
+
+    result = start_and_wait("form_submission", "rec-1")
+
+    assert route.call_count == 1
+    assert result["return_values"] == _RETURNED
+
+
+@respx.mock
+def test_start_and_wait_reads_no_return_values_after_a_timeout(monkeypatch):
+    clock = iter([0.0, 0.0, 100.0, 100.0])
+    monkeypatch.setattr(time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    _mock_automation(
+        api_name="form_submission", object_name="cd_activity", variables=[]
+    )
+    _start_route("form_submission")
+    respx.get(f"{EXEC_BASE}/exec-123").mock(
+        return_value=httpx.Response(200, json={"id": "exec-123", "status": "active"})
+    )
+    route = _return_values_route(_RETURNED)
+
+    result = start_and_wait("form_submission", "rec-1", timeout=1.0)
+
+    assert result["timed_out"] is True
+    assert not route.called
+    assert "return_values" not in result
 
 
 @respx.mock
@@ -225,6 +297,7 @@ def test_start_and_wait_passes_on_poll_through_to_wait_for_execution(monkeypatch
     respx.get(f"{EXEC_BASE}/exec-123").mock(
         return_value=httpx.Response(200, json={"id": "exec-123", "status": "completed"})
     )
+    _return_values_route()
     seen = []
 
     start_and_wait("form_submission", "rec-1", on_poll=seen.append)

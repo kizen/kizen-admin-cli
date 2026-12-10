@@ -45,6 +45,7 @@ from kizen_builder.tools.planners.automations import (
     _LLM_STEP_TYPES,
     _STEP_BUILDERS,
     _TRIGGER_BUILDERS,
+    _action_on_failure,
     _block_field_for,
     _llm_config,
     _merge_server_state,
@@ -200,10 +201,6 @@ def _live_step_to_wire(
     branch = step.get("parent_condition") or ""
     parent_id = step.get("parent_step_id")
 
-    action_on_failure = step.get("action_on_failure") or "notify_continue"
-    if step_type == "condition" and action_on_failure == "notify_continue":
-        action_on_failure = "notify_pause"
-
     p: dict[str, Any] = {
         "id": step["id"],
         "key": step_keys[step["id"]],
@@ -214,7 +211,9 @@ def _live_step_to_wire(
         "prefix": _prefix_for(step_type),
         "order": step.get("order") or 0,
         "user_description": step.get("user_description") or "",
-        "action_on_failure": action_on_failure,
+        "action_on_failure": _action_on_failure(
+            step_type, step.get("action_on_failure") or "notify_continue"
+        ),
         "should_skip_execution": step.get("should_skip_execution", False),
         "goal_type": step_type == "goal",
         "is_branch_group_initiator": step.get("is_branch_group_initiator", False),
@@ -957,6 +956,7 @@ _VARIABLE_BLOCK_DEFAULTS = {"deduplicate_array": False}
 # live description instead. A type missing here compares as sent.
 _DEFAULT_DESCRIPTIONS = {
     "branch": "Branch",
+    "call_automation": "Action: Call Automation",
     "condition": "Condition",
     "delay": "Delay",
     "exit_loop": "Exit Loop",
@@ -966,6 +966,7 @@ _DEFAULT_DESCRIPTIONS = {
     "manual": "Manual",
     "merge_branches": "Merge Branches",
     "next_or_finish": "Next/Finish",
+    "return_values": "Action: Return Values",
     "schedule_activity": "Action: Schedule Activity",
     "search_records": "Action: Search Records",
     "stop_execution": "Stop Execution",

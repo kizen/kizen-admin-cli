@@ -17,9 +17,11 @@ from kizen_builder.models.spec.automations_actions_code import (
 )
 from kizen_builder.models.spec.automations_actions_control import (
     ActionArchiveRecordConfig,
+    ActionCallAutomationConfig,
     ActionExitLoopConfig,
     ActionGoToAutomationStepConfig,
     ActionModifyAutomationConfig,
+    ActionReturnValuesConfig,
     ActionStartAutomationConfig,
     ActionStopExecutionConfig,
     StepConditionConfig,
@@ -91,6 +93,8 @@ _STEP_TYPE_TO_CONFIG_FIELD: dict[str, str | None] = {
     "archive_record": "action_archive_record",
     "search_records": "action_search_records",
     "find_single_record": "action_find_single_record",
+    "call_automation": "action_call_automation",
+    "return_values": "action_return_values",
     "branch": None,
     "merge_branches": None,
     "next_or_finish": None,
@@ -117,6 +121,8 @@ _STEPS_REQUIRING_CONFIG = {
     "update_variable",
     "search_records",
     "find_single_record",
+    "call_automation",
+    "return_values",
 }
 
 
@@ -246,6 +252,8 @@ class AutomationStepDef(BaseModel):
     action_archive_record: ActionArchiveRecordConfig | None = None
     action_search_records: ActionSearchRecordsConfig | None = None
     action_find_single_record: ActionFindSingleRecordConfig | None = None
+    action_call_automation: ActionCallAutomationConfig | None = None
+    action_return_values: ActionReturnValuesConfig | None = None
 
     @model_validator(mode="after")
     def _validate_step_config(self) -> Self:
@@ -304,6 +312,14 @@ class AutomationDef(BaseModel):
     error_notification_email: str | None = None
     skip_non_working_days: bool = False
     priority_rank: int | None = Field(default=None, ge=0)
+    repeated_return_behavior: Literal["skip", "fail"] | None = Field(
+        default=None,
+        description=(
+            "Multiple Return Values Step Setting. A later Return Values step "
+            "after the first return: skip it, or fail the run. Kizen's "
+            "default: skip."
+        ),
+    )
     triggers: list[AutomationTriggerDef] = Field(default_factory=list)
     steps: list[AutomationStepDef] = Field(default_factory=list)
 

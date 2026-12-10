@@ -37,6 +37,17 @@ automation steps).
   into a chain, and the manual trigger, `revision`, timestamps and the
   remaining top-level keys come from `extraction_input_sources.raw.json`.
   Object and field names were renamed to `claims`/`policies`.
+- `automations/return_values.raw.json` — an automation built in Kizen's
+  builder 2026-12-08: two return variables (`out_msg`, `out_date`) and a
+  third variable, then two Return Values steps (`continue`, then `stop`),
+  with `repeated_return_behavior: fail` and `is_callable: true`. Read back
+  unchanged; the automation and object names were renamed.
+- `automations/call_automation.raw.json` — its caller, built in Kizen's
+  builder 2026-12-08: a Call Agentic Workflow step on an entity variable's
+  record, with a specific-value and a record-variable-field override and a
+  variable and a field capture. Trimmed to that step and the two variables
+  before it: the condition and create-record steps after it were removed.
+  The automation and object names were renamed.
 - `records/`, `executions/`, `team/` — tool-level `--json` output.
   Exceptions: `executions/detail_form_submission.json` and
   `executions/history_form_submission.json` are hand-authored to the OpenAPI

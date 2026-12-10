@@ -2,7 +2,7 @@
   "_meta": {
     "base_url": "https://app.go.kizen.com",
     "captured": "2026-12-08",
-    "contracts_tracked": 79,
+    "contracts_tracked": 81,
     "how_to_refresh": "KIZEN_DRIFT_PROFILE=<profile> KIZEN_DRIFT_UPDATE_SNAPSHOT=1 uv run pytest -m drift",
     "info": {
       "title": "Kizen API",
@@ -1087,6 +1087,21 @@
       "surface": "automations",
       "type": "object"
     },
+    "schema:WriteStepRequest.action_call_automation": {
+      "label": "step config: call_automation",
+      "present": true,
+      "properties": {
+        "return_value_assignments": "array[WriteReturnValueCaptureRequest]",
+        "target_automation_id": "string<uuid>",
+        "target_record_source": "WriteValueSourceRequest?",
+        "variable_overrides": "array[WriteVariableOverrideRequest]"
+      },
+      "required": [
+        "target_automation_id"
+      ],
+      "surface": "automations",
+      "type": "object"
+    },
     "schema:WriteStepRequest.action_call_llm": {
       "label": "step config: call_llm",
       "present": true,
@@ -1346,6 +1361,19 @@
       "required": [
         "action_step_api_name",
         "plugin_app_api_name"
+      ],
+      "surface": "automations",
+      "type": "object"
+    },
+    "schema:WriteStepRequest.action_return_values": {
+      "label": "step config: return_values",
+      "present": true,
+      "properties": {
+        "after_return": "AfterReturnEnum{continue,stop}",
+        "assignments": "array[WriteReturnValueRequest]"
+      },
+      "required": [
+        "assignments"
       ],
       "surface": "automations",
       "type": "object"
