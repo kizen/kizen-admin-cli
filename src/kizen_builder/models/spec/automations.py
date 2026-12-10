@@ -312,6 +312,31 @@ class AutomationDef(BaseModel):
     error_notification_email: str | None = None
     skip_non_working_days: bool = False
     priority_rank: int | None = Field(default=None, ge=0)
+    trigger_throttle_seconds: float | None = Field(
+        default=None,
+        ge=0,
+        le=172800,
+        description=(
+            'Throttling "Seconds to Wait". 0 turns throttling off. Left out on '
+            "create, Kizen uses 0.5; left out on update, the live value stays."
+        ),
+    )
+    concurrency_limit: Literal["no_limit", "only_one_active_per_record"] | None = Field(
+        default=None,
+        description=(
+            '"only_one_active_per_record" allows one active run per record at a '
+            "time (on a global automation, one active run in all). A paused run "
+            "counts as active. Left out on update, the live setting stays."
+        ),
+    )
+    concurrent_execution_behavior: Literal["cancel", "queue"] | None = Field(
+        default=None,
+        description=(
+            "What happens to a run started while another is active: "
+            '"queue" waits (status blocked) and runs after it, "cancel" drops '
+            "it. Required with only_one_active_per_record; only with it."
+        ),
+    )
     repeated_return_behavior: Literal["skip", "fail"] | None = Field(
         default=None,
         description=(
@@ -322,6 +347,27 @@ class AutomationDef(BaseModel):
     )
     triggers: list[AutomationTriggerDef] = Field(default_factory=list)
     steps: list[AutomationStepDef] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_concurrency_pair(self) -> Self:
+        if (
+            self.concurrency_limit == "only_one_active_per_record"
+            and self.concurrent_execution_behavior is None
+        ):
+            raise ValueError(
+                'concurrency_limit "only_one_active_per_record" needs '
+                'concurrent_execution_behavior: "queue" or "cancel".'
+            )
+        if (
+            self.concurrent_execution_behavior is not None
+            and self.concurrency_limit != "only_one_active_per_record"
+        ):
+            raise ValueError(
+                "concurrent_execution_behavior works only with concurrency_limit "
+                '"only_one_active_per_record"; set both, or leave both out to keep '
+                "the live settings."
+            )
+        return self
 
     @model_validator(mode="after")
     def _validate_automation(self, info: ValidationInfo) -> Self:

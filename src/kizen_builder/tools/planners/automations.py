@@ -652,6 +652,9 @@ def _update_payload(
         and current.get("skip_non_working_days") is not None
     ):
         payload["skip_non_working_days"] = current["skip_non_working_days"]
+    # Kizen nulls the behaviour under no_limit; don't send the live one back.
+    if auto.concurrency_limit == "no_limit":
+        payload.pop("concurrent_execution_behavior", None)
     payload, kept, unkept = _carry_omitted_step_keys(payload, auto, current)
     from kizen_builder.translate import exit_loop_problems, resolve_exit_loop_targets
 
@@ -1059,6 +1062,8 @@ def _merge_server_state(
         "error_notification_severity_level",
         "trigger_throttle_seconds",
         "debug_next_n_executions",
+        "concurrency_limit",
+        "concurrent_execution_behavior",
     ):
         if current.get(field) is not None:
             server_fields[field] = current[field]
@@ -1494,6 +1499,13 @@ def _build_automation_payload(
         payload["error_notification_email"] = auto.error_notification_email
     if auto.priority_rank is not None:
         payload["priority_rank"] = auto.priority_rank
+    for key in (
+        "trigger_throttle_seconds",
+        "concurrency_limit",
+        "concurrent_execution_behavior",
+    ):
+        if (value := getattr(auto, key)) is not None:
+            payload[key] = value
     if auto.repeated_return_behavior is not None:
         payload["repeated_return_behavior"] = auto.repeated_return_behavior
 

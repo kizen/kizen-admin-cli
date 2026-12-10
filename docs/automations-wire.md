@@ -72,6 +72,17 @@ Why a translator is mandatory rather than nice-to-have:
   sent `is_model_deprecated` is ignored (confirmed live 2026-12-08). A whole
   non-empty `step_*`/`action_*` block the CLI doesn't read for that step's
   type stops the same verbs, forwarding types included.
+- **Throttle and concurrency are top-level keys, read and written alike.**
+  `trigger_throttle_seconds` is a float, 0–172800; `-1`, `172801` and `null`
+  400. `concurrency_limit` is `no_limit` or `only_one_active_per_record`
+  (`null` 400s); `concurrent_execution_behavior` is `cancel`, `queue` or null.
+  A POST that leaves all three out stores `0.5`, `no_limit`, `null`. A PUT
+  that leaves them out keeps the live values. `only_one_active_per_record`
+  with the behaviour left out or `null` 400s *"This field is required when
+  concurrency_limit is only_one_active_per_record."*, on POST and PUT; under
+  `no_limit` a sent behaviour is stored `null`. A bad value 400s *"\"bogus\"
+  is not a valid choice."* The UI saves them with a PATCH, which needs
+  `last_revision` like any other. Confirmed live 2026-12-08.
 
 Also: **automation updates need PUT, not PATCH.** PATCH refuses step/trigger
 changes, and PUT requires the current `revision` as `last_revision`.
@@ -605,7 +616,7 @@ rule.
 | An `exit_loop` sits in a loop body and targets a loop around it; `loop_to_exit` goes out as the loop's key, a matched step's read-back id is turned back into the key, and an update whose target loop has no spec step by `id` is refused; steps hung under one warn | `exit_loop_problems`, `resolve_exit_loop_targets`, `exit_loop_dead_end_warnings` | 2026-11-11 |
 | `diff` ignores `is_array_item_variable` and `source_array_variable`, which the server adds to an item variable, and reads a null key in a variable definition as absent | `_DERIVED_VARIABLE_KEYS` | 2026-10-27 |
 | `show`, `diff` and `roundtrip` warn, not refuse, about an inactive `start_automation` target, because Kizen also refuses a PUT of an automation whose target was deactivated later. `activate` warns too: its PATCH is accepted, so the automation goes live with the target still off | `inactive_start_targets`, `_inactive_start_targets_in_raw` | 2026-10-30, 2026-12-08 |
-| What an update keeps: `active`, `folder`, `skip_non_working_days` (a PUT without it turns a live `true` off), `repeated_return_behavior`, webhook auth; on a step whose `id` matches, `description`, `user_description`, `should_skip_execution`, `continue_with_branch` (with a kept skip), `action_on_failure`, `error_notification_severity_level`; on a trigger, `description`, `user_description`, `should_skip_execution`; per type, `schedule_activity` `target_variable`/`variable_field_resolution`, LLM `merge_field_validation`/`is_advanced` (a condition's `llm_decision.merge_field_validation`), `call_llm`'s MCP pair, `max_sequential_turns`, `tool_failure_policy`, a stop's `action`/`notify`, `update_variable`'s `value_resolution`, an `exit_loop`'s target, `create_related_entity`'s resolution, a `return_values` step's `after_return`, and a `field_updated` trigger's match modes, a goal's `activity_logged` `scheduled_activity_variable` (goal triggers pair by `id`, else by a kind unique in the goal) | `_KEPT_STEP_KEYS`, `_KEPT_TRIGGER_KEYS`, `_KEPT_BLOCK_KEYS`, `_carry_omitted_step_keys`, `_kept_trigger_settings`, `_carry_webhook_auth` | 2026-10-30 |
+| What an update keeps: `active`, `folder`, `skip_non_working_days` (a PUT without it turns a live `true` off), `repeated_return_behavior`, `trigger_throttle_seconds`, `concurrency_limit` and `concurrent_execution_behavior` (non-null live values, through `_merge_server_state`, which also feeds `diff`'s live side; a spec's `no_limit` drops the carried behaviour), webhook auth; on a step whose `id` matches, `description`, `user_description`, `should_skip_execution`, `continue_with_branch` (with a kept skip), `action_on_failure`, `error_notification_severity_level`; on a trigger, `description`, `user_description`, `should_skip_execution`; per type, `schedule_activity` `target_variable`/`variable_field_resolution`, LLM `merge_field_validation`/`is_advanced` (a condition's `llm_decision.merge_field_validation`), `call_llm`'s MCP pair, `max_sequential_turns`, `tool_failure_policy`, a stop's `action`/`notify`, `update_variable`'s `value_resolution`, an `exit_loop`'s target, `create_related_entity`'s resolution, a `return_values` step's `after_return`, and a `field_updated` trigger's match modes, a goal's `activity_logged` `scheduled_activity_variable` (goal triggers pair by `id`, else by a kind unique in the goal) | `_KEPT_STEP_KEYS`, `_KEPT_TRIGGER_KEYS`, `_KEPT_BLOCK_KEYS`, `_carry_omitted_step_keys`, `_kept_trigger_settings`, `_carry_webhook_auth`, `_merge_server_state`, `_update_payload` | 2026-10-30, 2026-12-08 |
 | A step or trigger without `id` gets a fresh one, orphaning its run history | `_carry_omitted_step_keys` (kept only by `id`) | 2026-08-10 |
 
 ## Facts the author guide no longer states
@@ -653,3 +664,7 @@ needs them. Each keeps its date here.
   in a `kzn-merge-field` span; a bare token is inert text. A token the spec
   already wrapped is sent as written. The span's attributes are in `kizen
   docs show email-templates` (confirmed live 2026-08-26).
+- **Where-used endpoint.** `automations where-used` reads `GET
+  /api/references/automations/{id}`, whose path takes the UUID or the
+  api_name; an unknown one gets a JSON 404, *"No Automation matches the given
+  query."* (confirmed live 2026-11-11).

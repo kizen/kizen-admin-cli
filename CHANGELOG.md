@@ -31,6 +31,11 @@ called out explicitly under **Changed** or **Removed**.
   `is_return_variable: true` on a variable makes it one. `kizen automations
   step-types show call_automation` lists the choices. `start --wait` prints
   what a run returned.
+- **Concurrency settings in automation specs.** `concurrency_limit`,
+  `concurrent_execution_behavior` and `trigger_throttle_seconds` set Kizen's
+  Throttling and Concurrency settings, and an update keeps them when left
+  out. A run queued behind another shows as waiting instead of a bare
+  `blocked`.
 
 ### Changed
 
@@ -68,6 +73,8 @@ called out explicitly under **Changed** or **Removed**.
 - **Automations with a Return Values or Call Agentic Workflow step can be
   edited again.** `update`, `roundtrip --execute`, `activate`, `deactivate`
   and `steps` failed on them with a 400 since Kizen's 2026-12-07 release.
+- **`runs view` no longer shows a `finished_at` for a run that hasn't
+  finished.**
 
 ## [0.8.0] — 2026-11-30
 

@@ -878,9 +878,11 @@ def start_automation(
     }
 
 
-# ReadEntityAutomationExecutionStatusEnum, confirmed live 2026-08-13. The
-# three paused_* variants are their own outcome (halted, resumable), not a
-# failure and not "still running" — see wait_for_execution below.
+# AutomationExecutionStatusEnum (named so in the 2026-12-08 schema; first
+# confirmed live 2026-08-13). The three paused_* variants are their own
+# outcome (halted, resumable), not a failure and not "still running" — see
+# wait_for_execution below. `blocked` (a run queued behind an earlier one by
+# the concurrency limit, 2026-12-08) is non-terminal, so it isn't here.
 _TERMINAL_EXECUTION_STATUSES = frozenset(
     {
         "completed",
@@ -908,6 +910,8 @@ def _summarize_execution(config_name: str, raw: dict[str, Any]) -> dict[str, Any
     The API has no started_at/finished_at; it exposes `created` (when the
     execution began) and `updated` (last state change ≈ finish for a
     completed run). Mirror list_executions, which maps started_at ← created.
+    ``finished_at`` stays None until the status is terminal: a `blocked` or
+    `active` run's ``updated`` is not a finish.
     """
     record = raw.get("record") or {}
     automation = raw.get("automation") or {}
@@ -919,7 +923,9 @@ def _summarize_execution(config_name: str, raw: dict[str, Any]) -> dict[str, Any
         or raw.get("automation_api_name"),
         "record_id": record.get("id") or raw.get("record_id"),
         "started_at": raw.get("created"),
-        "finished_at": raw.get("updated"),
+        "finished_at": raw.get("updated")
+        if raw.get("status") in _TERMINAL_EXECUTION_STATUSES
+        else None,
         "raw": raw,
     }
     # Only present on a halted execution (confirmed live on paused_by_failure,
@@ -961,7 +967,8 @@ def wait_for_execution(
     real hot loop against the API).
 
     Terminal detection is an **allowlist** — `_TERMINAL_EXECUTION_STATUSES`,
-    drawn from the live `ReadEntityAutomationExecutionStatusEnum` schema —
+    drawn from the live `AutomationExecutionStatusEnum` schema (2026-12-08;
+    `blocked` is non-terminal) —
     not a blocklist of statuses this repo happens to have seen. An
     unrecognized status keeps polling rather than being treated as done or
     stuck: on a real 9-step chain, queue latency between steps measured ~60s

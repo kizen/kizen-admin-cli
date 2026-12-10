@@ -54,9 +54,10 @@ block until the run finishes). `runs logs <exec_uuid>` prints each step's
 `detailed_log` — see below.
 
 - A run has `status`, `record`, `automation`, `debug_mode`, `created`
-  (≈ started) and `updated` (≈ finished); there is no `started_at` or
-  `finished_at`. A halted run also names the step it paused on, and `runs
-  view` shows it.
+  (≈ started) and `updated` (its last change); there is no `started_at` or
+  `finished_at`. `runs view` shows `updated` as `finished_at` only once the
+  status is terminal. A halted run also names the step it paused on, and
+  `runs view` shows it.
 - `runs view` reads every step row, however long the run (a 211-row run came
   back as three pages, confirmed live 2026-10-16).
 - `detailed_log` on a history row is where a `code_step`'s output lands —
@@ -74,21 +75,29 @@ block until the run finishes). `runs logs <exec_uuid>` prints each step's
 
 ### Execution status — drive terminal detection off the schema, not off what's been seen
 
-`ReadEntityAutomationExecutionStatusEnum`, confirmed live 2026-08-13:
+`AutomationExecutionStatusEnum` (so named in the 2026-12-08 schema; first
+confirmed live 2026-08-13):
 
 ```
-active, paused, completed, cancelled, paused_by_automation, paused_by_failure, failed
+active, paused, completed, cancelled, paused_by_automation, paused_by_failure, failed, blocked
 ```
 
 `completed`, `failed`, `cancelled`, and the three `paused*` values are
-terminal; `active` and anything the enum doesn't list are not.
+terminal; `active`, `blocked` and anything the enum doesn't list are not.
+`blocked` (the UI's "Active (Waiting on Previous Execution)") is a run queued
+behind an earlier one by the concurrency limit `queue`: `start` answers with
+it at once, the run's history holds only its `pending` trigger row, and it
+goes `active` when the earlier run completes or is cancelled. Under `cancel`,
+`start` answers with a run already `cancelled` instead, and `start --wait`
+exits 1. `start`, `runs view` and the `--wait` lines say so in words; JSON,
+CSV and `runs list` keep Kizen's value. Confirmed live 2026-12-08.
 `paused_by_failure` is a **distinct value from `paused`** — confirmed live on
 an execution halted with a `paused_on_step` naming the failing step; it means
 halted and needs a human, not "still running."
 
-Per-step rows use a different, 12-value enum (`AutomationHistoryStatusEnum`),
+Per-step rows use a different, 13-value enum (`AutomationHistoryStatusEnum`),
 including `debug_waiting`, `waiting_for_branches`, `pending_retry`,
-`pending_throttled`.
+`pending_throttled` and, since 2026-12-08, `blocked`.
 
 **Queue latency between steps in the same chain is not the same as step
 execution time.** On a real 9-step chain, individual step execution measured
