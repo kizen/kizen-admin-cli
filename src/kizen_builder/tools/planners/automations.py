@@ -632,7 +632,7 @@ def _update_payload(
     payload = _merge_server_state(
         _build_automation_payload(auto, ctx, warnings), current
     )
-    _keep_rule_descriptions(payload, current)
+    _keep_rule_descriptions_and_layouts(payload, current)
     # The model defaults this to False, which a PUT would write over a live
     # true (confirmed live 2026-10-30).
     if (
@@ -1055,10 +1055,14 @@ def _merge_server_state(
     return merged
 
 
-def _keep_rule_descriptions(payload: dict[str, Any], current: dict[str, Any]) -> None:
-    """Carry each live filter rule's ``description`` (the editor's card text,
-    which a spec never writes) onto the outgoing rule in the same place of
-    the same step, when the spec leaves the rule as it is."""
+def _keep_rule_descriptions_and_layouts(
+    payload: dict[str, Any], current: dict[str, Any]
+) -> None:
+    """Carry each live filter rule's ``description`` (the editor's card text)
+    and ``view_model`` (its layout), which a spec doesn't write, onto the
+    outgoing rule in the same place of the same step, when the spec leaves
+    the rule as it is. Sent bare, the rule would get Kizen's layout in place
+    of the one it has, which may be the UI's."""
     live_steps = {s["id"]: s for s in current.get("steps") or []}
     for step in payload.get("steps") or []:
         live = live_steps.get(step.get("id"))
@@ -1074,12 +1078,15 @@ def _keep_rule_descriptions(payload: dict[str, Any], current: dict[str, Any]) ->
             rules = group["filters"] = list(group.get("filters") or [])
             live_rules = live_group.get("filters") or []
             for j, (rule, live_rule) in enumerate(zip(rules, live_rules, strict=False)):
-                if (
-                    "description" in live_rule
-                    and "description" not in rule
-                    and _rule_core(rule) == _rule_core(live_rule)
-                ):
-                    rules[j] = {**rule, "description": live_rule["description"]}
+                if _rule_core(rule) != _rule_core(live_rule):
+                    continue
+                kept = {
+                    k: live_rule[k]
+                    for k in ("description", "view_model")
+                    if k in live_rule and k not in rule
+                }
+                if kept:
+                    rules[j] = {**rule, **kept}
 
 
 def _rule_core(rule: dict[str, Any]) -> dict[str, Any]:
@@ -1286,7 +1293,6 @@ def _automation_preview(
 
     warnings = [
         *(_warning_line(f) for f in checked.warnings),
-        *_unlaid_rule_warnings(auto, payload, ctx),
         *exit_loop_dead_end_warnings(payload["steps"]),
         *plugin_binding_warnings(payload["steps"], ctx),
     ]
@@ -1439,77 +1445,6 @@ def _fan_out_warnings(auto: AutomationDef) -> list[str]:
         for key, n in lanes.items()
         if n > 1 and types[key] != "branch"
     ]
-
-
-def _unlaid_rule_warnings(
-    auto: AutomationDef, payload: dict[str, Any], ctx: LiveContext
-) -> list[str]:
-    """One line per outgoing field rule in a condition or search step that
-    has no ``view_model``: the Kizen editor may not show it. A compiled spec
-    rule lacks one when its kind has no captured layout; a raw rule, when
-    whoever wrote it left it out.
-
-    The editor uses a step's stored layouts only if every rule in the step
-    has one. Otherwise it rebuilds them all from the rules' keys, which
-    can't resolve a default field such as ``created`` or ``owner``. So a
-    step that mixes the two gets one more line for the ignored layouts."""
-    spec_steps = {s.key: s for s in auto.steps}
-    warnings = []
-    for step in payload.get("steps") or []:
-        if step["type"] not in ("condition", "search_records", "find_single_record"):
-            continue
-        cfg_field = _block_field_for(step["type"])
-        fc = (step.get(cfg_field) or {}).get("filter_config")
-        if not fc:
-            continue
-        spec_block = _to_dict(getattr(spec_steps.get(step["key"]), cfg_field, None))
-        authored = spec_block.get("filter_config") or {}
-        compiled = "all" in authored or "any" in authored
-        if step["type"] == "condition":
-            obj = auto.target_object
-        else:
-            ref = spec_block.get("custom_object")
-            obj = _api_name_of(ref) or _unwrap_id(ref)
-        clauses = [c for g in fc.get("query") or [] for c in g.get("filters") or []]
-        for clause in clauses:
-            if (
-                clause.get("type") not in ("fields", "fields_v2")
-                or "view_model" in clause
-            ):
-                continue
-            wire_field = clause.get("field")
-            field = _rule_field(ctx, obj, wire_field)
-            name = field["api_name"] if compiled and field else wire_field
-            field_type = field["field_type"] if field else "unknown type"
-            warnings.append(
-                f"step '{step['key']}': the rule on '{name}' ({field_type}, "
-                f"{clause.get('condition')}) is saved without the Kizen "
-                "editor's layout, so the editor may not show it. It still runs."
-            )
-        laid_out = sum("view_model" in c for c in clauses)
-        if 0 < laid_out < len(clauses):
-            warnings.append(
-                f"step '{step['key']}': the Kizen editor uses a step's rule "
-                "layouts only when every rule has one, so it ignores the layout "
-                f"on this step's other {laid_out} rule(s) too; a rule on a "
-                "default field such as 'created' or 'owner' then shows no field."
-            )
-    return warnings
-
-
-def _rule_field(
-    ctx: LiveContext, obj: str | None, wire_field: Any
-) -> dict[str, Any] | None:
-    """The live field a rule's wire ``field`` names (``"custom"::<uuid>`` or
-    a default field's api_name), or None if it can't be found."""
-    if not obj or not isinstance(wire_field, str):
-        return None
-    ref = wire_field.removeprefix('"custom"::')
-    try:
-        fields = ctx.object_data(obj)["fields"]
-    except PlanError:
-        return None
-    return next((f for f in fields if ref in (f["id"], f["api_name"])), None)
 
 
 # ---------------------------------------------------------------------------
@@ -3057,8 +2992,8 @@ def _render_filter_config(
     ``variables`` (condition and search steps) are the automation's
     declared variables, which a spec condition's ``"variable"`` may name.
 
-    A compiled spec writes the Kizen editor's ``view_model`` on each rule
-    whose layout has been captured; see ``filtering._EDITOR_RULES``.
+    A compiled spec carries no ``view_model``: Kizen writes the editor's
+    layout on each rule saved without one.
 
     ``object_api_name`` is the condition/search step's own target object —
     the automation's ``target_object`` for a condition step, but a search
@@ -3075,7 +3010,7 @@ def _render_filter_config(
                 "automations must provide a raw filter_config instead."
             )
         try:
-            with filtering.filter_context(object_api_name, view_model=True):
+            with filtering.filter_context(object_api_name):
                 return filtering.as_filter_config(filtering.from_spec(fc, variables))
         except filtering.VariableReferenceError:
             raise

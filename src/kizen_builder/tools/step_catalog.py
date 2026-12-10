@@ -706,36 +706,6 @@ _CONDITION = Guide(
                                     "condition": ">=",
                                     "rhs_value": "5.5",
                                     "rhs_value_type": "static",
-                                    "view_model": [
-                                        [
-                                            "filter_type",
-                                            {
-                                                "vars": [
-                                                    ["fields_settings_search", True],
-                                                    [
-                                                        "custom_object_id",
-                                                        "<object uuid>",
-                                                    ],
-                                                    ["object_type", "standard"],
-                                                    [
-                                                        "client_tag_field_id",
-                                                        "<client tag field uuid>",
-                                                    ],
-                                                ],
-                                                "filter_type": "variable",
-                                            },
-                                        ],
-                                        [
-                                            "lhs_variable",
-                                            {
-                                                "name": "<number variable>",
-                                                "data_type": "number",
-                                            },
-                                        ],
-                                        ["condition", "more_than_or_equal_to"],
-                                        ["value_type", "static"],
-                                        ["value", "5.5"],
-                                    ],
                                 }
                             ],
                         }
@@ -786,8 +756,9 @@ _CONDITION = Guide(
         "or contains; the other field types take an array (a team-member "
         "field also takes a single employee variable). For a dropdown the "
         "array holds option names or option UUIDs.",
-        "variable_vs_static: the view_model, operator names and blank checks "
-        "are in `kizen docs show filters`, 'Variable-comparison clauses'.",
+        "variable_vs_static: the operator names and blank checks are in "
+        "`kizen docs show filters`, 'Variable-comparison clauses'. Kizen "
+        "writes the rule's view_model.",
     ),
     concepts=("filter", "variable", "field", "merge-fields"),
     doc="kizen docs show filters",
