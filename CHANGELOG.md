@@ -14,6 +14,8 @@ called out explicitly under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-10
+
 ### Added
 
 - **`kizen business-apps list|steps`** shows every installed plugin and
@@ -92,6 +94,12 @@ called out explicitly under **Changed** or **Removed**.
   rule compared to a record variable's field without a layout. Integer `>=`
   and decimal `<` rules send their value as a number again. `automations
   update` keeps the layout of a rule the spec leaves as it is.
+
+- **`automations update` now sends a Create Record step's
+  `new_entity_fields`, so a spec that leaves it out clears the list.** Before
+  0.9.0 the CLI never sent it, and Kizen kept field values set in its
+  builder. Pull the spec again before updating an automation whose Create
+  Record steps set fields.
 
 ### Fixed
 
@@ -2115,7 +2123,8 @@ who isn't its author.
 The tool's history before versioning is recorded in [ROADMAP.md](ROADMAP.md)
 under "Shipped before 0.2.0".
 
-[Unreleased]: https://github.com/kizen/kizen-admin-cli/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/kizen/kizen-admin-cli/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/kizen/kizen-admin-cli/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/kizen/kizen-admin-cli/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/kizen/kizen-admin-cli/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/kizen/kizen-admin-cli/compare/v0.5.0...v0.6.0
