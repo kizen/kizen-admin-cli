@@ -19,14 +19,13 @@ Build order: skeleton → step-types show <type> for each step → create --dry-
 4. Re-run without `--dry-run` to apply, after the user approves the plan.
    `kizen automations diff <api_name> --spec-file <f>` shows what an update
    would change.
-5. The live steps get synthesized keys (`s00_delay`, …), not the spec's
-   `key`s. Before a `steps` verb, use the keys the write prints or `kizen
-   automations show <api_name>` lists (`kizen docs show automation-step`).
+5. Kizen doesn't store step keys: live steps are keyed `s<NN>_<type>` by
+   order. For `steps` verbs and `--parent`, use the keys the write prints or
+   `kizen automations show <api_name>` lists (`kizen docs show automation-step`).
 
 **Consumed by:** `kizen automations create|update --spec-file <f>` (also
 stdin). An automation is triggers + a step graph, sent as one atomic POST/PUT.
-This page holds the graph and what an update keeps. Worked multi-step
-automations are in `kizen docs show automation-patterns`.
+This page holds the graph and what an update keeps.
 
 ---
 
@@ -40,6 +39,10 @@ automations are in `kizen docs show automation-patterns`.
 | `target_object` | api_name | **Required for `record_based`.** |
 | `active` | bool \| null | Left out on create, `false`: author inactive, then `automations activate`. Left out on update, the live value stays. |
 | `folder` | string | Folder name or UUID (`kizen automations folders list`). Left out on update, the current folder stays. |
+| `trigger_throttle_seconds` | number | 0–172800 seconds; `0` is off. Create default `0.5`. |
+| `concurrency_limit` | enum | `no_limit` (create default) or `only_one_active_per_record` (on `global`, one run in all): `automation-patterns`. |
+| `concurrent_execution_behavior` | enum | `queue` or `cancel`, required with `only_one_active_per_record` and only with it. |
+| `repeated_return_behavior` | enum | `skip` or `fail`: what a Return Values step after the first return does. Left out on create, `skip` when the automation has one; on update, the live value. |
 | `triggers` | `AutomationTriggerDef[]` | A `manual` trigger is added when the spec has none. |
 | `steps` | `AutomationStepDef[]` | The graph, below. |
 
@@ -54,9 +57,6 @@ automations are in `kizen docs show automation-patterns`.
 - `order` numbers steps, and triggers, `0..N` across the whole automation,
   not per branch. `step-types` entries leave it out; the CLI numbers by
   position.
-- Kizen doesn't store step keys. After a write each step is keyed
-  `s<NN>_<type>` by order, and the write prints the new keys; use those with
-  `--parent` and `steps get`.
 
 ### Branch groups
 
@@ -118,8 +118,7 @@ has all five. `steps add` of a loop adds its closer and item variable
 (`kizen docs show automation-step`). Kizen's editor names a loop "For each
 item in '<array>'" and its item step "Item Reference Variable", but a
 CLI-created one reads back as "Loop" and "Initialize Variable", so set
-`description` to match. Confirmed live 2026-10-27. A CLI-created exit loop
-reads back as "Exit Loop"; the UI writes "Exit <array> Loop".
+`description` to match. Confirmed live 2026-10-27.
 
 ## Variables
 
@@ -145,11 +144,8 @@ reads back as "Exit Loop"; the UI writes "Exit <array> Loop".
   A new step (`create`, `steps add`, or one an `update` adds) that leaves it
   out on an array variable gets `add_only`, as Kizen's builder picks for a
   new step. A step with an `id` keeps its stored value, so deleting the key
-  doesn't clear it: set `overwrite`. In the builder it is "Append or
-  Replace": *Append Values to End of Array* is `add_only`, *Overwrite with
-  These Sources (Clear if Blank)* is `overwrite`, and *Overwrite with These
-  Sources (But Skip if Blank)* is `overwrite_except_null`. Observed
-  2026-11-11.
+  doesn't clear it: set `overwrite`. Builder labels: `step-types show
+  update_variable --json`.
 
 ## What an update keeps
 
@@ -161,7 +157,8 @@ live 2026-08-10), and Kizen's defaults for whatever the spec leaves out.
 An update replaces the whole automation, so `automations update` fills in
 what the spec leaves out from the live one: `active` (a spec that doesn't
 mention it never turns a running automation off), `folder`,
-`skip_non_working_days` and webhook auth; and on a step or trigger whose `id`
+`skip_non_working_days`, `repeated_return_behavior`, the throttle, the
+concurrency pair and webhook auth; and on a step or trigger whose `id`
 matches, its descriptions, skip and failure settings, and per-type settings a
 Kizen PUT would reset, such as an LLM step's `merge_field_validation` and MCP
 server, a stop's `action`, a plugin step's `preview_user_id`, an
@@ -169,8 +166,8 @@ server, a stop's `action`, a plugin step's `preview_user_id`, an
 `is_return_variable`, an `exit_loop`'s target loop, a
 `schedule_activity`'s `target_variable`, a `find_single_record`'s no-match,
 many-match and conflict choices, a `create_related_entity`'s resolutions
-and existing/archived-record actions, and a goal's Activity Logged
-`scheduled_activity_variable`.
+and existing/archived-record actions, a Return Values step's `after_return`,
+and a goal's Activity Logged `scheduled_activity_variable`.
 `--dry-run` names them as `keeps_live=[<key>, …]`. Kizen gives a goal's
 triggers new ids on every save, so inside a goal step matched by `id`, a
 trigger whose `id` is stale or missing still pairs with the live one of the
@@ -182,16 +179,13 @@ text. Settings the CLI doesn't model, like an AI step's fallback model, stay.
 
 ### Where-used
 
-`kizen automations where-used <api_name>` reads `GET
-/api/references/automations/{id}`, whose path takes the UUID or the api_name
-(an unknown one gets a JSON 404, *"No Automation matches the given query."*).
-It lists the automations that start this one first, down to each
-`start_automation` step (`steps[]`, `use_types: ["direct"]`), then objects,
-smart connectors, dashboards, homepages, chart groups, filter groups,
-broadcasts and messages. A `messages[]` item with `use_types:
-["conditional_content"]` can come back as `{"id": null, "display_name": null}`;
-the CLI shows it as `(unnamed)` with no id. `automations delete` shows the same
-as `used_by` in its preview and still deletes. Confirmed live 2026-11-11.
+`kizen automations where-used <api_name>` lists the automations that start
+this one first, down to each `start_automation` step (`steps[]`,
+`use_types: ["direct"]`), then objects, smart connectors, dashboards,
+homepages, chart groups, filter groups, broadcasts and messages. A
+`messages[]` item with `use_types: ["conditional_content"]` can come back
+as `{"id": null, "display_name": null}`; the CLI shows it as `(unnamed)`
+with no id. Confirmed live 2026-11-11.
 
 ## Debugging
 

@@ -1,0 +1,405 @@
+{
+ "id": "d5321201-13ae-429c-96c3-ce4b0bf4ad74",
+ "name": "Return Values",
+ "api_name": "return_values",
+ "ai_description": null,
+ "active": true,
+ "type": "record_based",
+ "custom_object": {
+  "id": "8c3f0149-6915-4370-940f-2e61848d6842",
+  "name": "deals",
+  "description": null,
+  "entity_name": "deal",
+  "object_name": "deal",
+  "object_class": "custom_objects",
+  "object_type": "pipeline",
+  "default_on_activities": true,
+  "deleted": false
+ },
+ "user_description": "",
+ "folder": {
+  "id": "44b300c0-ce2c-4c49-a427-44a25f85bfad",
+  "name": "<business_root>"
+ },
+ "triggers": [
+  {
+   "id": "392e4823-d2e3-474e-b2f2-71916cfda3fe",
+   "description": "Manual",
+   "user_description": "",
+   "trigger_type": "manual",
+   "stats": {
+    "number_completed": 0
+   }
+  }
+ ],
+ "steps": [
+  {
+   "id": "41d33bc9-a625-4b1c-ac30-f2dc918aaada",
+   "step_type": "initialize_variable",
+   "order": 0,
+   "description": "ret_msg = ‘hello’",
+   "user_description": "",
+   "stats": {
+    "number_completed": 0,
+    "number_failed": 0,
+    "number_pending": 0
+   },
+   "parent_step_id": null,
+   "parent_condition": "",
+   "action_initialize_variable": {
+    "sources": [
+     {
+      "source_type": "static",
+      "source_subtype": "string",
+      "value_category": null,
+      "field": null,
+      "relationship_field": null,
+      "variable": null,
+      "value": "hello",
+      "value_html": "<p>hello</p>"
+     }
+    ],
+    "variable": {
+     "id": "9c6f083d-4cc2-415d-a3c4-d9c6adf5d1d8",
+     "name": "ret_msg",
+     "data_type": "string",
+     "data_subtype": null,
+     "input_format": null,
+     "output_format": null,
+     "created": "2026-12-08T14:33:44.603566Z",
+     "deleted": false,
+     "is_array": false,
+     "is_return_variable": false,
+     "is_array_item_variable": false,
+     "source_array_variable": null
+    },
+    "is_required": true,
+    "array_aggregation_mode": "add_all",
+    "deduplicate_array": false
+   },
+   "action_on_failure": "notify_pause",
+   "should_skip_execution": false,
+   "error_notification_severity_level": "inherit",
+   "is_branch_group_initiator": false
+  },
+  {
+   "id": "ccbfe0d1-f513-458c-b49f-b17a0f774b9e",
+   "step_type": "initialize_variable",
+   "order": 1,
+   "description": "out_msg = <i>empty</i>",
+   "user_description": "",
+   "stats": {
+    "number_completed": 0,
+    "number_failed": 0,
+    "number_pending": 0
+   },
+   "parent_step_id": "41d33bc9-a625-4b1c-ac30-f2dc918aaada",
+   "parent_condition": "",
+   "action_initialize_variable": {
+    "sources": [],
+    "variable": {
+     "id": "4a77579c-23c1-4b85-98ac-203cddfcd205",
+     "name": "out_msg",
+     "data_type": "string",
+     "data_subtype": null,
+     "input_format": null,
+     "output_format": null,
+     "created": "2026-12-08T14:33:44.610831Z",
+     "deleted": false,
+     "is_array": false,
+     "is_return_variable": true,
+     "is_array_item_variable": false,
+     "source_array_variable": null
+    },
+    "is_required": false,
+    "array_aggregation_mode": "add_all",
+    "deduplicate_array": false
+   },
+   "action_on_failure": "notify_pause",
+   "should_skip_execution": false,
+   "error_notification_severity_level": "inherit",
+   "is_branch_group_initiator": false
+  },
+  {
+   "id": "93521ebb-cf55-48a3-a38d-3df0f5956b96",
+   "step_type": "initialize_variable",
+   "order": 2,
+   "description": "out_date = <i>empty</i>",
+   "user_description": "",
+   "stats": {
+    "number_completed": 0,
+    "number_failed": 0,
+    "number_pending": 0
+   },
+   "parent_step_id": "ccbfe0d1-f513-458c-b49f-b17a0f774b9e",
+   "parent_condition": "",
+   "action_initialize_variable": {
+    "sources": [],
+    "variable": {
+     "id": "e6cb91b5-9f33-43e9-a383-c6488277443c",
+     "name": "out_date",
+     "data_type": "date",
+     "data_subtype": null,
+     "input_format": null,
+     "output_format": "%m/%d/%Y",
+     "created": "2026-12-08T14:33:44.617743Z",
+     "deleted": false,
+     "is_array": false,
+     "is_return_variable": true,
+     "is_array_item_variable": false,
+     "source_array_variable": null
+    },
+    "is_required": false,
+    "array_aggregation_mode": "add_all",
+    "deduplicate_array": false
+   },
+   "action_on_failure": "notify_pause",
+   "should_skip_execution": false,
+   "error_notification_severity_level": "inherit",
+   "is_branch_group_initiator": false
+  },
+  {
+   "id": "51059ecc-9529-4ba7-a3f7-75a638ba5cc4",
+   "step_type": "return_values",
+   "order": 3,
+   "description": "Return Values on ‘out_msg’, and 1 more",
+   "user_description": "",
+   "stats": {
+    "number_completed": 0,
+    "number_failed": 0,
+    "number_pending": 0
+   },
+   "parent_step_id": "93521ebb-cf55-48a3-a38d-3df0f5956b96",
+   "parent_condition": "",
+   "action_return_values": {
+    "after_return": "continue",
+    "assignments": [
+     {
+      "source": {
+       "type": "automation_variable",
+       "value_custom_object": null,
+       "value_datatype": null,
+       "value": null,
+       "field": null,
+       "relationship_field": null,
+       "variable": {
+        "id": "9c6f083d-4cc2-415d-a3c4-d9c6adf5d1d8",
+        "name": "ret_msg",
+        "data_type": "string",
+        "data_subtype": null,
+        "deleted": false,
+        "is_array": false,
+        "is_return_variable": false
+       }
+      },
+      "destination": {
+       "type": "automation_variable",
+       "value_custom_object": null,
+       "value_datatype": null,
+       "value": null,
+       "field": null,
+       "relationship_field": null,
+       "variable": {
+        "id": "4a77579c-23c1-4b85-98ac-203cddfcd205",
+        "name": "out_msg",
+        "data_type": "string",
+        "data_subtype": null,
+        "deleted": false,
+        "is_array": false,
+        "is_return_variable": true
+       }
+      },
+      "is_required": true,
+      "value_resolution": null
+     },
+     {
+      "source": {
+       "type": "context_entity_field",
+       "value_custom_object": null,
+       "value_datatype": null,
+       "value": null,
+       "field": {
+        "id": "9e622ee1-3b9e-4284-adbc-7f89a9b99d33",
+        "name": "estimated_close_date",
+        "display_name": "Estimated Close Date",
+        "deleted": false,
+        "field_type": "date",
+        "options": [],
+        "relation": null,
+        "rating": null
+       },
+       "relationship_field": null,
+       "variable": null
+      },
+      "destination": {
+       "type": "automation_variable",
+       "value_custom_object": null,
+       "value_datatype": null,
+       "value": null,
+       "field": null,
+       "relationship_field": null,
+       "variable": {
+        "id": "e6cb91b5-9f33-43e9-a383-c6488277443c",
+        "name": "out_date",
+        "data_type": "date",
+        "data_subtype": null,
+        "deleted": false,
+        "is_array": false,
+        "is_return_variable": true
+       }
+      },
+      "is_required": false,
+      "value_resolution": null
+     }
+    ]
+   },
+   "action_on_failure": "notify_pause",
+   "should_skip_execution": false,
+   "error_notification_severity_level": "inherit",
+   "is_branch_group_initiator": false
+  },
+  {
+   "id": "2d6243b2-81c5-4e08-b85c-3da39d9b92c2",
+   "step_type": "return_values",
+   "order": 4,
+   "description": "Return Values on ‘out_msg’, and 1 more",
+   "user_description": "",
+   "stats": {
+    "number_completed": 0,
+    "number_failed": 0,
+    "number_pending": 0
+   },
+   "parent_step_id": "51059ecc-9529-4ba7-a3f7-75a638ba5cc4",
+   "parent_condition": "",
+   "action_return_values": {
+    "after_return": "stop",
+    "assignments": [
+     {
+      "source": {
+       "type": "specific_value",
+       "value_custom_object": null,
+       "value_datatype": "string",
+       "value": "bye",
+       "field": null,
+       "relationship_field": null,
+       "variable": null
+      },
+      "destination": {
+       "type": "automation_variable",
+       "value_custom_object": null,
+       "value_datatype": null,
+       "value": null,
+       "field": null,
+       "relationship_field": null,
+       "variable": {
+        "id": "4a77579c-23c1-4b85-98ac-203cddfcd205",
+        "name": "out_msg",
+        "data_type": "string",
+        "data_subtype": null,
+        "deleted": false,
+        "is_array": false,
+        "is_return_variable": true
+       }
+      },
+      "is_required": false,
+      "value_resolution": null
+     },
+     {
+      "source": {
+       "type": "blank",
+       "value_custom_object": null,
+       "value_datatype": null,
+       "value": null,
+       "field": null,
+       "relationship_field": null,
+       "variable": null
+      },
+      "destination": {
+       "type": "automation_variable",
+       "value_custom_object": null,
+       "value_datatype": null,
+       "value": null,
+       "field": null,
+       "relationship_field": null,
+       "variable": {
+        "id": "e6cb91b5-9f33-43e9-a383-c6488277443c",
+        "name": "out_date",
+        "data_type": "date",
+        "data_subtype": null,
+        "deleted": false,
+        "is_array": false,
+        "is_return_variable": true
+       }
+      },
+      "is_required": false,
+      "value_resolution": null
+     }
+    ]
+   },
+   "action_on_failure": "notify_pause",
+   "should_skip_execution": false,
+   "error_notification_severity_level": "inherit",
+   "is_branch_group_initiator": false
+  }
+ ],
+ "variables": [
+  {
+   "id": "9c6f083d-4cc2-415d-a3c4-d9c6adf5d1d8",
+   "name": "ret_msg",
+   "data_type": "string",
+   "data_subtype": null,
+   "input_format": null,
+   "output_format": null,
+   "created": "2026-12-08T14:33:44.603566Z",
+   "deleted": false,
+   "is_array": false,
+   "is_return_variable": false,
+   "is_array_item_variable": false,
+   "source_array_variable": null
+  },
+  {
+   "id": "4a77579c-23c1-4b85-98ac-203cddfcd205",
+   "name": "out_msg",
+   "data_type": "string",
+   "data_subtype": null,
+   "input_format": null,
+   "output_format": null,
+   "created": "2026-12-08T14:33:44.610831Z",
+   "deleted": false,
+   "is_array": false,
+   "is_return_variable": true,
+   "is_array_item_variable": false,
+   "source_array_variable": null
+  },
+  {
+   "id": "e6cb91b5-9f33-43e9-a383-c6488277443c",
+   "name": "out_date",
+   "data_type": "date",
+   "data_subtype": null,
+   "input_format": null,
+   "output_format": "%m/%d/%Y",
+   "created": "2026-12-08T14:33:44.617743Z",
+   "deleted": false,
+   "is_array": false,
+   "is_return_variable": true,
+   "is_array_item_variable": false,
+   "source_array_variable": null
+  }
+ ],
+ "revision": 4,
+ "error_notification_email": null,
+ "skip_non_working_days": false,
+ "number_active": 0,
+ "number_paused": 0,
+ "number_completed": 0,
+ "priority_rank": 10,
+ "trigger_throttle_seconds": 0.5,
+ "created": "2026-12-08T08:31:53.853849-06:00",
+ "updated": "2026-12-08T08:37:19.732191-06:00",
+ "debug_next_n_executions": 0,
+ "error_notification_severity_level": "error",
+ "is_callable": true,
+ "repeated_return_behavior": "fail",
+ "concurrency_limit": "no_limit",
+ "concurrent_execution_behavior": null
+}

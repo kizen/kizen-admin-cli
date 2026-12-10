@@ -474,6 +474,19 @@ def test_wait_for_execution_on_poll_runs_once_per_poll(monkeypatch):
     assert result["polls"] == 3
 
 
+@pytest.mark.parametrize(
+    "status, finished",
+    [("active", False), ("blocked", False), ("completed", True), ("cancelled", True)],
+)
+def test_summary_has_a_finished_at_only_once_the_run_has_finished(status, finished):
+    """A `blocked` run 1 s old showed a `finished_at` (probe 2026-12-08)."""
+    from kizen_builder.tools.automations import _summarize_execution
+
+    raw = _execution(status)
+    summary = _summarize_execution("testenv", raw)
+    assert summary["finished_at"] == (raw["updated"] if finished else None)
+
+
 def test_get_execution_omits_paused_on_step_when_absent():
     """A normal (non-paused) execution's summary shape is unchanged — no
     `paused_on_step` key at all, not `paused_on_step: None`."""

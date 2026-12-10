@@ -220,6 +220,9 @@ def patch_live_lookups(monkeypatch: pytest.MonkeyPatch):
         "_fields_with_options",
         lambda self, object_ref: fake_get_object(object_ref)["fields"],
     )
+    # The installs a plugin step is checked against.
+    bootstrap = load_fixture("business_apps/bootstrap.json")
+    monkeypatch.setattr(ma.LiveContext, "plugin_installs", lambda self: bootstrap)
     # The LLM catalog an LLM step's business_plugin_app_id is filled from.
     from kizen_builder.api import automations as auto_api
 

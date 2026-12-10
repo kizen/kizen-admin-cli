@@ -142,7 +142,7 @@ def test_find_contact_automation_plans(support_desk):
         "field": "5d000000-0000-4000-8000-000000000002",
     }
     (clause,) = block["filter_config"]["query"][0]["filters"]
-    assert {k: v for k, v in clause.items() if k != "view_model"} == {
+    assert clause == {
         "type": "fields",
         "subtype": "non_custom",
         "field": "email",
@@ -150,7 +150,6 @@ def test_find_contact_automation_plans(support_desk):
         "value": "customer_email",
         "value_type": "variable",
     }
-    assert clause["view_model"][1][1]["url"] == f"/client/fields/{EMAIL_FIELD}"
 
 
 def test_contact_support_form_links_every_field(monkeypatch):

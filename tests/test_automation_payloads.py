@@ -4602,6 +4602,189 @@ def test_plan_update_skip_non_working_days_keeps_live(ui_edited_live, spec_value
     assert op.payload["skip_non_working_days"] is sent
 
 
+_CONCURRENCY_KEYS = (
+    "trigger_throttle_seconds",
+    "concurrency_limit",
+    "concurrent_execution_behavior",
+)
+_QUEUE_ONE = {
+    "concurrency_limit": "only_one_active_per_record",
+    "concurrent_execution_behavior": "queue",
+}
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        {},
+        {"trigger_throttle_seconds": 0},
+        {"trigger_throttle_seconds": 172800},
+        {"concurrency_limit": "no_limit"},
+        _QUEUE_ONE,
+        {**_QUEUE_ONE, "concurrent_execution_behavior": "cancel"},
+    ],
+)
+def test_automation_def_accepts_concurrency_settings(keys):
+    auto = AutomationDef.model_validate({**_merged_condition_spec(), **keys})
+    assert {k: getattr(auto, k) for k in keys} == keys
+
+
+@pytest.mark.parametrize(
+    "keys, message",
+    [
+        (
+            {"concurrency_limit": "only_one_active_per_record"},
+            'concurrency_limit "only_one_active_per_record" needs '
+            'concurrent_execution_behavior: "queue" or "cancel".',
+        ),
+        (
+            {"concurrent_execution_behavior": "queue"},
+            "concurrent_execution_behavior works only with concurrency_limit "
+            '"only_one_active_per_record"; set both, or leave both out to keep '
+            "the live settings.",
+        ),
+        (
+            {
+                "concurrency_limit": "no_limit",
+                "concurrent_execution_behavior": "cancel",
+            },
+            "concurrent_execution_behavior works only with concurrency_limit "
+            '"only_one_active_per_record"; set both, or leave both out to keep '
+            "the live settings.",
+        ),
+    ],
+)
+def test_automation_def_refuses_a_half_concurrency_pair(keys, message):
+    """Kizen 400s the limit without a behaviour, and stores a behaviour sent
+    with no_limit as null (both confirmed live 2026-12-08)."""
+    spec = {**_merged_condition_spec(), **keys}
+    for context in (None, {"graph": False}):
+        with pytest.raises(ValueError, match=re.escape(message)):
+            AutomationDef.model_validate(spec, context=context)
+
+
+@pytest.mark.parametrize(
+    "keys", [{"trigger_throttle_seconds": -1}, {"trigger_throttle_seconds": 172801}]
+)
+def test_automation_def_refuses_a_throttle_out_of_range(keys):
+    with pytest.raises(ValueError, match="trigger_throttle_seconds"):
+        AutomationDef.model_validate({**_merged_condition_spec(), **keys})
+
+
+def test_create_payload_carries_concurrency_settings(patch_live_lookups):
+    spec = {**_merged_condition_spec(), **_QUEUE_ONE, "trigger_throttle_seconds": 0}
+    payload = _build(spec)
+    assert {k: payload[k] for k in _CONCURRENCY_KEYS} == {
+        **_QUEUE_ONE,
+        "trigger_throttle_seconds": 0,
+    }
+
+
+def test_create_payload_without_concurrency_settings_sends_none(patch_live_lookups):
+    """Kizen then stores 0.5 / no_limit / null (confirmed live 2026-12-08)."""
+    payload = _build(_merged_condition_spec())
+    assert not set(_CONCURRENCY_KEYS) & set(payload)
+
+
+def test_plan_update_omitted_concurrency_settings_keep_live(ui_edited_live):
+    ui_edited_live.update(_QUEUE_ONE, trigger_throttle_seconds=7.0)
+    (op,) = plan_update_automation(_bare_spec(ui_edited_live)).operations
+    assert {k: op.payload[k] for k in _CONCURRENCY_KEYS} == {
+        **_QUEUE_ONE,
+        "trigger_throttle_seconds": 7.0,
+    }
+
+
+def test_plan_update_leaves_out_a_null_live_behaviour(ui_edited_live):
+    """A null behaviour is never sent with only_one_active_per_record (a 400);
+    under no_limit it is simply not carried."""
+    ui_edited_live.update(
+        concurrency_limit="no_limit", concurrent_execution_behavior=None
+    )
+    (op,) = plan_update_automation(_bare_spec(ui_edited_live)).operations
+    assert op.payload["concurrency_limit"] == "no_limit"
+    assert "concurrent_execution_behavior" not in op.payload
+
+
+def test_plan_update_no_limit_drops_the_live_behaviour(ui_edited_live):
+    ui_edited_live.update(_QUEUE_ONE)
+    spec = {**_bare_spec(ui_edited_live), "concurrency_limit": "no_limit"}
+    (op,) = plan_update_automation(spec).operations
+    assert op.payload["concurrency_limit"] == "no_limit"
+    assert "concurrent_execution_behavior" not in op.payload
+
+
+def test_plan_update_spec_behaviour_wins_over_live(ui_edited_live):
+    ui_edited_live.update(_QUEUE_ONE)
+    spec = {
+        **_bare_spec(ui_edited_live),
+        **_QUEUE_ONE,
+        "concurrent_execution_behavior": "cancel",
+    }
+    (op,) = plan_update_automation(spec).operations
+    assert op.payload["concurrent_execution_behavior"] == "cancel"
+
+
+def _concurrency_diff(spec: dict) -> list[dict]:
+    diff = diff_automation(spec)["diff"]
+    return [d for d in diff if d["path"] in _CONCURRENCY_KEYS]
+
+
+def test_diff_setting_the_concurrency_pair_shows_two_changes(ui_edited_live):
+    ui_edited_live.update(
+        concurrency_limit="no_limit", concurrent_execution_behavior=None
+    )
+    spec = {**_bare_spec(ui_edited_live), **_QUEUE_ONE}
+    assert _concurrency_diff(spec) == [
+        {
+            "path": "concurrency_limit",
+            "before": "no_limit",
+            "after": "only_one_active_per_record",
+        },
+        {
+            "path": "concurrent_execution_behavior",
+            "before": "<absent>",
+            "after": "queue",
+        },
+    ]
+
+
+def test_diff_unchanged_concurrency_settings_show_nothing(ui_edited_live):
+    ui_edited_live.update(_QUEUE_ONE, trigger_throttle_seconds=0.0)
+    for spec in (
+        _bare_spec(ui_edited_live),
+        {**_bare_spec(ui_edited_live), **_QUEUE_ONE, "trigger_throttle_seconds": 0},
+    ):
+        assert _concurrency_diff(spec) == []
+
+
+def test_diff_no_limit_shows_the_behaviour_leaving(ui_edited_live):
+    ui_edited_live.update(_QUEUE_ONE)
+    spec = {**_bare_spec(ui_edited_live), "concurrency_limit": "no_limit"}
+    assert _concurrency_diff(spec) == [
+        {
+            "path": "concurrency_limit",
+            "before": "only_one_active_per_record",
+            "after": "no_limit",
+        },
+        {
+            "path": "concurrent_execution_behavior",
+            "before": "queue",
+            "after": "<absent>",
+        },
+    ]
+
+
+def test_patterns_doc_one_run_per_record_plans(patch_live_lookups):
+    """The fragment in "One run per record at a time" in
+    `kizen docs show automation-patterns`."""
+    doc = FIXTURES.parents[1] / "src/kizen_builder/docs/specs/automation-patterns.md"
+    section = doc.read_text().split("## One run per record at a time", 1)[1]
+    keys = json.loads(section.split("```json", 1)[1].split("```", 1)[0])
+    payload = _build({**_merged_condition_spec(), **keys})
+    assert {k: payload[k] for k in _CONCURRENCY_KEYS} == keys
+
+
 def test_diff_automation_omitted_ui_description_is_no_change(ui_edited_live):
     diff = diff_automation(_bare_spec(ui_edited_live))["diff"]
     kept = set(_KEPT_STEP_KEYS) | set(_KEPT_TRIGGER_KEYS)
@@ -5215,7 +5398,7 @@ def test_condition_raw_filter_config_null_value_rejected(patch_live_lookups):
         _build(_condition_spec(raw))
 
 
-def test_compiled_rules_carry_the_editor_layout(
+def test_compiled_rules_leave_the_layout_to_kizen(
     patch_live_lookups, patients_filter_schema
 ):
     mrn_is = {"all": [{"field": "mrn", "op": "=", "value": "A-1"}]}
@@ -5232,14 +5415,10 @@ def test_compiled_rules_carry_the_editor_layout(
     )["steps"][0]["action_search_records"]
     for block in (condition, search):
         (clause,) = block["filter_config"]["query"][0]["filters"]
-        assert clause["view_model"][2:] == [
-            ["condition", "equals"],
-            ["value_type", "static"],
-            ["value", "A-1"],
-        ]
+        assert "view_model" not in clause
 
 
-def test_preview_warns_about_rules_saved_without_the_editor_layout(
+def test_preview_has_no_warning_for_rules_without_a_layout(
     patch_live_lookups, patients_filter_schema
 ):
     patients = load_fixture("objects/patients.json")
@@ -5294,29 +5473,22 @@ def test_preview_warns_about_rules_saved_without_the_editor_layout(
             },
         },
     )
-    assert plan_create_automation(spec).operations[0].preview["warnings"] == [
-        "step 'check': the rule on 'mrn' (text, starts_with) is saved without the "
-        "Kizen editor's layout, so the editor may not show it. It still runs.",
-        "step 'check': the Kizen editor uses a step's rule layouts only when "
-        "every rule has one, so it ignores the layout on this step's other 1 "
-        "rule(s) too; a rule on a default field such as 'created' or 'owner' "
-        "then shows no field.",
-        f"step 'find': the rule on '\"custom\"::{mrn['id']}' (text, =) is saved "
-        "without the Kizen editor's layout, so the editor may not show it. It "
-        "still runs.",
-    ]
+    assert "warnings" not in plan_create_automation(spec).operations[0].preview
 
 
 @pytest.mark.parametrize("rhs_value", [True, False], ids=["unchanged", "changed"])
-def test_update_keeps_the_ui_description_of_an_unchanged_rule(
+def test_update_keeps_the_ui_description_and_layout_of_an_unchanged_rule(
     patch_live_lookups, rhs_value
 ):
-    """A spec never writes a rule's card text. `update` keeps the live one
-    while the rule is as it was live, and `diff` agrees with what it sends."""
+    """A spec doesn't write a rule's card text or editor layout. `update`
+    keeps the live ones while the rule is as it was live, and `diff` agrees
+    with what it sends."""
     raw = load_fixture("automations/form_submission.raw.json")
     live = next(s for s in raw["steps"] if s["step_type"] == "condition")
     (live_rule,) = live["step_condition"]["filter_config"]["query"][0]["filters"]
-    rule = {k: v for k, v in live_rule.items() if k != "description"}
+    rule = {
+        k: v for k, v in live_rule.items() if k not in ("description", "view_model")
+    }
     spec = {
         "api_name": "form_submission",
         "name": "Form Submission",
@@ -5344,14 +5516,16 @@ def test_update_keeps_the_ui_description_of_an_unchanged_rule(
     dropped = [
         d
         for d in diff_automation(spec)["diff"]
-        if d["path"].endswith(".filters[0].description")
+        if d["path"].endswith((".filters[0].description", ".filters[0].view_model"))
     ]
     if rhs_value is True:
         assert sent["description"] == live_rule["description"]
+        assert json.dumps(sent["view_model"]) == json.dumps(live_rule["view_model"])
         assert dropped == []
     else:
         assert "description" not in sent
-        assert [d["after"] for d in dropped] == ["<absent>"]
+        assert "view_model" not in sent
+        assert [d["after"] for d in dropped] == ["<absent>", "<absent>"]
 
 
 def _variable_spec(rule, *declarations):
@@ -5410,10 +5584,7 @@ def test_condition_compares_a_field_to_a_declared_array_variable(
     assert clause["value"] == "genders"
     assert clause["value_type"] == "variable"
     assert clause["condition"] == "is_any_of"
-    assert [
-        "variable",
-        {"name": "genders", "is_array": True, "data_type": "string"},
-    ] in (clause["view_model"])
+    assert "view_model" not in clause
 
 
 @pytest.mark.parametrize(
@@ -5464,11 +5635,7 @@ def test_search_records_filter_compares_to_a_declared_string_variable(
         "wanted",
         "variable",
     )
-    assert clause["view_model"][2:] == [
-        ["condition", "equals"],
-        ["value_type", "variable"],
-        ["variable", {"name": "wanted", "is_array": False, "data_type": "string"}],
-    ]
+    assert "view_model" not in clause
 
 
 def test_search_records_filter_variable_checked_against_the_declarations(
@@ -6115,10 +6282,6 @@ def fsr_live(patch_live_lookups, monkeypatch):
 def _fsr_capture_spec(raw: dict) -> dict:
     spec = _capture_spec(raw)
     spec["target_object"] = "patients"
-    for step in spec["steps"]:
-        if step["step_type"] == "initialize_variable":
-            # API-only; the spec can't set it.
-            step["action_initialize_variable"]["variable"].pop("is_return_variable")
     return spec
 
 
@@ -9469,7 +9632,7 @@ def _edit_return_variable(live: bool, patched: dict) -> object:
     ("live", "patched", "sent"),
     [
         (True, {"is_return_variable": True}, True),  # `steps get` output, pasted
-        (False, {"is_return_variable": False}, None),
+        (False, {"is_return_variable": False}, False),
         (True, {}, True),
         (False, {}, None),
     ],
@@ -9477,15 +9640,15 @@ def _edit_return_variable(live: bool, patched: dict) -> object:
 def test_steps_edit_keeps_the_live_return_variable(
     patch_live_lookups, live, patched, sent
 ):
-    """Every read carries it since Kizen's 2026-11-23 release; the spec model
-    has no field for it, and a variable rebuilt without it resets to false."""
+    """Every read carries it since Kizen's 2026-11-23 release, and a variable
+    rebuilt without it resets to false, so a patch that leaves it out keeps
+    the live value."""
     assert _edit_return_variable(live, patched) is sent
 
 
 @pytest.mark.parametrize("live", [True, False])
-def test_steps_edit_refuses_a_return_variable_change(patch_live_lookups, live):
-    with pytest.raises(PlanError, match="is_return_variable is API-only"):
-        _edit_return_variable(live, {"is_return_variable": not live})
+def test_steps_edit_applies_a_return_variable_change(patch_live_lookups, live):
+    assert _edit_return_variable(live, {"is_return_variable": not live}) is not live
 
 
 # ---------------------------------------------------------------------------
@@ -10122,3 +10285,500 @@ def test_steps_add_and_edit_follow_an_edited_prompt(patch_live_lookups):
     )
     for step in (added, edited):
         assert step["action_call_llm"]["html_prompt"] == f"<p>Repeat {_MRN_SPAN}</p>"
+
+
+# ---------------------------------------------------------------------------
+# call_automation and return_values (confirmed live 2026-12-08)
+# ---------------------------------------------------------------------------
+
+_PATIENTS = load_fixture("objects/patients.json")
+_PATIENT_FIELD = {f["api_name"]: f["id"] for f in _PATIENTS["fields"]}
+_ENCOUNTER_NAME = "33081892-05e3-403c-94ed-10f36057e4bf"
+# Active and inactive in automations/list.json.
+_RECORD_TEST = "0d517638-a465-462f-9c05-37ca64d01f5c"
+_DAILY_TRIGGER = "714f5af6-62d6-4e43-9883-142a2954e60a"
+
+
+def _declare(key: str, parent: str | None, name: str, **variable) -> dict:
+    return {
+        "key": key,
+        "step_type": "initialize_variable",
+        "order": 0,
+        "parent_key": parent,
+        "action_initialize_variable": {
+            "sources": [],
+            "variable": {"name": name, "data_type": "string", **variable},
+        },
+    }
+
+
+def _call_spec(step_type: str, block: dict, **top) -> dict:
+    """`msg` and `out` (a return variable), `rec` (a patients record), then
+    one step."""
+    steps = [
+        _declare("v1", None, "msg"),
+        _declare("v2", "v1", "out", is_return_variable=True),
+        _declare("v3", "v2", "rec", data_type="entity", data_subtype="patients"),
+        {
+            "key": "s",
+            "step_type": step_type,
+            "order": 3,
+            "parent_key": "v3",
+            _block_field_for(step_type): block,
+        },
+    ]
+    for i, step in enumerate(steps):
+        step["order"] = i
+    return {
+        "api_name": "caller",
+        "name": "Caller",
+        "type": "record_based",
+        "target_object": "patients",
+        "steps": steps,
+        **top,
+    }
+
+
+def _to_out(source: dict) -> dict:
+    return {
+        "source": source,
+        "destination": {"type": "automation_variable", "variable": "out"},
+    }
+
+
+# Each value-source type, as a spec gives it and as it is sent.
+_SOURCES = [
+    pytest.param(
+        {"type": "automation_variable", "variable": "msg"},
+        {"type": "automation_variable", "variable": "msg"},
+        id="automation_variable",
+    ),
+    pytest.param(
+        {"type": "context_entity_field", "field": "patients.date_of_birth"},
+        {"type": "context_entity_field", "field": _PATIENT_FIELD["date_of_birth"]},
+        id="context_entity_field",
+    ),
+    pytest.param(
+        {
+            "type": "related_object_field",
+            "relationship_field": "patients.encounters",
+            "field": "encounters.name",
+        },
+        {
+            "type": "related_object_field",
+            "relationship_field": _PATIENT_FIELD["encounters"],
+            "field": _ENCOUNTER_NAME,
+        },
+        id="related_object_field",
+    ),
+    pytest.param(
+        {
+            "type": "automation_entity_variable_field",
+            "variable": "rec",
+            "field": "patients.name",
+        },
+        {
+            "type": "automation_entity_variable_field",
+            "variable": "rec",
+            "field": _PATIENT_FIELD["name"],
+        },
+        id="automation_entity_variable_field",
+    ),
+    pytest.param(
+        {"type": "specific_value", "value": "hi", "value_datatype": "string"},
+        {"type": "specific_value", "value": "hi", "value_datatype": "string"},
+        id="specific_value",
+    ),
+    pytest.param({"type": "blank"}, {"type": "blank"}, id="blank"),
+]
+
+
+@pytest.mark.parametrize(("source", "sent"), _SOURCES)
+def test_return_values_sends_each_source_type(patch_live_lookups, source, sent):
+    payload = _build(_call_spec("return_values", {"assignments": [_to_out(source)]}))
+    assert payload["steps"][-1]["action_return_values"] == {
+        "assignments": [
+            {
+                "source": sent,
+                "destination": {"type": "automation_variable", "variable": "out"},
+                "is_required": False,
+            }
+        ]
+    }
+
+
+def test_return_values_sends_after_return_only_when_set(patch_live_lookups):
+    block = {"after_return": "stop", "assignments": [_to_out({"type": "blank"})]}
+    sent = _build(_call_spec("return_values", block))["steps"][-1]
+    assert sent["action_return_values"]["after_return"] == "stop"
+    assert sent["prefix"] == "action"
+
+
+@pytest.mark.parametrize("given", ["notify_continue", "silent_continue"])
+def test_return_values_only_pauses_on_failure(patch_live_lookups, given):
+    """Kizen 400s any other `action_on_failure` on a return_values step."""
+    from kizen_builder.translate import live_to_payload
+
+    spec = _call_spec("return_values", {"assignments": [_to_out({"type": "blank"})]})
+    spec["steps"][-1]["action_on_failure"] = given
+    assert _build(spec)["steps"][-1]["action_on_failure"] == "notify_pause"
+
+    live = load_fixture("automations/return_values.raw.json")
+    for step in live["steps"]:
+        step["action_on_failure"] = given
+    sent = live_to_payload(live)["steps"]
+    assert {s["action_on_failure"] for s in sent if s["type"] == "return_values"} == {
+        "notify_pause"
+    }
+
+
+def _call_block(**block) -> dict:
+    return {"target_automation": "record_test", **block}
+
+
+@pytest.mark.parametrize(("source", "sent"), _SOURCES)
+def test_call_automation_sends_each_override_source_type(
+    patch_live_lookups, source, sent
+):
+    override = {
+        "source": source,
+        "destination": {"type": "automation_variable", "variable": "callee_var"},
+    }
+    block = _call_block(
+        target_record_source={"type": "context_entity"},
+        variable_overrides=[override],
+    )
+    assert _build(_call_spec("call_automation", block))["steps"][-1][
+        "action_call_automation"
+    ] == {
+        "target_automation_id": _RECORD_TEST,
+        "target_record_source": {"type": "context_entity"},
+        "variable_overrides": [{**override, "source": sent}],
+        "return_value_assignments": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("destination", "sent"),
+    [p for p in _SOURCES if p.id not in ("specific_value", "blank")],
+)
+def test_call_automation_sends_each_capture_destination_type(
+    patch_live_lookups, destination, sent
+):
+    capture = {
+        "source": {"type": "automation_variable", "variable": "callee_out"},
+        "destination": destination,
+        "is_required": True,
+    }
+    block = _call_block(return_value_assignments=[capture])
+    assert _build(_call_spec("call_automation", block))["steps"][-1][
+        "action_call_automation"
+    ]["return_value_assignments"] == [
+        {**capture, "destination": sent, "value_resolution": "overwrite"}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "sent"),
+    [
+        ({"type": "context_entity"}, {"type": "context_entity"}),
+        (
+            {"type": "automation_variable", "variable": "rec"},
+            {"type": "automation_variable", "variable": "rec"},
+        ),
+        (
+            {"type": "context_entity_field", "field": "patients.encounters"},
+            {"type": "context_entity_field", "field": _PATIENT_FIELD["encounters"]},
+        ),
+    ],
+)
+def test_call_automation_sends_each_record_source(patch_live_lookups, source, sent):
+    block = _call_block(target_record_source=source)
+    built = _build(_call_spec("call_automation", block))["steps"][-1]
+    assert built["action_call_automation"]["target_record_source"] == sent
+
+
+@pytest.mark.parametrize(
+    "target", ["record_test", _RECORD_TEST, {"id": _RECORD_TEST, "name": "x"}]
+)
+def test_call_automation_target_is_sent_as_its_uuid(patch_live_lookups, target):
+    block = {"target_automation": target}
+    built = _build(_call_spec("call_automation", block))["steps"][-1]
+    assert built["action_call_automation"] == {
+        "target_automation_id": _RECORD_TEST,
+        "variable_overrides": [],
+        "return_value_assignments": [],
+    }
+
+
+def test_call_automation_refuses_an_unknown_target(patch_live_lookups):
+    with pytest.raises(
+        PlanError, match="call_automation references unknown automation 'nope'"
+    ):
+        _build(_call_spec("call_automation", {"target_automation": "nope"}))
+
+
+@pytest.mark.parametrize(
+    ("step_type", "block"),
+    [
+        (
+            "return_values",
+            {
+                "assignments": [
+                    {**_to_out({"type": "blank"}), "value_resolution": "overwrite"}
+                ]
+            },
+        ),
+        (
+            "call_automation",
+            _call_block(
+                variable_overrides=[
+                    {
+                        "source": {"type": "blank"},
+                        "destination": {"type": "automation_variable", "variable": "x"},
+                        "value_resolution": "overwrite",
+                    }
+                ]
+            ),
+        ),
+    ],
+    ids=["return_values", "variable_override"],
+)
+def test_value_resolution_where_kizen_refuses_it_fails_validation(step_type, block):
+    with pytest.raises(ValueError, match="takes no value_resolution"):
+        AutomationDef.model_validate(_call_spec(step_type, block))
+
+
+@pytest.mark.parametrize(
+    ("assigned", "message"),
+    [
+        ([], "missing: out"),
+        (["out", "msg"], "not return variables: msg"),
+        (["out", "out"], "more than once: out"),
+    ],
+)
+def test_return_values_must_assign_each_return_variable_once(
+    patch_live_lookups, assigned, message
+):
+    from kizen_builder.tools.automations import build_wire_step
+
+    block = {
+        "assignments": [
+            {
+                "source": {"type": "blank"},
+                "destination": {"type": "automation_variable", "variable": name},
+            }
+            for name in assigned
+        ]
+    }
+    spec = _call_spec("return_values", block)
+    expected = (
+        f"return_values step 's' must give each return variable one value; {message}"
+    )
+    with pytest.raises(PlanError) as e:
+        _build(spec)
+    assert str(e.value) == expected
+    valid = _call_spec("return_values", {"assignments": [_to_out({"type": "blank"})]})
+    payload = {**_LIVE_PAYLOAD, "steps": _build(valid)["steps"][:3]}
+    with pytest.raises(PlanError, match=re.escape(message)):
+        build_wire_step(
+            {"step_type": "return_values", "action_return_values": block},
+            payload,
+            "patients",
+        )
+
+
+@pytest.fixture
+def return_values_live(patch_live_lookups, monkeypatch):
+    """The UI-built Return Values capture as the live automation: two return
+    variables, a `continue` step and a `stop` one, `repeated_return_behavior:
+    fail`."""
+    import kizen_builder.tools.planners.automations as ma
+
+    raw = load_fixture("automations/return_values.raw.json")
+    raw["custom_object"].update(id=_PATIENTS["id"], name="patients")
+    listing = [*ma.list_automations(), {"id": raw["id"], "api_name": raw["api_name"]}]
+    monkeypatch.setattr(ma, "list_automations", lambda: listing)
+    monkeypatch.setattr(ma, "get_automation", lambda api_name: {"raw": raw})
+    return raw
+
+
+@pytest.fixture
+def call_automation_live(patch_live_lookups, monkeypatch):
+    """The UI-built Call Agentic Workflow capture as the live automation, its
+    target listed inactive."""
+    import kizen_builder.tools.planners.automations as ma
+
+    raw = load_fixture("automations/call_automation.raw.json")
+    raw["custom_object"].update(id=_PATIENTS["id"], name="patients")
+    target = raw["steps"][-1]["action_call_automation"]["target_automation"]
+    listing = [
+        *ma.list_automations(),
+        {"id": raw["id"], "api_name": raw["api_name"], "active": False},
+        {"id": target["id"], "api_name": "return_values", "active": False},
+    ]
+    monkeypatch.setattr(ma, "list_automations", lambda: listing)
+    monkeypatch.setattr(ma, "get_automation", lambda api_name: {"raw": raw})
+    return raw
+
+
+def _patients_capture_spec(raw: dict) -> dict:
+    spec = _capture_spec(raw)
+    spec["target_object"] = "patients"
+    return spec
+
+
+_INACTIVE_CALL_MESSAGE = (
+    "step 's02_call_automation': call_automation target 'return_values' is "
+    'inactive. Each run will pause with "Called agentic workflow is deleted or '
+    'inactive" until you run kizen automations activate return_values.'
+)
+
+
+def test_diff_of_the_unchanged_return_values_capture_is_empty(return_values_live):
+    assert diff_automation(_patients_capture_spec(return_values_live))["diff"] == []
+
+
+def test_diff_of_the_unchanged_call_automation_capture_is_empty(call_automation_live):
+    result = diff_automation(_patients_capture_spec(call_automation_live))
+    assert result["diff"] == []
+    assert result["warnings"] == [_INACTIVE_CALL_MESSAGE]
+
+
+def test_update_warns_about_an_inactive_call_target(call_automation_live):
+    (op,) = plan_update_automation(
+        _patients_capture_spec(call_automation_live)
+    ).operations
+    assert _INACTIVE_CALL_MESSAGE in op.preview["warnings"]
+
+
+def test_create_warns_about_an_inactive_call_target(patch_live_lookups):
+    block = {"target_automation": "daily_trigger"}
+    (op,) = plan_create_automation(_call_spec("call_automation", block)).operations
+    assert (
+        op.payload["steps"][-1]["action_call_automation"]["target_automation_id"]
+        == _DAILY_TRIGGER
+    )
+    assert op.preview["warnings"] == [
+        "step 's': call_automation target 'daily_trigger' is inactive. Each run "
+        'will pause with "Called agentic workflow is deleted or inactive" until '
+        "you run kizen automations activate daily_trigger."
+    ]
+
+
+def test_update_keeps_the_live_after_return_and_return_variables(
+    return_values_live,
+):
+    """A PUT that leaves out `after_return` resets it to continue, and one that
+    leaves out `is_return_variable` resets the variable to false (confirmed
+    live 2026-12-08 and 2026-11-25)."""
+    spec = _patients_capture_spec(return_values_live)
+    for step in spec["steps"]:
+        step.get("action_return_values", {}).pop("after_return", None)
+        variable = step.get("action_initialize_variable", {}).get("variable", {})
+        variable.pop("is_return_variable", None)
+    (op,) = plan_update_automation(spec).operations
+    sent = op.payload["steps"]
+    assert [
+        s["action_return_values"]["after_return"]
+        for s in sent
+        if s["type"] == "return_values"
+    ] == ["continue", "stop"]
+    assert {
+        s["action_initialize_variable"]["variable"]["name"]
+        for s in sent
+        if s["type"] == "initialize_variable"
+        and s["action_initialize_variable"]["variable"].get("is_return_variable")
+    } == {"out_msg", "out_date"}
+    assert op.payload["repeated_return_behavior"] == "fail"
+
+
+def test_update_sends_a_repeated_return_behavior_the_spec_sets(return_values_live):
+    spec = _patients_capture_spec(return_values_live)
+    spec["repeated_return_behavior"] = "skip"
+    (op,) = plan_update_automation(spec).operations
+    assert op.payload["repeated_return_behavior"] == "skip"
+
+
+def test_live_payload_carries_repeated_return_behavior():
+    """`roundtrip` and the `steps` verbs PUT this payload, and Kizen 400s one
+    without the key once a Return Values step exists (confirmed live
+    2026-12-08)."""
+    from kizen_builder.translate import live_to_payload
+
+    raw = load_fixture("automations/return_values.raw.json")
+    payload = live_to_payload(raw)
+    assert payload["repeated_return_behavior"] == "fail"
+    assert "is_callable" not in payload
+
+
+@pytest.mark.parametrize(
+    ("top", "sent"),
+    [({}, "skip"), ({"repeated_return_behavior": "fail"}, "fail")],
+)
+def test_create_sends_repeated_return_behavior_with_a_return_values_step(
+    patch_live_lookups, top, sent
+):
+    spec = _call_spec(
+        "return_values", {"assignments": [_to_out({"type": "blank"})]}, **top
+    )
+    (op,) = plan_create_automation(spec).operations
+    assert op.payload["repeated_return_behavior"] == sent
+    shown = "repeated_return_behavior: 'skip' (there is a return_values step)"
+    assert (shown in op.preview.get("defaults", [])) == (not top)
+
+
+def test_create_without_a_return_values_step_leaves_repeated_return_behavior_out(
+    patch_live_lookups,
+):
+    (op,) = plan_create_automation(
+        _call_spec("call_automation", {"target_automation": "record_test"})
+    ).operations
+    assert "repeated_return_behavior" not in op.payload
+
+
+def test_read_back_verbs_warn_about_an_inactive_call_target():
+    """`show`, `roundtrip`, `activate` and the `steps` verbs all warn: Kizen
+    saves the step, and each run pauses."""
+    import respx
+
+    from kizen_builder.tools import automations as auto_tools
+    from tests.conftest import AUTOMATIONS_URL
+
+    raw = load_fixture("automations/call_automation.raw.json")
+    target = raw["steps"][-1]["action_call_automation"]["target_automation"]
+    rows = [
+        {"id": raw["id"], "api_name": raw["api_name"], "active": True},
+        {"id": target["id"], "api_name": "return_values", "active": False},
+    ]
+    with respx.mock() as router:
+        router.get(AUTOMATIONS_URL).respond(json={"results": rows, "next": None})
+        router.get(f"{AUTOMATIONS_URL}/{raw['id']}").respond(json=raw)
+        results = [
+            auto_tools.show_automation(raw["api_name"]),
+            auto_tools.roundtrip_automation(raw["api_name"]),
+            auto_tools.set_active(raw["api_name"], True),
+            auto_tools.patch_steps(raw["api_name"], lambda payload, before: {}),
+        ]
+    for result in results:
+        assert result["warnings"] == [_INACTIVE_CALL_MESSAGE]
+
+
+def test_known_choices_reach_into_a_list_item():
+    from kizen_builder.tools.planners.automations import known_choices_addendum
+
+    raw = {
+        "s": {
+            "action_call_automation": {
+                "return_value_assignments": [
+                    {},
+                    {"value_resolution": ['"keep" is not a valid choice.']},
+                ]
+            }
+        }
+    }
+    assert known_choices_addendum(raw) == (
+        "Known valid values for call_automation.return_value_assignments[]."
+        "value_resolution: overwrite, overwrite_except_null, update_if_blank, "
+        "add_only (source: GET /api/docs/schema, 2026-12-08)."
+    )

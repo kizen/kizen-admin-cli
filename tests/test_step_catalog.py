@@ -484,6 +484,7 @@ _MOVED_NOTES = [
     ("schedule_activity", "context_record"),
     ("assign_team_member", "writes only this record's `owner`"),
     ("code_step", "secret"),
+    ("exit_loop", "Exit <array> Loop"),
 ]
 
 

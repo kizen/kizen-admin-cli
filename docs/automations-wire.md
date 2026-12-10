@@ -71,6 +71,17 @@ Why a translator is mandatory rather than nice-to-have:
   sent `is_model_deprecated` is ignored (confirmed live 2026-12-08). A whole
   non-empty `step_*`/`action_*` block the CLI doesn't read for that step's
   type stops the same verbs, forwarding types included.
+- **Throttle and concurrency are top-level keys, read and written alike.**
+  `trigger_throttle_seconds` is a float, 0–172800; `-1`, `172801` and `null`
+  400. `concurrency_limit` is `no_limit` or `only_one_active_per_record`
+  (`null` 400s); `concurrent_execution_behavior` is `cancel`, `queue` or null.
+  A POST that leaves all three out stores `0.5`, `no_limit`, `null`. A PUT
+  that leaves them out keeps the live values. `only_one_active_per_record`
+  with the behaviour left out or `null` 400s *"This field is required when
+  concurrency_limit is only_one_active_per_record."*, on POST and PUT; under
+  `no_limit` a sent behaviour is stored `null`. A bad value 400s *"\"bogus\"
+  is not a valid choice."* The UI saves them with a PATCH, which needs
+  `last_revision` like any other. Confirmed live 2026-12-08.
 
 Also: **automation updates need PUT, not PATCH.** PATCH refuses step/trigger
 changes, and PUT requires the current `revision` as `last_revision`.
@@ -111,7 +122,7 @@ value on either side still shows. Confirmed live 2026-10-27:
 | `deduplicate_array` on `initialize_variable`/`update_variable` | `false` |
 | `array_separator` on a static source whose `value` is a list | `'comma'` |
 | `value_html` on an `initialize_variable` or `update_variable` source | `''` |
-| `description` on a step or trigger | the live description, for a step or trigger whose `id` matches. For one the spec adds, a fixed text per type: `Initialize Variable`, `Update Variable`, `Action: Search Records`, `Action: Find Single Record`, `Action: Schedule Activity`, `Loop`, `Next/Finish`, `Exit Loop`, `Condition`, `Branch`, `Merge Branches`, `Delay`, `Stop Execution`, and `Manual` for the manual trigger. Other types compare as sent |
+| `description` on a step or trigger | the live description, for a step or trigger whose `id` matches. For one the spec adds, a fixed text per type: `Initialize Variable`, `Update Variable`, `Action: Search Records`, `Action: Find Single Record`, `Action: Schedule Activity`, `Action: Call Automation`, `Action: Return Values`, `Loop`, `Next/Finish`, `Exit Loop`, `Condition`, `Branch`, `Merge Branches`, `Delay`, `Stop Execution`, and `Manual` for the manual trigger. Other types compare as sent |
 
 ## Read→write transforms
 
@@ -169,7 +180,9 @@ inconsistent:
   that only *read* a declared variable may sit inside a branch.
   `validate_payload` checks the orders.
 - Condition steps need `action_on_failure: notify_pause`; the default
-  `notify_continue` is a 400. `_build_step_payload` swaps it.
+  `notify_continue` is a 400. A `return_values` step takes only
+  `notify_pause` ("action on failure silent_continue not supported for
+  return_values", confirmed live 2026-12-08). `_action_on_failure` swaps both.
 - **A branch group initiator (`is_branch_group_initiator: true`) has exactly
   one `merge_branches` child, and every `merge_branches` step's parent is an
   initiator** (400). A skipped condition or goal needs `continue_with_branch`
@@ -211,6 +224,8 @@ strips volatile keys. Some survive it — `http_request` round-trips clean. A
 | `business_plugin_app_id` | a bare UUID string — **do not** wrap in `{id: …}` |
 | `change_field_value` (choice/status) | `specific_field_value` is the bare option UUID string, or a list of them for checkboxes; a spec label resolves to it |
 | `start_automation` | `automation_ids`, `relationship_field_ids`. Each `relationship_field_ids` entry accepts an `"object.field"` ref (or a bare name on `target_object`), as with `archive_record`. Every target must be active, or Kizen 400s "Automation not found" for any record source; the CLI refuses it at plan time (`inactive_start_targets`) |
+| `call_automation` | `target_automation_id`, a bare UUID (an api_name or a read's `target_automation` dict 400s); the spec's `target_automation` resolves to it. `target_record_source`, each override's `source`/`destination` and each capture's `source`/`destination` are value sources — see [call_automation](#call_automation) |
+| `return_values` | `assignments[]`, each `{source, destination, is_required}` with value sources; `after_return` — see [return_values](#return_values) |
 | `archive_record` | `relationship_field_ids` (the spec's `relationship_fields`, `"object.field"` refs, resolve to it), `automation_variable_name`. `record_source` is `this_record`, `related_object_field` or `automation_variable`; `this_record` stores relationship fields sent beside it (confirmed live 2026-11-17) |
 | `send_related_contact_email` / `_text` | `send_to_contact_field` (bare UUID; a ref resolves, and a missing one is a plan-time error naming the Contacts relationship fields), `email` / `text` as `{"id": uuid}` |
 | variable sources (`initialize_variable`, `update_variable`, extraction `input_value_source`) | `field` (bare UUID); the CLI sends a `field_ref` or `field_id` as `field`. A source with `field_id` and no `field` is a 400, "field is required" (confirmed live 2026-11-17). A `record_variable_field` source takes `variable` (the name) and `field` on that variable's object (confirmed live 2026-11-25) |
@@ -390,6 +405,50 @@ an explicit null. They matter only on a record the step unarchives: left at
 keeps them; one that leaves out `new_entity_fields` keeps the list, and `[]`
 clears it. The CLI always sends the list, so a spec without it clears it.
 
+### `call_automation`
+
+Confirmed live 2026-12-08. **Write:** `{target_automation_id, target_record_source?,
+variable_overrides: [{source, destination}], return_value_assignments:
+[{source, destination, is_required, value_resolution}]}`. Every source and
+destination is a value source in `find_single_record`'s `destination` shape:
+bare field UUIDs, the variable by name. `target_record_source` is
+`context_entity`, `automation_variable` or `context_entity_field` (a
+relationship field) and must resolve to one record of the target's object.
+It's required for a record-based target ("Is required when calling a
+record-based agentic workflow.") and must be absent for a global one ("Must
+be empty when calling a global agentic workflow."). An override source is
+any of the six `return_values` source types; its destination must be a
+variable of the callee ("'nope' is not a variable of the called agentic
+workflow."), and `value_resolution` on an override is a 400. A capture's
+source must be a callee return variable; its destination is any of the four
+value-source destination types; `value_resolution` is required, and
+`add_only` needs an array or a multi-value field. An undeclared capture
+variable 400s ("Variable with name 'nope' does not exist."). Kizen saves a
+step whose target is inactive, and each run then pauses ("Called agentic
+workflow is deleted or inactive"), so the CLI warns
+(`inactive_start_targets`). **Read:** `target_automation {id, name, active,
+deleted}`, sources and destinations expanded as `find_single_record`'s.
+
+### `return_values`
+
+Confirmed live 2026-12-08. **Write:** `{after_return?: continue|stop,
+assignments: [{source, destination: {type: automation_variable, variable:
+<name>}, is_required}]}`. Sources: `automation_variable`,
+`context_entity_field`, `related_object_field`,
+`automation_entity_variable_field`, `specific_value`, `blank`. Each step must
+assign every return variable exactly once ("Must define exactly one value for
+every return variable."); the CLI names the missing and extra ones at plan
+time. A non-return destination is a 400 ("Must be a return variable of this
+agentic workflow."), a field destination too ("is not supported"), and so is
+`value_resolution` ("Is not supported for this step."). A PUT that leaves out
+`after_return` resets it to `continue`. **Read:** expanded as
+`find_single_record`'s, with `value_resolution: null`.
+
+Once any Return Values step exists, the automation's `repeated_return_behavior`
+(`skip`|`fail`) is required on POST and PUT ("This field is required when the
+workflow has a Return Values step."). `is_callable` is derived: true while a
+Return Values step exists, and a sent value is ignored.
+
 ### `schedule_activity.association_configs`
 
 Per-object record linkage, for activity types associated with more than one
@@ -459,7 +518,13 @@ null}` when a UUID was passed as the identifier instead of the api_name.
 GET /api/automation2/automation-execution?automation_id=<uuid>&record_id=<uuid>&size=25
 GET /api/automation2/automation-execution/<execution-id>
 GET /api/automation2/automation-execution/<execution-id>/history
+GET /api/automation2/automation-execution/<execution-id>/return-values
 ```
+
+- `/return-values` gives `{status, error, return_values: {<name>: {data_type,
+  data_subtype, is_array, raw_value, display_value}} | null}` for any run. A
+  run of an automation with no return variables reads `null` (confirmed live
+  2026-12-08). `start --wait` reads it once the run ends.
 
 - The list is cursor-paginated: the response is `{count, links: {previous,
   next}, prev_cursor, next_cursor, results}`, and `cursor=<next_cursor>`
@@ -528,7 +593,7 @@ rule.
 | Rule | Where | Confirmed live |
 |---|---|---|
 | Branching is `parent_key` + `parent_branch`; `yes_step_ids`/`no_step_ids` 500 | `AutomationStepDef` (`extra="forbid"`), `_step_condition` | — |
-| A condition's `action_on_failure` is `notify_pause`; `notify_continue` 400s | `_build_step_payload` | — |
+| A condition's `action_on_failure` is `notify_pause`; `notify_continue` 400s. A `return_values` step's is always `notify_pause` | `_action_on_failure` | 2026-12-08 |
 | A new variable's `initialize_variable` sits on the unbranched root chain; nested under a branch is a bare 400, found by bisection | `validate_payload` | — |
 | `variable.data_type` is one of ten; an unknown one is a bare 500 | `AutomationVariableConfig` | 2026-10-14 |
 | Only `string`, `uuid` and `entity` variables can be arrays | `AutomationVariableConfig` | 2026-10-27 |
@@ -543,7 +608,7 @@ rule.
 | A condition needs at least one rule (empty `query`, a group with no `filters`, `in_group` with no `group_ids`); the UI shows an error on an empty one | `_condition_rules_problem` | reported 2026-09-29 |
 | A filter value can't hold a `{{ … }}` merge field; Kizen stores it as text and matches nothing | `_refuse_merge_fields` | 2026-11-02 |
 | A `{{ … }}` token naming the trigger record in another step's form is refused (a warning when the live step already carries it) | `merge_fields.TEXT_SITES`, `check_step`, `merge_fields_against_live` | 2026-11-25 |
-| The plan warns about each compiled rule without a `view_model` | `_unlaid_rule_warnings` | — |
+| Kizen writes a filter rule's `view_model` when none is sent, so the CLI sends none; `update` keeps an unchanged rule's live one | `_keep_rule_descriptions_and_layouts` | 2026-12-08 |
 | Webhook `headers` only with `http_header`, `secret` only with `basic_auth` (Kizen drops them silently); retired `auth_header_name`/`auth_header_value` refused | `TriggerWebhookConfig._validate_auth` | 2026-10-27 |
 | Webhook header names are 2-100 characters | `WebhookAuthHeader` | 2026-10-27 |
 | Each webhook header's `html_value` is filled the way the UI does, and re-rendered on create/update when stale | `_webhook_auth` | 2026-10-27 |
@@ -567,6 +632,10 @@ rule.
 | Each step text's HTML side (`html_prompt`, `value_html`, `html_content`, `new_entity_name_html`, a `schedule_activity` `note`) is rendered from the plain text when left out or stale | `merge_fields.render_html`, `_text_html`, `_render_text_html` | 2026-11-25 |
 | `mcp_server` and `run_tools_as` are set together or not at all | `_llm_tools_pairing_problem` | 2026-10-27 |
 | A `start_automation` target must be active | `inactive_start_targets`, `_built_block_problem` | 2026-10-30 |
+| A `call_automation` target that is inactive is a warning on `create`, `update`, `steps add\|edit`, `activate`, `diff` and `show`, not a refusal: Kizen saves the step, and each run pauses | `inactive_start_targets` | 2026-12-08 |
+| A `return_values` step from a spec or `steps add\|edit` assigns each declared return variable exactly once, and nothing else; the message names the missing and extra variables | `_return_values_problem`, `_built_block_problem` | 2026-12-08 |
+| `create` sends `repeated_return_behavior: skip`, the UI's default, for a spec with a `return_values` step that leaves it out; `is_callable` is never sent | `plan_create_automation` | 2026-12-08 |
+| A `call_automation` capture with no `value_resolution` gets `overwrite` | `_step_call_automation` | 2026-12-08 |
 | A `create_related_entity` can't create a Contact | `_contact_creation_problem` | 2026-10-30 |
 | A `create_related_entity`'s `new_entity_fields` can't set `name`, `owner` or `stage` | `_new_entity_fields_problem` | 2026-12-08 |
 | An `association_configs` entry with no object is refused (a null `custom_object_id` 400s "This field may not be null.") | `_normalize_association_config` | 2026-10-14 |
@@ -582,7 +651,7 @@ rule.
 | An `exit_loop` sits in a loop body and targets a loop around it; `loop_to_exit` goes out as the loop's key, a matched step's read-back id is turned back into the key, and an update whose target loop has no spec step by `id` is refused; steps hung under one warn | `exit_loop_problems`, `resolve_exit_loop_targets`, `exit_loop_dead_end_warnings` | 2026-11-11 |
 | `diff` ignores `is_array_item_variable` and `source_array_variable`, which the server adds to an item variable, and reads a null key in a variable definition as absent | `_DERIVED_VARIABLE_KEYS` | 2026-10-27 |
 | `show`, `diff` and `roundtrip` warn, not refuse, about an inactive `start_automation` target, because Kizen also refuses a PUT of an automation whose target was deactivated later. `activate` warns too: its PATCH is accepted, so the automation goes live with the target still off | `inactive_start_targets`, `_inactive_start_targets_in_raw` | 2026-10-30, 2026-12-08 |
-| What an update keeps: `active`, `folder`, `skip_non_working_days` (a PUT without it turns a live `true` off), webhook auth; on a step whose `id` matches, `description`, `user_description`, `should_skip_execution`, `continue_with_branch` (with a kept skip), `action_on_failure`, `error_notification_severity_level`; on a trigger, `description`, `user_description`, `should_skip_execution`; per type, `schedule_activity` `target_variable`/`variable_field_resolution`, LLM `merge_field_validation`/`is_advanced` (a condition's `llm_decision.merge_field_validation`), `call_llm`'s MCP pair, `max_sequential_turns`, `tool_failure_policy`, a stop's `action`/`notify`, `update_variable`'s `value_resolution`, an `exit_loop`'s target, `create_related_entity`'s resolutions (context field, variable, owner, stage) and its existing/archived-record actions, and a `field_updated` trigger's match modes, a goal's `activity_logged` `scheduled_activity_variable` (goal triggers pair by `id`, else by a kind unique in the goal) | `_KEPT_STEP_KEYS`, `_KEPT_TRIGGER_KEYS`, `_KEPT_BLOCK_KEYS`, `_carry_omitted_step_keys`, `_kept_trigger_settings`, `_carry_webhook_auth` | 2026-10-30 |
+| What an update keeps: `active`, `folder`, `skip_non_working_days` (a PUT without it turns a live `true` off), `repeated_return_behavior`, `trigger_throttle_seconds`, `concurrency_limit` and `concurrent_execution_behavior` (non-null live values, through `_merge_server_state`, which also feeds `diff`'s live side; a spec's `no_limit` drops the carried behaviour), webhook auth; on a step whose `id` matches, `description`, `user_description`, `should_skip_execution`, `continue_with_branch` (with a kept skip), `action_on_failure`, `error_notification_severity_level`; on a trigger, `description`, `user_description`, `should_skip_execution`; per type, `schedule_activity` `target_variable`/`variable_field_resolution`, LLM `merge_field_validation`/`is_advanced` (a condition's `llm_decision.merge_field_validation`), `call_llm`'s MCP pair, `max_sequential_turns`, `tool_failure_policy`, a stop's `action`/`notify`, `update_variable`'s `value_resolution`, an `exit_loop`'s target, `create_related_entity`'s resolutions (context field, variable, owner, stage) and its existing/archived-record actions, a `return_values` step's `after_return`, and a `field_updated` trigger's match modes, a goal's `activity_logged` `scheduled_activity_variable` (goal triggers pair by `id`, else by a kind unique in the goal) | `_KEPT_STEP_KEYS`, `_KEPT_TRIGGER_KEYS`, `_KEPT_BLOCK_KEYS`, `_carry_omitted_step_keys`, `_kept_trigger_settings`, `_carry_webhook_auth`, `_merge_server_state`, `_update_payload` | 2026-10-30, 2026-12-08 |
 | A step or trigger without `id` gets a fresh one, orphaning its run history | `_carry_omitted_step_keys` (kept only by `id`) | 2026-08-10 |
 
 ## Facts the author guide no longer states
@@ -630,3 +699,7 @@ needs them. Each keeps its date here.
   in a `kzn-merge-field` span; a bare token is inert text. A token the spec
   already wrapped is sent as written. The span's attributes are in `kizen
   docs show email-templates` (confirmed live 2026-08-26).
+- **Where-used endpoint.** `automations where-used` reads `GET
+  /api/references/automations/{id}`, whose path takes the UUID or the
+  api_name; an unknown one gets a JSON 404, *"No Automation matches the given
+  query."* (confirmed live 2026-11-11).

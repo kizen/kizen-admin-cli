@@ -16,6 +16,7 @@ from kizen_builder.cli._run_render import (
     history_duration,
     print_wait_outcome,
     render_execution_logs,
+    status_note,
     wait_exit_code,
 )
 from kizen_builder.cli._shared import (
@@ -137,6 +138,8 @@ def runs_view(
             val = summary.get(key)
             t.add_row(key, str(val) if val is not None else "[dim]—[/dim]")
         console.print(t)
+        if note := status_note(summary.get("status")):
+            console.print(f"[dim]{note}[/dim]")
         paused_on_step = summary.get("paused_on_step")
         if paused_on_step:
             console.print(

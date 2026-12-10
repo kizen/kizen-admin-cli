@@ -114,9 +114,8 @@ _UUID_OR_READ = "a UUID, or the {id, ...} a read gives"
 
 
 class ValueSourceRefs(BaseModel):
-    """The references a value source carries beside its `type`: a
-    find_single_record `destination`, or a `new_entity_fields` item's
-    `value_source`."""
+    """The references a value source carries beside its `type`. Each use
+    narrows `type` to the kinds it takes."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -128,7 +127,7 @@ class ValueSourceRefs(BaseModel):
     field: str | dict[str, Any] | None = Field(
         default=None,
         description=(
-            "The field written, as 'object.field' or a UUID: on the record, the "
+            "The field, as 'object.field' or a UUID: on the record, the "
             "related record, or the variable's record."
         ),
     )
@@ -448,7 +447,9 @@ class ActionSearchRecordsConfig(BaseModel):
 
 
 class FindSingleRecordDestination(ValueSourceRefs):
-    """Where a find_single_record step writes the record it found."""
+    """Where a value is written: a variable, or a field on this record, a
+    related record or a record variable's record. A find_single_record step
+    writes the record it found."""
 
     type: Literal[
         "automation_variable",

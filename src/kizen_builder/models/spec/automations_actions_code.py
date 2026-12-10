@@ -64,13 +64,16 @@ class ActionPluginCodeStepConfig(BaseModel):
     plugin_app_api_name: str = Field(
         min_length=1,
         description=(
-            "The installed plugin's api_name, as `business-plugin-apps` lists "
-            "it. A preview install is `<api_name>_preview_<branch>`."
+            "The installed plugin's api_name, as `kizen business-apps list` "
+            "prints it. A preview install is `<api_name>_preview_<branch>`."
         ),
     )
     action_step_api_name: str = Field(
         min_length=1,
-        description="The step's `action_step_api_name` in the plugin's manifest.",
+        description=(
+            "The step's `action_step_api_name` in the plugin's manifest; "
+            "`kizen business-apps steps <api_name>` lists them."
+        ),
     )
     notify_plugin_developer_on_failure: bool = False
     preview_user_id: str | None = Field(

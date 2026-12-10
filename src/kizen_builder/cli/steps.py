@@ -119,7 +119,7 @@ def _run_step_patch(
         except ValidationError as e:
             exit_spec_errors(e)
         if warnings:
-            result["warnings"] = warnings
+            result["warnings"] = [*result.get("warnings", []), *warnings]
         return result
 
     preview = patch(execute=False)
@@ -137,8 +137,6 @@ def _run_step_patch(
             emoji=False,
             soft_wrap=True,
         )
-        for w in preview.get("warnings", []):
-            err_console.print(f"[yellow]warning:[/yellow] {escape(w)}", emoji=False)
         if preview["validation_problems"]:
             console.print("[red]step graph INVALID — refusing to apply:[/red]")
             for p in preview["validation_problems"]:
@@ -254,7 +252,7 @@ def steps_edit(
             live_step=step,
         )
         normalized = auto_tools.normalize_step_patch(
-            dict(patch), key, step["type"], payload, target_object
+            dict(patch), key, step["type"], payload, target_object, warnings
         )
         cfg = _block_field_for(step["type"])
         defaults = step_planned_defaults(
@@ -330,7 +328,7 @@ def steps_add(
                 payload, loop, closer, item, parent_key, branch, adopt
             )
         else:
-            wire = auto_tools.build_wire_step(spec, payload, target_object)
+            wire = auto_tools.build_wire_step(spec, payload, target_object, warnings)
             step_type = spec["step_type"]
             cfg = _block_field_for(step_type)
             defaults = step_planned_defaults(

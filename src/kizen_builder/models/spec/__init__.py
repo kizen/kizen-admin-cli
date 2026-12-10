@@ -89,6 +89,8 @@ from kizen_builder.models.spec.automations_actions_control import (
     ActionArchiveRecordConfig,
     ActionModifyAutomationConfig,
     ActionStartAutomationConfig,
+    ActionCallAutomationConfig,
+    ActionReturnValuesConfig,
 )
 from kizen_builder.models.spec.automations_actions_messaging import (
     ActionSendEmailConfig,
@@ -317,6 +319,8 @@ __all__ = [
     "ValueSourceRefs",
     "FindSingleRecordDestination",
     "ActionStartAutomationConfig",
+    "ActionCallAutomationConfig",
+    "ActionReturnValuesConfig",
     "ActionModifyAutomationConfig",
     "ActionModifyRelatedEntitiesConfig",
     "FieldChangeConfig",
