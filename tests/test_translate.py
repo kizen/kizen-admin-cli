@@ -483,6 +483,9 @@ class _RefContext:
     def llm_plugin_app_id(self, model_name: str) -> str:
         return "145fa07b-ffe0-49cb-89af-8f126a0a2f13"
 
+    def llm_models(self) -> list:
+        return []
+
 
 def test_source_dotted_refs_resolve_to_bare_uuids() -> None:
     from kizen_builder.tools.planners.automations import _build_step_payload
@@ -750,11 +753,11 @@ def test_refused_read_sends_no_put(env_config) -> None:
             return_value=httpx.Response(200, json={})
         )
         with pytest.raises(PlanError, match="new_setting"):
-            auto_tools.set_active(raw["api_name"], True, execute=True)
+            auto_tools.roundtrip_automation(raw["api_name"], execute=True)
     assert not put.called
 
 
-@pytest.mark.parametrize("verb", ["activate", "show"])
+@pytest.mark.parametrize("verb", ["roundtrip", "show"])
 def test_refused_read_is_a_cli_error(monkeypatch, verb: str) -> None:
     from typer.testing import CliRunner
 
@@ -770,7 +773,7 @@ def test_refused_read_is_a_cli_error(monkeypatch, verb: str) -> None:
         lambda c: [{"api_name": raw["api_name"], "id": raw["id"]}],
     )
     monkeypatch.setattr(auto_api, "get_automation", lambda c, i: raw)
-    args = ["automations", verb, raw["api_name"], *(["--yes"] * (verb == "activate"))]
+    args = ["automations", verb, raw["api_name"]]
     result = CliRunner().invoke(cli.app, args)
     assert result.exit_code == 1
     assert result.stderr.startswith("error: automation ")
@@ -808,16 +811,48 @@ _RELEASE_KEYS = {
 }
 
 
-def test_release_keys_are_read_and_never_sent() -> None:
-    raw = load_fixture("automations/branching_test.raw.json")
+# Keys Kizen's 2026-12-07 release added, in the shapes read live 2026-12-08:
+# read-only, so they're never sent.
+_ACTION_CONFIG = {
+    "when": "",
+    "name": "Get Issue",
+    "action_step_api_name": "get_issue",
+    "overall_description": None,
+    "action_description": "Fetches an issue by key.",
+    "script_runtime": "python-3-13",
+    "step_history_template": None,
+    "secrets": [],
+    "inputs": [{"name": "issue_key", "label": "Issue Key", "data_type": "string"}],
+    "outputs": [{"name": "summary", "label": "Summary", "data_type": "string"}],
+}
+_DEC_07_KEYS = {
+    "call_llm": {"is_model_deprecated": False},
+    "file_content_extraction": {"is_model_deprecated": False},
+    "plugin_code_step": {"automation_action_config": _ACTION_CONFIG},
+}
+
+
+@pytest.mark.parametrize(
+    "fixture, release_keys",
+    [
+        ("branching_test", _RELEASE_KEYS),
+        ("call_llm_mcp", _DEC_07_KEYS),
+        ("llm_comparison", _DEC_07_KEYS),
+        ("plugin_code_steps", _DEC_07_KEYS),
+    ],
+)
+def test_release_keys_are_read_and_never_sent(
+    fixture: str, release_keys: dict[str, dict[str, Any]]
+) -> None:
+    raw = load_fixture(f"automations/{fixture}.raw.json")
     for step in raw["steps"]:
-        if step["step_type"] in _RELEASE_KEYS:
+        if step["step_type"] in release_keys:
             step[_block_field(step["step_type"])].update(
-                _RELEASE_KEYS[step["step_type"]]
+                release_keys[step["step_type"]]
             )
     payload = live_to_payload(raw)
     for step in payload["steps"]:
-        keys = _RELEASE_KEYS.get(step["type"])
+        keys = release_keys.get(step["type"])
         if keys:
             assert not set(keys) & set(step[_block_field(step["type"])])
     assert "sk-****" not in json.dumps(payload)

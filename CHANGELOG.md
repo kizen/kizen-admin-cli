@@ -26,11 +26,30 @@ called out explicitly under **Changed** or **Removed**.
   An input or output name the step doesn't take is a warning: Kizen saves it,
   but the step never receives it.
 
+### Changed
+
+- **`automations activate` and `deactivate` send only the `active` flag**
+  (`PATCH {active, last_revision}`) instead of re-sending the whole
+  automation, so a step the CLI can't model no longer blocks them.
+  `--dry-run` shows the PATCH body. Kizen accepts the PATCH even when a
+  `start_automation` target is inactive, so `activate` still warns about one.
+
+- **A spec that names a deprecated AI model is refused at plan time**, and the
+  message names the replacement Kizen suggests; `diff` warns instead. Kizen
+  refuses to save a step on a deprecated model. A live step already on one
+  gets a warning naming the replacement from `show`, `diff`, `roundtrip`,
+  `steps add|edit|remove` and `update --dry-run`. The CLI never changes the
+  model itself.
+
 ### Fixed
 
 - **`automations steps add|edit|remove` print each warning once**, and a
   warning from checking the step spec no longer hides the others, such as a
   loop with no way out.
+
+- **Automations with an AI step or a plugin step can be shown, diffed,
+  activated, deactivated, round-tripped and edited with `steps` again.** Since
+  Kizen's 2026-12-07 release the CLI refused them.
 
 ## [0.8.0] — 2026-11-30
 

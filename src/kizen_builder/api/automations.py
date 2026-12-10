@@ -36,6 +36,17 @@ def update_automation(
     return client.put(f"/api/automation2/automations/{automation_id}", json=put_payload)
 
 
+def patch_automation(
+    client: KizenClient, automation_id: str, body: dict[str, Any]
+) -> dict[str, Any]:
+    """PATCH /api/automation2/automations/{id} with top-level fields only.
+
+    ``body`` needs ``last_revision``: without it Kizen 400s "Agentic Workflow
+    is not up to date." `{active, last_revision}` flips the flag and leaves
+    the steps alone (confirmed live 2026-12-08)."""
+    return client.patch(f"/api/automation2/automations/{automation_id}", json=body)
+
+
 def get_automation(client: KizenClient, automation_id: str) -> dict[str, Any]:
     """GET /api/automation2/automations/{id}. The path takes the api_name
     too, and an unknown one gets a 404 (confirmed live 2026-11-19)."""

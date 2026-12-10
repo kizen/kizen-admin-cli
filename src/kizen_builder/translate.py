@@ -35,14 +35,18 @@ GET must be a semantic no-op (see :func:`semantic_diff`), verified by
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable, Collection
 from typing import Any
 
+from kizen_builder.api.client import KizenAPIError
 from kizen_builder.models.spec.automations_triggers import trigger_config_field
 from kizen_builder.tools.planners.automations import (
     _CONFIGLESS_STEP_TYPES,
+    _LLM_STEP_TYPES,
     _STEP_BUILDERS,
     _TRIGGER_BUILDERS,
     _block_field_for,
+    _llm_config,
     _merge_server_state,
     _prefix_for,
     _reject_unhonoured_goal_trigger_keys,
@@ -742,6 +746,58 @@ def exit_loop_dead_end_warnings(steps: list[dict[str, Any]]) -> list[str]:
                 f"steps after exit_loop step '{s.get('key')}' never run: "
                 + ", ".join(str(k) for k in kids)
             )
+    return warnings
+
+
+def deprecated_model_warnings(
+    raw: dict[str, Any],
+    steps: list[dict[str, Any]],
+    llm_models: Callable[[], list[dict[str, Any]]],
+    skip: Collection[str] = (),
+) -> list[str]:
+    """One warning per AI step or llm_decision condition of the live read
+    ``raw`` that reads ``is_model_deprecated: true`` and that ``steps``, the
+    payload about to be sent, still runs on that model. Kizen refuses to
+    save a step on a deprecated model. ``llm_models`` (the business's LLM
+    catalog) is read only when a step is flagged, for the replacement Kizen
+    suggests; ``skip`` names step keys already warned about."""
+    sent = {s.get("id"): s for s in steps if s.get("id")}
+
+    def model_of(step_type: Any, step: dict[str, Any]) -> dict[str, Any] | None:
+        if step_type not in (*_LLM_STEP_TYPES, "condition"):
+            return None
+        return _llm_config(step_type, step.get(_block_field_for(step_type)))
+
+    flagged = []
+    for live in raw.get("steps") or []:
+        llm = model_of(live.get("step_type"), live)
+        out = sent.get(live.get("id"))
+        if not llm or not llm.get("is_model_deprecated") or out is None:
+            continue
+        model = llm.get("model_name")
+        kept = (model_of(out.get("type"), out) or {}).get("model_name") == model
+        if kept and out.get("key") not in skip:
+            flagged.append((out.get("key"), model))
+    if not flagged:
+        return []
+    try:
+        rows = llm_models()
+    except (PlanError, KizenAPIError):
+        rows = []
+    replacements = {r["model_value"]: r.get("suggested_replacement") for r in rows}
+    warnings = []
+    for key, model in flagged:
+        replacement = replacements.get(model)
+        fix = (
+            f"change its model_name to {replacement}"
+            if isinstance(replacement, str) and replacement
+            else "change its model_name (kizen automations llm-models lists the "
+            "current ones)"
+        )
+        warnings.append(
+            f"step '{key}' uses {model}, which Kizen has deprecated. Kizen "
+            f"refuses to save a step on a deprecated model, so {fix}."
+        )
     return warnings
 
 

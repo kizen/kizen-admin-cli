@@ -109,9 +109,12 @@ class LiveContext:
         self._plugin_installs: dict[str, Any] | None = None
         self._business_apps: list[dict[str, Any]] = []
         self._plugin_installs_read = False
-        # `diff` previews an update without refusing an inactive start target
-        # or a plugin step Kizen would reject, so it warns instead.
-        self.refuse_live_target_problems = True
+        # `diff` previews an update without refusing a step Kizen would
+        # reject, so it warns instead: an inactive start_automation target,
+        # a plugin step Kizen would reject, or a deprecated model (collected
+        # in `deprecated_models` by key).
+        self.refuse_unsaveable_steps = True
+        self.deprecated_models: dict[str, str] = {}
 
     def mcp_server_uuid(self, api_name: str) -> str:
         """UUID of an MCP server a call_llm step can attach, by api_name."""
@@ -485,8 +488,14 @@ def plan_update_automation(automation: dict[str, Any] | AutomationDef) -> Plan:
     preview = _automation_preview(
         env, auto, payload, ctx, checked, live_active=live_active, current=current
     )
-    if unkept:
-        preview["warnings"] = [*preview.get("warnings", []), *unkept]
+    from kizen_builder.translate import deprecated_model_warnings
+
+    extra = [
+        *unkept,
+        *deprecated_model_warnings(current, payload["steps"], ctx.llm_models),
+    ]
+    if extra:
+        preview["warnings"] = [*preview.get("warnings", []), *extra]
     preview.update(_folder_preview(auto, ctx, current))
     preview["current_revision"] = current.get("revision")
     if keeps_live:
@@ -535,7 +544,11 @@ def diff_automation(automation: dict[str, Any] | AutomationDef) -> dict[str, Any
     step and trigger matching, and the `key`/`parent_key`/`prefix`
     exclusions that keep synthesized-key churn out of the result.
     """
-    from kizen_builder.translate import diff_wire_payloads, live_to_payload
+    from kizen_builder.translate import (
+        deprecated_model_warnings,
+        diff_wire_payloads,
+        live_to_payload,
+    )
 
     auto = _checked(automation).auto
     ctx = LiveContext()
@@ -559,7 +572,7 @@ def diff_automation(automation: dict[str, Any] | AutomationDef) -> dict[str, Any
 
     live_payload = live_to_payload(current)
     _show_stored_data_types(live_payload, current)
-    ctx.refuse_live_target_problems = False
+    ctx.refuse_unsaveable_steps = False
     spec_payload, _, unkept = _update_payload(auto, ctx, current)
     # Neither side carries the live folder, so a spec that names one would
     # always show a change. Compare against the live folder instead.
@@ -577,6 +590,10 @@ def diff_automation(automation: dict[str, Any] | AutomationDef) -> dict[str, Any
         *inactive_start_targets(spec_payload["steps"], ctx.automations()),
         *(p for p in plugin_problems if p),
         *plugin_binding_warnings(spec_payload["steps"], ctx),
+        *ctx.deprecated_models.values(),
+        *deprecated_model_warnings(
+            current, spec_payload["steps"], ctx.llm_models, ctx.deprecated_models
+        ),
     ]
     return {
         "env": env,
@@ -2537,13 +2554,15 @@ def _normalize_llm_decision(ld: Any) -> Any:
     obfuscated secret values — never echo back); write takes
     business_plugin_app_id. The fallback pair is never sent: it's API-only,
     its app reads expanded the same way, and a PUT that leaves it out keeps
-    it (confirmed live 2026-11-25)."""
+    it (confirmed live 2026-11-25). ``is_model_deprecated`` is read-only, and
+    a sent value is ignored (confirmed live 2026-12-08)."""
     if not isinstance(ld, dict):
         return ld
     unsent = (
         "business_plugin_app",
         "fallback_model_name",
         "fallback_business_plugin_app",
+        "is_model_deprecated",
     )
     out = {k: v for k, v in _strip(ld).items() if k not in unsent and v is not None}
     bpa_id = ld.get("business_plugin_app_id") or _unwrap_id(
@@ -2877,7 +2896,7 @@ def _built_block_problem(
         findings = _to_many_related_field_findings(step_type, key, block, auto, ctx)
         if findings:
             raise SpecProblems(findings)
-    if step_type == "plugin_code_step" and ctx.refuse_live_target_problems:
+    if step_type == "plugin_code_step" and ctx.refuse_unsaveable_steps:
         return _plugin_step_problem(key, block, ctx)
     if step_type == "schedule_activity":
         finding = _date_field_finding(
@@ -2890,7 +2909,7 @@ def _built_block_problem(
         )
         if finding:
             raise SpecProblems([finding])
-    if step_type == "start_automation" and ctx.refuse_live_target_problems:
+    if step_type == "start_automation" and ctx.refuse_unsaveable_steps:
         problems = inactive_start_targets(
             [{"key": key, "type": step_type, "action_start_automation": block}],
             ctx.automations(),
@@ -2961,29 +2980,60 @@ def _llm_tools_pairing_problem(key: str, block: dict[str, Any]) -> str | None:
 _LLM_STEP_TYPES = ("call_llm", "file_content_extraction", "audio_transcription")
 
 
+def _llm_config(step_type: str, block: Any) -> dict[str, Any] | None:
+    """The part of a step's config block that names its model: the block of
+    an AI step, or a condition's ``llm_decision``. None for any other step."""
+    if step_type == "condition" and isinstance(block, dict):
+        if block.get("type") != "llm_decision":
+            return None
+        block = block.get("llm_decision")
+    elif step_type not in _LLM_STEP_TYPES:
+        return None
+    return block if isinstance(block, dict) else None
+
+
+def _deprecated_model_problem(key: str, model_name: str, replacement: Any) -> str:
+    fix = (
+        f"Use {replacement} instead."
+        if isinstance(replacement, str) and replacement
+        else "Pick a current model from kizen automations llm-models."
+    )
+    return (
+        f"step '{key}': {model_name} is deprecated, and Kizen refuses to save a "
+        f"step that uses it. {fix}"
+    )
+
+
 def _resolve_llm_plugin_app(
     step_type: str, key: str, block: dict[str, Any], ctx: LiveContext
 ) -> None:
     """Fill an LLM block's ``business_plugin_app_id`` from the business's
     catalog, as the Kizen UI does. The write accepts a block without one,
-    or with another provider's, and stores it that way."""
-    llm: Any = block
-    if step_type == "condition" and block.get("type") == "llm_decision":
-        llm = block.get("llm_decision")
-    elif step_type not in _LLM_STEP_TYPES:
-        return
-    if not isinstance(llm, dict) or not llm.get("model_name"):
+    or with another provider's, and stores it that way.
+
+    Refuses a model the catalog marks deprecated, which Kizen refuses to
+    save; `diff` collects the message in ``ctx.deprecated_models`` instead."""
+    llm = _llm_config(step_type, block)
+    if not llm or not llm.get("model_name"):
         return
     model_name, bpa_id = llm["model_name"], llm.get("business_plugin_app_id")
     try:
         if not bpa_id:
             llm["business_plugin_app_id"] = ctx.llm_plugin_app_id(model_name)
-            return
         rows = ctx.llm_models()
     except PlanError as e:
         raise PlanError(f"step '{key}': {e}") from e
-    owner = next((r for r in rows if r["business_plugin_app_id"] == bpa_id), None)
     expected = next((r for r in rows if r["model_value"] == model_name), None)
+    if expected and expected.get("is_deprecated"):
+        problem = _deprecated_model_problem(
+            key, model_name, expected.get("suggested_replacement")
+        )
+        if ctx.refuse_unsaveable_steps:
+            raise PlanError(problem)
+        ctx.deprecated_models[key] = problem
+    if not bpa_id:
+        return
+    owner = next((r for r in rows if r["business_plugin_app_id"] == bpa_id), None)
     if owner and expected and expected["business_plugin_app_id"] != bpa_id:
         raise PlanError(
             f"step '{key}': business_plugin_app_id {bpa_id} is "
@@ -4146,13 +4196,15 @@ def _normalize_variable(v: Any) -> Any:
     "run_tools_as_id",
     "max_sequential_turns",
     "tool_failure_policy",
-    # API-only, and a PUT that leaves them out keeps them (confirmed live
-    # 2026-11-25).
     unsent_on_read=(
+        # API-only, and a PUT that leaves them out keeps them (confirmed live
+        # 2026-11-25).
         "fallback_model_name",
         "fallback_business_plugin_app",
         "output_format",
         "input_value_source",
+        # Read-only; a sent value is ignored (confirmed live 2026-12-08).
+        "is_model_deprecated",
     ),
 )
 def _step_call_llm(
@@ -4262,12 +4314,14 @@ _LLM_FILE_STEP_KEYS = (
     "data_type",
     "merge_field_validation",
 )
-# API-only, and a PUT that leaves them out keeps them (confirmed live
-# 2026-11-25).
 _LLM_FILE_STEP_UNSENT = (
+    # API-only, and a PUT that leaves them out keeps them (confirmed live
+    # 2026-11-25).
     "fallback_model_name",
     "fallback_business_plugin_app",
     "output_format",
+    # Read-only; a sent value is ignored (confirmed live 2026-12-08).
+    "is_model_deprecated",
 )
 
 
@@ -4931,9 +4985,13 @@ def _step_code_step(
     "outputs",
     "secrets",
     "preview_user_id",
-    # Read-only: the preview owner expanded, and the UI's warning when that
-    # preview is gone.
-    unsent_on_read=("preview_user", "preview_missing_message"),
+    # Read-only: the preview owner expanded, the UI's warning when that
+    # preview is gone, and the install's manifest entry for this step.
+    unsent_on_read=(
+        "preview_user",
+        "preview_missing_message",
+        "automation_action_config",
+    ),
 )
 def _step_plugin_code_step(
     block: dict[str, Any], auto: AutomationDef, ctx: LiveContext
