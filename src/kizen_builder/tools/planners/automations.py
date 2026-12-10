@@ -1323,6 +1323,7 @@ def _automation_preview(
 
     warnings = [
         *(_warning_line(f) for f in checked.warnings),
+        *_unlaid_rule_warnings(payload),
         *exit_loop_dead_end_warnings(payload["steps"]),
         *plugin_binding_warnings(payload["steps"], ctx),
     ]
@@ -1480,6 +1481,43 @@ def _fan_out_warnings(auto: AutomationDef) -> list[str]:
         for key, n in lanes.items()
         if n > 1 and types[key] != "branch"
     ]
+
+
+def _unlaid_rule_warnings(payload: dict[str, Any]) -> list[str]:
+    """One line per raw rule comparing a variable, or a record variable's
+    field, to a record variable's field with no ``view_model``. Kizen writes
+    none for the first and a wrong one for the second, and the editor then
+    shows the step wrong (2026-12-08)."""
+    warnings = []
+    for step in payload.get("steps") or []:
+        if step["type"] not in ("condition", "search_records", "find_single_record"):
+            continue
+        fc = (step.get(_block_field_for(step["type"])) or {}).get("filter_config")
+        for group in (fc or {}).get("query") or []:
+            for rule in group.get("filters") or []:
+                if (
+                    rule.get("type") != "variable"
+                    or rule.get("value_type") != "entity_variable_field"
+                    or "view_model" in rule
+                ):
+                    continue
+                if rule.get("subtype") == "entity_variable_field":
+                    warnings.append(
+                        f"step '{step['key']}': the rule on record variable "
+                        f"'{rule.get('entity_variable_name')}' compares to "
+                        "another record variable's field without the Kizen "
+                        "editor's layout. Kizen lays it out as a static value, "
+                        "so the editor shows it wrong. It still runs."
+                    )
+                else:
+                    warnings.append(
+                        f"step '{step['key']}': the rule on variable "
+                        f"'{rule.get('lhs_variable_name')}' compares to a record "
+                        "variable field and has no view_model. Kizen writes no "
+                        "layout for it, so the editor shows nothing of the step. "
+                        "It still runs."
+                    )
+    return warnings
 
 
 # ---------------------------------------------------------------------------
@@ -3124,13 +3162,18 @@ def _render_filter_config(
     the filtering DSL with field names resolved against ``object_api_name``)
     or a raw filter_config dict (normalized: group ids assigned, null clause
     values rejected). Raw is the only form for clause types the DSL doesn't
-    cover (e.g. a variable compared to a static value).
+    cover (e.g. a blank check on a variable).
 
     ``variables`` (condition and search steps) are the automation's
-    declared variables, which a spec condition's ``"variable"`` may name.
+    declared variables, which a spec condition's ``"variable"``,
+    ``"variable_value"``, ``"record_variable"`` and
+    ``"record_variable_field"`` may name.
 
-    A compiled spec carries no ``view_model``: Kizen writes the editor's
-    layout on each rule saved without one.
+    Kizen writes the editor's layout (``view_model``) on each rule saved
+    without one, so a compiled rule carries none. The exceptions carry the
+    CLI's: the rules Kizen lays out wrong or not at all (a variable compared
+    to a record variable's field, a relative date on a variable or a record
+    variable's field, and a record variable's field compared to another's).
 
     ``object_api_name`` is the condition/search step's own target object —
     the automation's ``target_object`` for a condition step, but a search

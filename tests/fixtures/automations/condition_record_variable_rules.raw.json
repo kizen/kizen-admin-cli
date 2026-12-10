@@ -1,0 +1,882 @@
+{
+  "id": "460f8a16-0d49-4f6f-a12e-5aec0d903dbe",
+  "name": "Record variable rules",
+  "api_name": "record_variable_rules",
+  "ai_description": null,
+  "active": false,
+  "type": "record_based",
+  "custom_object": {
+    "id": "8c3f0149-6915-4370-940f-2e61848d6842",
+    "name": "object_with_workflow",
+    "description": null,
+    "entity_name": "object with workflow",
+    "object_name": "object with workflow",
+    "object_class": "custom_objects",
+    "object_type": "pipeline",
+    "default_on_activities": true,
+    "deleted": false
+  },
+  "user_description": "",
+  "folder": {
+    "id": "44b300c0-ce2c-4c49-a427-44a25f85bfad",
+    "name": "<business_root>"
+  },
+  "triggers": [
+    {
+      "id": "e56dd963-1bb0-41cf-a2cc-7e125d745f41",
+      "description": "Manual",
+      "user_description": "",
+      "trigger_type": "manual",
+      "stats": {
+        "number_completed": 0
+      }
+    }
+  ],
+  "steps": [
+    {
+      "id": "bf56955d-c6e8-4962-9a82-da183c3eb142",
+      "step_type": "initialize_variable",
+      "order": 0,
+      "description": "rec_var = <i>empty</i>",
+      "user_description": "",
+      "stats": {
+        "number_completed": 0,
+        "number_failed": 0,
+        "number_pending": 0
+      },
+      "parent_step_id": null,
+      "parent_condition": "",
+      "action_initialize_variable": {
+        "sources": [],
+        "variable": {
+          "id": "b20a0d01-1edd-4458-972d-ece2a24cd854",
+          "name": "rec_var",
+          "data_type": "entity",
+          "data_subtype": {
+            "id": "cc7d418b-329b-4fd3-9324-c6673b6f34a8",
+            "name": "projects",
+            "description": null,
+            "entity_name": "Project",
+            "object_name": "Projects",
+            "object_class": "custom_objects",
+            "object_type": "pipeline",
+            "default_on_activities": true,
+            "deleted": false
+          },
+          "input_format": null,
+          "output_format": null,
+          "created": "2026-12-08T16:11:12.315860Z",
+          "deleted": false,
+          "is_array": false,
+          "is_return_variable": false,
+          "is_array_item_variable": false,
+          "source_array_variable": null
+        },
+        "is_required": false,
+        "array_aggregation_mode": null,
+        "deduplicate_array": false
+      },
+      "action_on_failure": "notify_continue",
+      "should_skip_execution": false,
+      "error_notification_severity_level": "inherit",
+      "is_branch_group_initiator": false
+    },
+    {
+      "id": "6af161f9-7ce1-4c03-8bc3-881a2f0ca0fe",
+      "step_type": "initialize_variable",
+      "order": 1,
+      "description": "rec_b = <i>empty</i>",
+      "user_description": "",
+      "stats": {
+        "number_completed": 0,
+        "number_failed": 0,
+        "number_pending": 0
+      },
+      "parent_step_id": "bf56955d-c6e8-4962-9a82-da183c3eb142",
+      "parent_condition": "",
+      "action_initialize_variable": {
+        "sources": [],
+        "variable": {
+          "id": "704d6bc8-5dc1-4136-9ea5-776da142d42b",
+          "name": "rec_b",
+          "data_type": "entity",
+          "data_subtype": {
+            "id": "cc7d418b-329b-4fd3-9324-c6673b6f34a8",
+            "name": "projects",
+            "description": null,
+            "entity_name": "Project",
+            "object_name": "Projects",
+            "object_class": "custom_objects",
+            "object_type": "pipeline",
+            "default_on_activities": true,
+            "deleted": false
+          },
+          "input_format": null,
+          "output_format": null,
+          "created": "2026-12-08T16:11:12.328944Z",
+          "deleted": false,
+          "is_array": false,
+          "is_return_variable": false,
+          "is_array_item_variable": false,
+          "source_array_variable": null
+        },
+        "is_required": false,
+        "array_aggregation_mode": null,
+        "deduplicate_array": false
+      },
+      "action_on_failure": "notify_continue",
+      "should_skip_execution": false,
+      "error_notification_severity_level": "inherit",
+      "is_branch_group_initiator": false
+    },
+    {
+      "id": "2b3c7bfe-729b-4a9a-923a-ea8c7f32879c",
+      "step_type": "initialize_variable",
+      "order": 2,
+      "description": "got_msg = <i>empty</i>",
+      "user_description": "",
+      "stats": {
+        "number_completed": 0,
+        "number_failed": 0,
+        "number_pending": 0
+      },
+      "parent_step_id": "6af161f9-7ce1-4c03-8bc3-881a2f0ca0fe",
+      "parent_condition": "",
+      "action_initialize_variable": {
+        "sources": [],
+        "variable": {
+          "id": "c16c3051-f25c-4521-ac93-8564aa7c697a",
+          "name": "got_msg",
+          "data_type": "string",
+          "data_subtype": null,
+          "input_format": null,
+          "output_format": null,
+          "created": "2026-12-08T16:11:12.336428Z",
+          "deleted": false,
+          "is_array": false,
+          "is_return_variable": false,
+          "is_array_item_variable": false,
+          "source_array_variable": null
+        },
+        "is_required": false,
+        "array_aggregation_mode": null,
+        "deduplicate_array": false
+      },
+      "action_on_failure": "notify_continue",
+      "should_skip_execution": false,
+      "error_notification_severity_level": "inherit",
+      "is_branch_group_initiator": false
+    },
+    {
+      "id": "e8dbc867-0ee3-469c-8682-45a8ac0d08fc",
+      "step_type": "initialize_variable",
+      "order": 3,
+      "description": "d_var = <i>empty</i>",
+      "user_description": "",
+      "stats": {
+        "number_completed": 0,
+        "number_failed": 0,
+        "number_pending": 0
+      },
+      "parent_step_id": "2b3c7bfe-729b-4a9a-923a-ea8c7f32879c",
+      "parent_condition": "",
+      "action_initialize_variable": {
+        "sources": [],
+        "variable": {
+          "id": "f06fc72c-b212-489f-91aa-46026bdd228f",
+          "name": "d_var",
+          "data_type": "date",
+          "data_subtype": null,
+          "input_format": null,
+          "output_format": null,
+          "created": "2026-12-08T16:11:12.344703Z",
+          "deleted": false,
+          "is_array": false,
+          "is_return_variable": false,
+          "is_array_item_variable": false,
+          "source_array_variable": null
+        },
+        "is_required": false,
+        "array_aggregation_mode": null,
+        "deduplicate_array": false
+      },
+      "action_on_failure": "notify_continue",
+      "should_skip_execution": false,
+      "error_notification_severity_level": "inherit",
+      "is_branch_group_initiator": false
+    },
+    {
+      "id": "b9776559-6a0c-4a4f-b7d6-5c26a08bd6f3",
+      "step_type": "initialize_variable",
+      "order": 4,
+      "description": "dt_var = <i>empty</i>",
+      "user_description": "",
+      "stats": {
+        "number_completed": 0,
+        "number_failed": 0,
+        "number_pending": 0
+      },
+      "parent_step_id": "e8dbc867-0ee3-469c-8682-45a8ac0d08fc",
+      "parent_condition": "",
+      "action_initialize_variable": {
+        "sources": [],
+        "variable": {
+          "id": "915a4e47-2db0-458a-8a3c-4796fd0f57e7",
+          "name": "dt_var",
+          "data_type": "datetime",
+          "data_subtype": null,
+          "input_format": null,
+          "output_format": null,
+          "created": "2026-12-08T16:11:12.352369Z",
+          "deleted": false,
+          "is_array": false,
+          "is_return_variable": false,
+          "is_array_item_variable": false,
+          "source_array_variable": null
+        },
+        "is_required": false,
+        "array_aggregation_mode": null,
+        "deduplicate_array": false
+      },
+      "action_on_failure": "notify_continue",
+      "should_skip_execution": false,
+      "error_notification_severity_level": "inherit",
+      "is_branch_group_initiator": false
+    },
+    {
+      "id": "bd5a341f-5b1c-4c6b-b9d1-3f37ab153d53",
+      "step_type": "condition",
+      "order": 5,
+      "description": "object with workflow Record Variable Fields 'rec_var' 'Project Name' Equals Static Value x OR Variable Value 'd_var' Within Past Static Value 7 days OR Variable Value 'dt_var' Not Within Future Static Value 12 hours OR Record Variable Fields 'rec_var' 'Summary' Equals Variable 'got_msg' OR Record Variable Fields 'rec_var' 'Score' Less Than Record Variable Field 'rec_b' 'Score' OR Record Variable Fields 'rec_var' 'Due' Within Past Static Value 7 days",
+      "user_description": "",
+      "stats": {
+        "number_completed": 0,
+        "number_failed": 0,
+        "number_pending": 0,
+        "number_yes": 0,
+        "number_no": 0
+      },
+      "parent_step_id": "b9776559-6a0c-4a4f-b7d6-5c26a08bd6f3",
+      "parent_condition": "",
+      "step_condition": {
+        "type": "custom_filter",
+        "filter_config": {
+          "and": false,
+          "query": [
+            {
+              "id": "query-0",
+              "and": false,
+              "filters": [
+                {
+                  "type": "variable",
+                  "field": "name",
+                  "value": "x",
+                  "subtype": "entity_variable_field",
+                  "condition": "=",
+                  "view_model": [
+                    [
+                      "filter_type",
+                      {
+                        "vars": [
+                          [
+                            "fields_settings_search",
+                            true
+                          ],
+                          [
+                            "custom_object_id",
+                            "8c3f0149-6915-4370-940f-2e61848d6842"
+                          ],
+                          [
+                            "object_type",
+                            "pipeline"
+                          ],
+                          [
+                            "client_tag_field_id",
+                            "f6a89dd0-7e37-42fb-92f6-eef59ddade10"
+                          ]
+                        ],
+                        "filter_type": "entity_variable_field"
+                      }
+                    ],
+                    [
+                      "entity_variable",
+                      {
+                        "name": "rec_var",
+                        "is_array": false,
+                        "data_type": "entity",
+                        "data_subtype": {
+                          "id": "cc7d418b-329b-4fd3-9324-c6673b6f34a8",
+                          "name": "projects",
+                          "deleted": false,
+                          "description": null,
+                          "entity_name": "Project",
+                          "object_name": "Projects",
+                          "object_type": "pipeline"
+                        }
+                      }
+                    ],
+                    [
+                      "field_id",
+                      {
+                        "url": "/custom-objects/cc7d418b-329b-4fd3-9324-c6673b6f34a8/fields/88891d0d-eb77-4e06-9c93-a04fce58d225",
+                        "method": "GET",
+                        "error_message": {
+                          "404": "The field has been deleted"
+                        },
+                        "error_response": {
+                          "name": "name",
+                          "relation": {},
+                          "field_type": "text"
+                        }
+                      }
+                    ],
+                    [
+                      "condition",
+                      "equals"
+                    ],
+                    [
+                      "value_type",
+                      "static"
+                    ],
+                    [
+                      "value",
+                      "x"
+                    ]
+                  ],
+                  "description": "Record Variable Fields 'rec_var' 'Project Name' Equals Static Value x ",
+                  "entity_variable_name": "rec_var"
+                },
+                {
+                  "type": "variable",
+                  "subtype": "automation_variable",
+                  "condition": "between",
+                  "rhs_value": {
+                    "unit": "days",
+                    "anchor": "now",
+                    "offset": "7",
+                    "direction": "past"
+                  },
+                  "view_model": [
+                    [
+                      "filter_type",
+                      {
+                        "vars": [
+                          [
+                            "fields_settings_search",
+                            true
+                          ],
+                          [
+                            "custom_object_id",
+                            "8c3f0149-6915-4370-940f-2e61848d6842"
+                          ],
+                          [
+                            "object_type",
+                            "pipeline"
+                          ],
+                          [
+                            "client_tag_field_id",
+                            "f6a89dd0-7e37-42fb-92f6-eef59ddade10"
+                          ]
+                        ],
+                        "filter_type": "variable"
+                      }
+                    ],
+                    [
+                      "lhs_variable",
+                      {
+                        "name": "d_var",
+                        "is_array": false,
+                        "data_type": "date"
+                      }
+                    ],
+                    [
+                      "condition",
+                      "within_past"
+                    ],
+                    [
+                      "value_type",
+                      "static"
+                    ],
+                    [
+                      "interval_value",
+                      "7"
+                    ],
+                    [
+                      "interval",
+                      "days"
+                    ]
+                  ],
+                  "description": "Variable Value 'd_var' Within Past Static Value 7 days ",
+                  "rhs_value_type": "static",
+                  "lhs_variable_name": "d_var"
+                },
+                {
+                  "type": "variable",
+                  "subtype": "automation_variable",
+                  "condition": "!between",
+                  "rhs_value": {
+                    "unit": "hours",
+                    "anchor": "now",
+                    "offset": "12",
+                    "direction": "future"
+                  },
+                  "view_model": [
+                    [
+                      "filter_type",
+                      {
+                        "vars": [
+                          [
+                            "fields_settings_search",
+                            true
+                          ],
+                          [
+                            "custom_object_id",
+                            "8c3f0149-6915-4370-940f-2e61848d6842"
+                          ],
+                          [
+                            "object_type",
+                            "pipeline"
+                          ],
+                          [
+                            "client_tag_field_id",
+                            "f6a89dd0-7e37-42fb-92f6-eef59ddade10"
+                          ]
+                        ],
+                        "filter_type": "variable"
+                      }
+                    ],
+                    [
+                      "lhs_variable",
+                      {
+                        "name": "dt_var",
+                        "is_array": false,
+                        "data_type": "datetime"
+                      }
+                    ],
+                    [
+                      "condition",
+                      "not_within_future"
+                    ],
+                    [
+                      "value_type",
+                      "static"
+                    ],
+                    [
+                      "interval_value",
+                      "12"
+                    ],
+                    [
+                      "interval",
+                      "hours"
+                    ]
+                  ],
+                  "description": "Variable Value 'dt_var' Not Within Future Static Value 12 hours ",
+                  "rhs_value_type": "static",
+                  "lhs_variable_name": "dt_var"
+                },
+                {
+                  "type": "variable",
+                  "field": "summary",
+                  "value": "got_msg",
+                  "subtype": "entity_variable_field",
+                  "condition": "=",
+                  "value_type": "variable",
+                  "view_model": [
+                    [
+                      "filter_type",
+                      {
+                        "vars": [
+                          [
+                            "fields_settings_search",
+                            true
+                          ],
+                          [
+                            "custom_object_id",
+                            "8c3f0149-6915-4370-940f-2e61848d6842"
+                          ],
+                          [
+                            "object_type",
+                            "pipeline"
+                          ],
+                          [
+                            "client_tag_field_id",
+                            "f6a89dd0-7e37-42fb-92f6-eef59ddade10"
+                          ]
+                        ],
+                        "filter_type": "entity_variable_field"
+                      }
+                    ],
+                    [
+                      "entity_variable",
+                      {
+                        "name": "rec_var",
+                        "is_array": false,
+                        "data_type": "entity",
+                        "data_subtype": {
+                          "id": "cc7d418b-329b-4fd3-9324-c6673b6f34a8",
+                          "name": "projects",
+                          "deleted": false,
+                          "description": null,
+                          "entity_name": "Project",
+                          "object_name": "Projects",
+                          "object_type": "pipeline"
+                        }
+                      }
+                    ],
+                    [
+                      "field_id",
+                      {
+                        "url": "/custom-objects/cc7d418b-329b-4fd3-9324-c6673b6f34a8/fields/20ec6f12-3876-4281-a9d4-62ba71f592ca",
+                        "method": "GET",
+                        "error_message": {
+                          "404": "The field has been deleted"
+                        },
+                        "error_response": {
+                          "name": "summary",
+                          "relation": {},
+                          "field_type": "text"
+                        }
+                      }
+                    ],
+                    [
+                      "condition",
+                      "equals"
+                    ],
+                    [
+                      "value_type",
+                      "variable"
+                    ],
+                    [
+                      "variable",
+                      {
+                        "name": "got_msg",
+                        "is_array": false,
+                        "data_type": "string"
+                      }
+                    ]
+                  ],
+                  "description": "Record Variable Fields 'rec_var' 'Summary' Equals Variable 'got_msg' ",
+                  "entity_variable_name": "rec_var"
+                },
+                {
+                  "type": "variable",
+                  "field": "score",
+                  "value": "rec_b",
+                  "subtype": "entity_variable_field",
+                  "condition": "<",
+                  "value_type": "entity_variable_field",
+                  "view_model": [
+                    [
+                      "filter_type",
+                      {
+                        "vars": [
+                          [
+                            "fields_settings_search",
+                            true
+                          ],
+                          [
+                            "custom_object_id",
+                            "8c3f0149-6915-4370-940f-2e61848d6842"
+                          ],
+                          [
+                            "object_type",
+                            "pipeline"
+                          ],
+                          [
+                            "client_tag_field_id",
+                            "f6a89dd0-7e37-42fb-92f6-eef59ddade10"
+                          ]
+                        ],
+                        "filter_type": "entity_variable_field"
+                      }
+                    ],
+                    [
+                      "entity_variable",
+                      {
+                        "name": "rec_var",
+                        "is_array": false,
+                        "data_type": "entity",
+                        "data_subtype": {
+                          "id": "cc7d418b-329b-4fd3-9324-c6673b6f34a8",
+                          "name": "projects",
+                          "deleted": false,
+                          "description": null,
+                          "entity_name": "Project",
+                          "object_name": "Projects",
+                          "object_type": "pipeline"
+                        }
+                      }
+                    ],
+                    [
+                      "field_id",
+                      {
+                        "url": "/custom-objects/cc7d418b-329b-4fd3-9324-c6673b6f34a8/fields/5e7ddf4a-5f0a-46f1-8d8b-e9b8fb597405",
+                        "method": "GET",
+                        "error_message": {
+                          "404": "The field has been deleted"
+                        },
+                        "error_response": {
+                          "name": "score",
+                          "relation": {},
+                          "field_type": "integer"
+                        }
+                      }
+                    ],
+                    [
+                      "condition",
+                      "less_than"
+                    ],
+                    [
+                      "value_type",
+                      "entity_variable_field"
+                    ],
+                    [
+                      "rhs_entity_variable",
+                      {
+                        "name": "rec_b",
+                        "is_array": false,
+                        "data_type": "entity",
+                        "data_subtype": {
+                          "id": "cc7d418b-329b-4fd3-9324-c6673b6f34a8",
+                          "name": "projects",
+                          "deleted": false,
+                          "description": null,
+                          "entity_name": "Project",
+                          "object_name": "Projects",
+                          "object_type": "pipeline"
+                        }
+                      }
+                    ],
+                    [
+                      "rhs_entity_variable_field",
+                      {
+                        "url": "/custom-objects/cc7d418b-329b-4fd3-9324-c6673b6f34a8/fields/5e7ddf4a-5f0a-46f1-8d8b-e9b8fb597405",
+                        "method": "GET",
+                        "error_message": {
+                          "404": "The field has been deleted"
+                        },
+                        "error_response": {
+                          "name": "score",
+                          "relation": {},
+                          "field_type": "integer"
+                        }
+                      }
+                    ]
+                  ],
+                  "description": "Record Variable Fields 'rec_var' 'Score' Less Than Record Variable Field 'rec_b' 'Score' ",
+                  "entity_variable_name": "rec_var",
+                  "entity_variable_field": "5e7ddf4a-5f0a-46f1-8d8b-e9b8fb597405"
+                },
+                {
+                  "type": "variable",
+                  "field": "due",
+                  "value": {
+                    "unit": "days",
+                    "anchor": "now",
+                    "offset": "7",
+                    "direction": "past"
+                  },
+                  "subtype": "entity_variable_field",
+                  "condition": "between",
+                  "view_model": [
+                    [
+                      "filter_type",
+                      {
+                        "vars": [
+                          [
+                            "fields_settings_search",
+                            true
+                          ],
+                          [
+                            "custom_object_id",
+                            "8c3f0149-6915-4370-940f-2e61848d6842"
+                          ],
+                          [
+                            "object_type",
+                            "pipeline"
+                          ],
+                          [
+                            "client_tag_field_id",
+                            "f6a89dd0-7e37-42fb-92f6-eef59ddade10"
+                          ]
+                        ],
+                        "filter_type": "entity_variable_field"
+                      }
+                    ],
+                    [
+                      "entity_variable",
+                      {
+                        "name": "rec_var",
+                        "is_array": false,
+                        "data_type": "entity",
+                        "data_subtype": {
+                          "id": "cc7d418b-329b-4fd3-9324-c6673b6f34a8",
+                          "name": "projects",
+                          "deleted": false,
+                          "description": null,
+                          "entity_name": "Project",
+                          "object_name": "Projects",
+                          "object_type": "pipeline"
+                        }
+                      }
+                    ],
+                    [
+                      "field_id",
+                      {
+                        "url": "/custom-objects/cc7d418b-329b-4fd3-9324-c6673b6f34a8/fields/faee370e-9c3b-4405-bb15-9b3ddf5d7b3f",
+                        "method": "GET",
+                        "error_message": {
+                          "404": "The field has been deleted"
+                        },
+                        "error_response": {
+                          "name": "due",
+                          "relation": {},
+                          "field_type": "date"
+                        }
+                      }
+                    ],
+                    [
+                      "condition",
+                      "within_past"
+                    ],
+                    [
+                      "value_type",
+                      "static"
+                    ],
+                    [
+                      "interval_value",
+                      "7"
+                    ],
+                    [
+                      "interval",
+                      "days"
+                    ]
+                  ],
+                  "description": "Record Variable Fields 'rec_var' 'Due' Within Past Static Value 7 days",
+                  "entity_variable_name": "rec_var"
+                }
+              ]
+            }
+          ],
+          "invalid": false
+        },
+        "llm_decision": null,
+        "yes_steps": [],
+        "no_steps": [],
+        "groups": []
+      },
+      "action_on_failure": "notify_pause",
+      "should_skip_execution": false,
+      "error_notification_severity_level": "inherit",
+      "is_branch_group_initiator": false
+    }
+  ],
+  "variables": [
+    {
+      "id": "b20a0d01-1edd-4458-972d-ece2a24cd854",
+      "name": "rec_var",
+      "data_type": "entity",
+      "data_subtype": {
+        "id": "cc7d418b-329b-4fd3-9324-c6673b6f34a8",
+        "name": "projects",
+        "description": null,
+        "entity_name": "Project",
+        "object_name": "Projects",
+        "object_class": "custom_objects",
+        "object_type": "pipeline",
+        "default_on_activities": true,
+        "deleted": false
+      },
+      "input_format": null,
+      "output_format": null,
+      "created": "2026-12-08T16:11:12.315860Z",
+      "deleted": false,
+      "is_array": false,
+      "is_return_variable": false,
+      "is_array_item_variable": false,
+      "source_array_variable": null
+    },
+    {
+      "id": "704d6bc8-5dc1-4136-9ea5-776da142d42b",
+      "name": "rec_b",
+      "data_type": "entity",
+      "data_subtype": {
+        "id": "cc7d418b-329b-4fd3-9324-c6673b6f34a8",
+        "name": "projects",
+        "description": null,
+        "entity_name": "Project",
+        "object_name": "Projects",
+        "object_class": "custom_objects",
+        "object_type": "pipeline",
+        "default_on_activities": true,
+        "deleted": false
+      },
+      "input_format": null,
+      "output_format": null,
+      "created": "2026-12-08T16:11:12.328944Z",
+      "deleted": false,
+      "is_array": false,
+      "is_return_variable": false,
+      "is_array_item_variable": false,
+      "source_array_variable": null
+    },
+    {
+      "id": "c16c3051-f25c-4521-ac93-8564aa7c697a",
+      "name": "got_msg",
+      "data_type": "string",
+      "data_subtype": null,
+      "input_format": null,
+      "output_format": null,
+      "created": "2026-12-08T16:11:12.336428Z",
+      "deleted": false,
+      "is_array": false,
+      "is_return_variable": false,
+      "is_array_item_variable": false,
+      "source_array_variable": null
+    },
+    {
+      "id": "f06fc72c-b212-489f-91aa-46026bdd228f",
+      "name": "d_var",
+      "data_type": "date",
+      "data_subtype": null,
+      "input_format": null,
+      "output_format": null,
+      "created": "2026-12-08T16:11:12.344703Z",
+      "deleted": false,
+      "is_array": false,
+      "is_return_variable": false,
+      "is_array_item_variable": false,
+      "source_array_variable": null
+    },
+    {
+      "id": "915a4e47-2db0-458a-8a3c-4796fd0f57e7",
+      "name": "dt_var",
+      "data_type": "datetime",
+      "data_subtype": null,
+      "input_format": null,
+      "output_format": null,
+      "created": "2026-12-08T16:11:12.352369Z",
+      "deleted": false,
+      "is_array": false,
+      "is_return_variable": false,
+      "is_array_item_variable": false,
+      "source_array_variable": null
+    }
+  ],
+  "revision": 2,
+  "error_notification_email": "",
+  "skip_non_working_days": false,
+  "number_active": 0,
+  "number_paused": 0,
+  "number_completed": 0,
+  "priority_rank": 10,
+  "trigger_throttle_seconds": 0.5,
+  "created": "2026-12-08T10:11:12.281567-06:00",
+  "updated": "2026-12-08T16:21:10.222126-06:00",
+  "debug_next_n_executions": 0,
+  "error_notification_severity_level": "error",
+  "is_callable": false,
+  "repeated_return_behavior": "skip",
+  "concurrency_limit": "no_limit",
+  "concurrent_execution_behavior": null
+}

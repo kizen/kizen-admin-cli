@@ -532,8 +532,12 @@ FilterOp = Literal[
     "not_contains",
     "not_ends_with",
     "not_starts_with",
+    "not_within_future",
+    "not_within_past",
     "starts_with",
     "time_in_stage",
+    "within_future",
+    "within_past",
 ]
 """The filter DSL's ops (`kizen filters ops`). A test pins this to
 `filtering.VALID_SPEC_OPS`, which compiles them."""
@@ -545,14 +549,27 @@ class FilterClause(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    field: str = Field(description="The field's api_name on the filtered object.")
+    field: str = Field(
+        description=(
+            "The field's api_name on the filtered object, or on "
+            "`record_variable`'s object."
+        )
+    )
+    record_variable: str | None = Field(
+        default=None,
+        description=(
+            "A record variable whose record holds `field`; condition, "
+            "search_records and find_single_record steps only."
+        ),
+    )
     op: FilterOp
     value: Any = Field(
         default=None,
         description=(
             "What the field is compared to. A list for is_any_of, not_any_of, "
             "has_* and between; none for is_blank, not_blank, is_me and the "
-            "checkbox ops; the stage for the stage ops."
+            "checkbox ops, and for the relative-date ops, which take `days` or "
+            "`hours`; the stage for the stage ops."
         ),
     )
     # A dropdown matched on a test run with the array holding option names,
@@ -562,7 +579,17 @@ class FilterClause(BaseModel):
         description=(
             "An automation variable in place of `value`, on a condition, "
             "search_records or find_single_record step: is_any_of or not_any_of with an array "
-            "variable, = or contains with a string one."
+            "variable, = or contains with a string one. For a record "
+            "variable's field, use `record_variable_field`."
+        ),
+    )
+    record_variable_field: str | None = Field(
+        default=None,
+        description=(
+            "A record variable's field in place of `value`, as \"<variable>."
+            '<field>", on the same steps as `variable`. Text and email fields '
+            "take =, !=, contains, not_contains, starts_with and ends_with; "
+            "number and date fields =, !=, <, <=, > and >=."
         ),
     )
     # The stage keys' values are checked when the clause compiles, which
@@ -576,6 +603,20 @@ class FilterClause(BaseModel):
     units: Any = Field(
         default=None,
         description="time_in_stage only: days, hours or weeks; days when left out.",
+    )
+    days: Any = Field(
+        default=None,
+        description=(
+            "within_past, within_future, not_within_past, not_within_future: "
+            "a whole number of days, 1 or more."
+        ),
+    )
+    hours: Any = Field(
+        default=None,
+        description=(
+            "The relative-date ops on a date-time field: a whole number of "
+            "hours, 1 or more."
+        ),
     )
     on: str | None = Field(default=None, description="entered_stage/left_stage.")
     not_on: str | None = Field(default=None, description="entered_stage/left_stage.")
@@ -593,16 +634,57 @@ class FilterClause(BaseModel):
     )
 
 
+class VariableValueClause(BaseModel):
+    """One test of an automation variable ("Variable Value" in the editor):
+    `{"variable_value", "op", "value" | "record_variable_field"}`, on a
+    condition, search_records or find_single_record step."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    variable_value: str = Field(
+        description="A string, number, date or date-time variable's name."
+    )
+    op: FilterOp = Field(
+        description=(
+            "=, !=, contains, not_contains, starts_with or ends_with on a "
+            "string; =, !=, <, <=, > or >= on a number or a date; also "
+            "within_past, within_future, not_within_past and "
+            "not_within_future on a date, with `days` or `hours`."
+        )
+    )
+    value: Any = Field(default=None, description="A string or number to compare to.")
+    record_variable_field: str | None = Field(
+        default=None,
+        description='A record variable\'s field, as "<variable>.<field>".',
+    )
+    days: Any = Field(
+        default=None,
+        description="The relative-date ops: a whole number of days, 1 or more.",
+    )
+    hours: Any = Field(
+        default=None,
+        description=(
+            "The relative-date ops on a date-time variable: a whole number of "
+            "hours, 1 or more."
+        ),
+    )
+
+
 def _filter_node_kind(node: Any) -> str:
     if isinstance(node, dict):
-        group = "all" in node or "any" in node
-    else:
-        group = isinstance(node, FilterGroup)
-    return "filter group" if group else "filter clause"
+        if "all" in node or "any" in node:
+            return "filter group"
+        return "variable clause" if "variable_value" in node else "filter clause"
+    if isinstance(node, FilterGroup):
+        return "filter group"
+    if isinstance(node, VariableValueClause):
+        return "variable clause"
+    return "filter clause"
 
 
 FilterNode = Annotated[
     Annotated[FilterClause, Tag("filter clause")]
+    | Annotated[VariableValueClause, Tag("variable clause")]
     | Annotated["FilterGroup", Tag("filter group")],
     Discriminator(_filter_node_kind),
 ]
@@ -644,8 +726,8 @@ class RawFilterGroup(BaseModel):
 class RawFilterConfig(BaseModel):
     """The wire form, `{"and", "query": [{"id", "and", "filters"}], "invalid"}`,
     as a live read returns it. The planner assigns missing group ids. A
-    clause the DSL has no op for, such as a variable compared to a static
-    value, is written this way (`kizen docs show filters`)."""
+    clause the DSL has no op for, such as a blank check on a variable, is
+    written this way (`kizen docs show filters`)."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -667,7 +749,11 @@ def _filter_config_kind(node: Any) -> str | None:
 def _refuse_bare_clause(value: Any) -> Any:
     """A clause on its own is the commonest wrong shape: name the wrap
     instead of a union error."""
-    if isinstance(value, dict) and "field" in value and "query" not in value:
+    if (
+        isinstance(value, dict)
+        and ("field" in value or "variable_value" in value)
+        and "query" not in value
+    ):
         wrapped = json.dumps({"all": [value]})
         raise ValueError(f"a clause needs a group around it: {wrapped}")
     return value

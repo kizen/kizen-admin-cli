@@ -98,6 +98,27 @@ def test_create_compiles_a_spec_against_the_dashlet_custom_object(
     assert dashlet.payload["config"]["entity_type"] == "custom_object"
 
 
+def test_create_compiles_a_relative_date_op(schema, no_dashboards):
+    recent = {"all": [{"field": "fdatetime", "op": "within_past", "hours": 24}]}
+    _, dashlet = dash_planners.plan_create_dashboard(
+        _homepage(_dashlet(recent))
+    ).operations
+    assert _query(dashlet) == [
+        {
+            "type": "fields_v2",
+            "subtype": "custom",
+            "field": '"custom"::3d574c03-a420-4175-b64d-5bbdc3f02822',
+            "condition": "between",
+            "value": {
+                "unit": "hours",
+                "anchor": "now",
+                "offset": "24",
+                "direction": "past",
+            },
+        }
+    ]
+
+
 def test_create_falls_back_to_the_config_object_id(schema, no_dashboards):
     dl = _dashlet(MINE, custom_object=None, object_id=POLICIES_OBJ_ID)
     _, dashlet = dash_planners.plan_create_dashboard(_homepage(dl)).operations
