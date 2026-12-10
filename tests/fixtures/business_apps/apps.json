@@ -1,0 +1,25 @@
+{
+  "next": null,
+  "results": [
+    {
+      "api_name": "field_tools_a1b2c3",
+      "base_api_name": "field_tools",
+      "name": "Field Tools",
+      "status": "live",
+      "live_version": "2",
+      "has_releases": true,
+      "current_version": {"version": "2", "status": "live", "preview_owner": null, "is_current_for_viewer": true},
+      "versions": []
+    },
+    {
+      "api_name": "draft_app_a1b2c3",
+      "base_api_name": "draft_app",
+      "name": "Draft App",
+      "status": "preview",
+      "live_version": null,
+      "has_releases": false,
+      "current_version": {"version": "0", "status": "preview", "preview_owner": {"id": "7c1d0000-0000-0000-0000-000000000001", "full_name": "Test User"}, "is_current_for_viewer": true},
+      "versions": []
+    }
+  ]
+}

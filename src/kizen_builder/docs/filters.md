@@ -94,67 +94,15 @@ Rules:
   `subtype: "non_custom"`.
 - **`value` may never be null** — use `false` for a blank check, `""` for an
   empty-text check.
-- **Automation rules carry the editor's layout.** A condition or search
-  step rule the CLI compiles from a filter spec also carries a
-  `view_model`: the layout the Kizen workflow editor reads to show the rule.
-  Other surfaces don't use it; UI-built filter groups carry none (confirmed
-  live 2026-10-30). [The table below](#which-automation-rules-carry-the-editors-layout)
-  lists the rule kinds it's written for, on every object, Contacts included.
-  The editor uses a step's layouts only when every rule in the step has
-  one. Otherwise it rebuilds each rule from its keys, which shows most rules but not one on a default field such as `created` or `owner`
-  (no field shown), and not a list of options, stages or records. The
-  `automations create` and `update` dry run warns about each field rule in a
-  condition or search step that has no `view_model`, raw ones included, and
-  about a step whose other layouts the editor will ignore for that reason; a
-  raw rule that carries its own `view_model` doesn't warn. `steps add`
-  and `steps edit` write the same layout but don't warn. A rule without one
-  still runs. `update` keeps the card text (`description`) the editor saved
-  on a rule the spec leaves as it is.
-
-### Which automation rules carry the editor's layout
-
-The CLI writes the layout for the kinds in the "laid out" column. Unless
-the inferred list below names it, each was saved in the editor and read
-back (confirmed live 2026-10-30), and the CLI writes the same layout. Every
-other op on that field type is not yet captured; the dry run warns. A kind
-that the editor can show without a layout still counts as not captured,
-because one bare rule makes the editor drop every layout in its step. Ops
-are the filter spec's.
-
-| field type | laid out | not yet captured; the dry run warns |
-|---|---|---|
-| text | `=`, `!=`, `contains` | `starts_with`, `ends_with`, `not_contains`, `not_starts_with`, `not_ends_with`, `is_blank`, `not_blank` |
-| email | `=`, `contains` | `!=`, `starts_with`, `ends_with`, `not_contains`, `not_starts_with`, `not_ends_with`, `is_blank`, `not_blank` |
-| dropdown | `=`, `!=`, `is_any_of`, `not_any_of`, `is_blank` | `not_blank` |
-| status, yesnomaybe | `=` | `!=`, `is_any_of`, `not_any_of`, `is_blank`, `not_blank` |
-| checkboxes | `=` and `contains` (both the editor's "Contains"), `not_any_of` | `!=`, `is_any_of`, `has_any`, `not_contains`, `is_blank`, `not_blank` |
-| checkbox | `is_checked` (`=` true) | `not_checked` (`=` false) |
-| rating | `>=`, `is_any_of` | `=`, `!=`, `<`, `<=`, `>`, `not_any_of`, `is_blank`, `not_blank` |
-| integer | `>=` | `=`, `!=`, `<`, `<=`, `>`, `between`, `is_blank`, `not_blank` |
-| decimal | `<` | `=`, `!=`, `<=`, `>`, `>=`, `between`, `is_blank`, `not_blank` |
-| date | `between` | `=`, `!=`, `<`, `<=`, `>`, `>=`, `month_equals`, `is_blank`, `not_blank` |
-| datetime (`created` too) | `<`, `>=` | `=`, `!=`, `<=`, `>`, `between`, `month_equals`, `is_blank`, `not_blank` |
-| team_selector (`owner` too) | `is_me`, `is_any_of` | `=`, `!=`, `not_any_of`, `is_blank`, `not_blank` |
-| relationship | Contains (`is_any_of`), `is_blank`, `not_blank` | Does Not Contain (`not_any_of`), `contains`, `not_contains` |
-| stage | `=`, `!=`, `is_any_of`, `not_any_of`, and the stage-time ops below | the stage-time ops' other comparisons |
-| money, radio, timezone, phonenumber, longtext, files, dynamictags | none | every op |
-
-Laid out but inferred, not saved in the editor. Each takes the layout
-captured for the same field type on another field or object:
-
-| inferred kind | layout taken from |
-|---|---|
-| `created` `<` | a custom date-time field's `<` |
-| `>=` on a custom date-time field | `created`'s `>=` |
-| `owner` `is_any_of` | a custom team-member field's `is_any_of` |
-| `is_me` on a custom team-member field | `owner`'s `is_me` |
-| email `=`, `contains` on any object but Contacts | Contacts' `email` |
-| every row but email on Contacts | the same row on a custom object, with the Contacts field URL |
-| to-many relationship Contains (`is_any_of`) | a to-one relationship's Contains |
-
-They carry a layout rather than none because a bare rule makes the editor
-rebuild the whole step, which can't show `created`, `owner` or a list of
-records, and drops the captured layouts beside it. They don't warn.
+- **Kizen writes the editor's layout.** Kizen writes the layout
+  (`view_model`) its workflow editor reads on every field rule saved without
+  one: in condition, `search_records` and `find_single_record` steps, on
+  create and update, and on filter-group and dashlet rules too (confirmed
+  live 2026-12-08). It keeps a layout a client sends. The CLI sends none.
+  `update` keeps the card text (`description`) and the layout on a rule the
+  spec leaves as it is. The editor showed Kizen's layout right for `stage`
+  and `owner` rules, the stage-time ops ("more than 3 days" included) and a
+  sample of rules on every other field type (checked 2026-12-08).
 
 - **A relationship field has two operators in the editor: Contains and
   Does Not Contain.** There is no "Is Any Of" on a relationship. Contains is
@@ -162,15 +110,6 @@ records, and drops the captured layouts beside it. They don't warn.
   `not_any_of`, wire `is_none_of`; that wire value is read from the editor's
   code, not from a saved rule. The spec's `contains`/`not_contains` write
   the `contains` token, which the editor never writes.
-- **Laid-out number rules send the value as a string** (`"90"`), as the
-  editor writes it: integer `>=` and decimal `<`. Every other number rule,
-  money included, still sends the number. Other filter surfaces always keep
-  the number. Kizen compares the string form numerically (tested
-  2026-10-30).
-- The stage-time ops are laid out for `time_in_stage` with `more_than`,
-  `entered_stage` with `earlier_than` and `left_stage` with
-  `later_than_or_on`, from a filter spec or the Python DSL. Their other
-  comparisons aren't captured.
 
 ### Record-field operators
 
@@ -239,7 +178,8 @@ ops` lists only the per-type ones (from the code, not live-probed):
 ## Variable-comparison clauses (automations only)
 
 Comparing an automation variable to a static value is a different `type`, and
-the DSL doesn't cover it — write the raw dict:
+the DSL doesn't cover it — write the raw dict. A read shows it like this; send
+it without `description` and `view_model`:
 
 ```json
 {
@@ -265,9 +205,11 @@ the DSL doesn't cover it — write the raw dict:
 }
 ```
 
-**`view_model` is required.** Without it the condition block appears
-empty/untyped in the Kizen UI editor — it still *executes* correctly via API,
-so this fails silently in the direction that matters least and most annoyingly.
+Leave `view_model` out of a raw rule; Kizen writes it (confirmed live
+2026-12-08). The exception is a variable compared to a Record Variable
+Field, which gets none. The editor uses a step's layouts only when every
+rule in the step has one, so it showed nothing of a step holding such a
+rule (2026-12-08). The rule still runs.
 
 Operator mapping (the `condition` key vs its `view_model` string):
 
@@ -290,21 +232,7 @@ For a blank check **on a variable**, `condition` is `is_blank` or
 `view_model`'s `["condition", …]` entry uses that same string rather than the
 `less_than`-style mapping.
 
-`rhs_value` is always a string. `custom_object_id` is the automation's target
-object. `client_tag_field_id` is per business, not a constant: two businesses'
-contact `tags` field ids differed (confirmed live 2026-10-05). Copy it from the
-`view_model` of an existing condition in the same business
-(`kizen automations get <api_name> --raw`). If there is none, use the contact
-`tags` field's id from `kizen objects get client_client`. That fallback is a
-best guess.
-Conditions were read in two businesses, one on 2026-10-05 and one on
-2026-10-16. Record-field clauses mostly carried the `tags` id in both. Variable
-clauses carried it in the second and a different id in the first. A condition
-with no `view_model` still executes, so a wrong value in a raw clause probably
-changes only how the builder UI shows it (not tested). A rule the CLI compiles
-from a filter spec doesn't need it: the CLI writes the layout itself and
-resolves the id per business (see [Comparing a field to an array
-variable](#comparing-a-field-to-a-variable-condition-search_records-and-find_single_record-steps)).
+`rhs_value` is always a string.
 
 ## Comparing a field to a variable (condition, search_records and find_single_record steps)
 
@@ -327,8 +255,7 @@ automation variable instead of a literal. In the DSL, name the variable:
   `initialize_variable` step or as a `search_records` destination (an entity
   array of the searched object). A `find_single_record` destination isn't a
   declaration: Kizen refuses an undeclared one. The planner checks its kind against the
-  field. The CLI writes the UI's full `view_model`; without it the UI can't
-  open the step.
+  field. Kizen writes the rule's layout when it's saved.
 - For a dropdown, the array can hold option names or option UUIDs: a test
   run on 2026-10-14 matched with each. The other field types were not run.
 - Every other filter surface rejects `"variable"`: records search, filter
@@ -349,11 +276,8 @@ The wire clause is the field's usual clause with the variable's name as
 `value` and `"value_type": "variable"`. The `condition` token is the same one
 a literal would get (checkboxes `not_any_of` is `!has_any`).
 
-The string-variable layout was saved in the editor for email `contains`, in
-a condition step. The editor's token for `=` (`equals`), text fields, and the
-same rule in a `search_records` step are inferred from the literal rules and
-the shared clause shape. A `search_records` email `=` rule built this way ran
-and matched (confirmed live 2026-11-02), and so did one in a
+A `search_records` email `=` rule compared to a string variable ran and
+matched (confirmed live 2026-11-02), and so did one in a
 `find_single_record` step (confirmed live 2026-11-25).
 
 ## Writing a condition step's filter, start to finish

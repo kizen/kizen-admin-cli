@@ -560,8 +560,8 @@ def drift_variable_condition(drift_client, scratch) -> dict[str, Any]:
 
 
 def test_variable_comparison_survives_the_roundtrip(drift_variable_condition):
-    """The server stores the clause as sent: `value` is the variable's name,
-    `value_type` says so, and the UI's `view_model` comes back intact."""
+    """The server stores the clause as sent: `value` is the variable's name
+    and `value_type` says so. Kizen writes the editor's `view_model`."""
 
     def clause(steps, kind_key):
         (step,) = [s for s in steps if s[kind_key] == "condition"]
@@ -573,14 +573,22 @@ def test_variable_comparison_survives_the_roundtrip(drift_variable_condition):
     assert sent["value"] == "allowed_statuses"
     assert sent["value_type"] == "variable"
     assert {k: live[k] for k in sent} == sent
+    assert ["value_type", "variable"] in live["view_model"]
 
 
 @pytest.fixture(scope="session")
 def drift_laid_out_conditions(drift_client, scratch) -> dict[str, Any]:
-    """A text `=` and a stage `=` rule compiled from a spec, on a pipeline
-    object of its own."""
-    obj = _create_drift_object(drift_client, scratch, "laid_out_object", "pipeline")
-    stage = obj["live"]["pipeline"]["stages"][0]
+    """Two raw `name =` rules on an object of its own: one bare, one with a
+    made-up `view_model`."""
+    obj = _create_drift_object(drift_client, scratch, "laid_out_object")
+    rule = {
+        "type": "fields",
+        "subtype": "non_custom",
+        "field": "name",
+        "condition": "=",
+        "value": "drift",
+    }
+    laid = {**rule, "view_model": [["condition", "is_client_laid"]]}
     spec = _base_spec("laid_out", obj)
     spec["steps"] = [
         {
@@ -591,10 +599,8 @@ def drift_laid_out_conditions(drift_client, scratch) -> dict[str, Any]:
             "step_condition": {
                 "type": "custom_filter",
                 "filter_config": {
-                    "any": [
-                        {"field": "name", "op": "=", "value": "drift"},
-                        {"field": "stage", "op": "=", "value": stage["id"]},
-                    ]
+                    "and": False,
+                    "query": [{"and": False, "filters": [rule, laid]}],
                 },
             },
         },
@@ -602,20 +608,22 @@ def drift_laid_out_conditions(drift_client, scratch) -> dict[str, Any]:
     return _create_automation(drift_client, scratch, spec)
 
 
-def test_editor_layout_survives_the_roundtrip(drift_laid_out_conditions):
-    """The `view_model` the CLI writes on a literal rule comes back as sent."""
+def test_kizen_writes_the_editor_layout_and_keeps_a_sent_one(
+    drift_laid_out_conditions,
+):
+    """A rule sent without a `view_model` reads back with Kizen's layout; one
+    sent with a layout comes back exactly as sent."""
 
     def rules(steps, kind_key):
         (step,) = [s for s in steps if s[kind_key] == "condition"]
         return step["step_condition"]["filter_config"]["query"][0]["filters"]
 
-    sent = rules(drift_laid_out_conditions["sent"]["steps"], "type")
-    live = rules(drift_laid_out_conditions["live"]["steps"], "step_type")
-    assert [r["view_model"][2] for r in sent] == [
-        ["condition", "equals"],
-        ["condition", "equals"],
-    ]
-    assert [{k: r[k] for k in s} for r, s in zip(live, sent, strict=True)] == sent
+    _, laid = rules(drift_laid_out_conditions["sent"]["steps"], "type")
+    live_bare, live_laid = rules(
+        drift_laid_out_conditions["live"]["steps"], "step_type"
+    )
+    assert ["condition", "equals"] in live_bare["view_model"]
+    assert {k: live_laid[k] for k in laid} == laid
 
 
 # ---------------------------------------------------------------------------

@@ -539,7 +539,10 @@ def check_step_spec(
 
 
 def build_wire_step(
-    spec: dict[str, Any], payload: dict[str, Any], target_object: str | None
+    spec: dict[str, Any],
+    payload: dict[str, Any],
+    target_object: str | None,
+    warnings: list[str] | None = None,
 ) -> dict[str, Any]:
     """Build one wire step from a spec-shaped dict (same shapes as
     ``automations create`` step specs: field_refs, api_names, or raw wire).
@@ -547,7 +550,8 @@ def build_wire_step(
     ``id`` on the spec is dropped too: this builds a *new* step, and a spec
     authored by copying an existing step's ``steps get`` output must not
     carry that step's id along and hijack its identity. A ``loop`` goes
-    through :func:`build_wire_loop` instead.
+    through :func:`build_wire_loop` instead. A plugin step's binding
+    warnings go into ``warnings``.
     """
     from kizen_builder.tools.plans import PlanError
 
@@ -556,7 +560,7 @@ def build_wire_step(
             "a next_or_finish can't be added on its own; 'steps add' of a loop "
             "adds the loop's next_or_finish with it."
         )
-    return _build_wire(spec, payload, target_object)
+    return _build_wire(spec, payload, target_object, warnings)
 
 
 def build_wire_loop(
@@ -628,12 +632,16 @@ def build_wire_loop(
 
 
 def _build_wire(
-    spec: dict[str, Any], payload: dict[str, Any], target_object: str | None
+    spec: dict[str, Any],
+    payload: dict[str, Any],
+    target_object: str | None,
+    warnings: list[str] | None = None,
 ) -> dict[str, Any]:
     from kizen_builder.models.spec import AutomationStepDef
     from kizen_builder.tools.planners.automations import (
         LiveContext,
         _build_step_payload,
+        plugin_binding_warnings,
     )
     from kizen_builder.tools.steps import synthesize_key
 
@@ -643,9 +651,11 @@ def _build_wire(
     spec["order"] = 0  # placeholder; insert_step assigns real placement
     spec.setdefault("key", synthesize_key(payload, spec["step_type"]))
     step_def = AutomationStepDef.model_validate(spec)
-    return _build_step_payload(
-        step_def, _payload_auto(payload, target_object), LiveContext()
-    )
+    ctx = LiveContext()
+    wire = _build_step_payload(step_def, _payload_auto(payload, target_object), ctx)
+    if warnings is not None:
+        warnings += plugin_binding_warnings([wire], ctx)
+    return wire
 
 
 def _payload_auto(payload: dict[str, Any], target_object: str | None) -> Any:
@@ -669,6 +679,7 @@ def normalize_step_patch(
     step_type: str,
     payload: dict[str, Any],
     target_object: str | None,
+    warnings: list[str] | None = None,
 ) -> dict[str, Any]:
     """Run a patch's config block through the type's read→write builder.
 
@@ -700,6 +711,7 @@ def normalize_step_patch(
         _render_text_html,
         _resolve_goal_trigger_stages,
         _resolve_llm_plugin_app,
+        plugin_binding_warnings,
     )
     from kizen_builder.tools.plans import PlanError
     from kizen_builder.tools.steps import find_step
@@ -760,6 +772,9 @@ def normalize_step_patch(
         problem = _built_block_problem(step_type, key, patch[cfg_key], auto, ctx)
         if problem:
             raise PlanError(problem)
+        if warnings is not None:
+            wire = {"key": key, "type": step_type, cfg_key: patch[cfg_key]}
+            warnings += plugin_binding_warnings([wire], ctx)
     return patch
 
 

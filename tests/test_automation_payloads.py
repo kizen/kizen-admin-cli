@@ -4776,7 +4776,7 @@ def test_condition_raw_filter_config_null_value_rejected(patch_live_lookups):
         _build(_condition_spec(raw))
 
 
-def test_compiled_rules_carry_the_editor_layout(
+def test_compiled_rules_leave_the_layout_to_kizen(
     patch_live_lookups, patients_filter_schema
 ):
     mrn_is = {"all": [{"field": "mrn", "op": "=", "value": "A-1"}]}
@@ -4793,14 +4793,10 @@ def test_compiled_rules_carry_the_editor_layout(
     )["steps"][0]["action_search_records"]
     for block in (condition, search):
         (clause,) = block["filter_config"]["query"][0]["filters"]
-        assert clause["view_model"][2:] == [
-            ["condition", "equals"],
-            ["value_type", "static"],
-            ["value", "A-1"],
-        ]
+        assert "view_model" not in clause
 
 
-def test_preview_warns_about_rules_saved_without_the_editor_layout(
+def test_preview_has_no_warning_for_rules_without_a_layout(
     patch_live_lookups, patients_filter_schema
 ):
     patients = load_fixture("objects/patients.json")
@@ -4855,29 +4851,22 @@ def test_preview_warns_about_rules_saved_without_the_editor_layout(
             },
         },
     )
-    assert plan_create_automation(spec).operations[0].preview["warnings"] == [
-        "step 'check': the rule on 'mrn' (text, starts_with) is saved without the "
-        "Kizen editor's layout, so the editor may not show it. It still runs.",
-        "step 'check': the Kizen editor uses a step's rule layouts only when "
-        "every rule has one, so it ignores the layout on this step's other 1 "
-        "rule(s) too; a rule on a default field such as 'created' or 'owner' "
-        "then shows no field.",
-        f"step 'find': the rule on '\"custom\"::{mrn['id']}' (text, =) is saved "
-        "without the Kizen editor's layout, so the editor may not show it. It "
-        "still runs.",
-    ]
+    assert "warnings" not in plan_create_automation(spec).operations[0].preview
 
 
 @pytest.mark.parametrize("rhs_value", [True, False], ids=["unchanged", "changed"])
-def test_update_keeps_the_ui_description_of_an_unchanged_rule(
+def test_update_keeps_the_ui_description_and_layout_of_an_unchanged_rule(
     patch_live_lookups, rhs_value
 ):
-    """A spec never writes a rule's card text. `update` keeps the live one
-    while the rule is as it was live, and `diff` agrees with what it sends."""
+    """A spec doesn't write a rule's card text or editor layout. `update`
+    keeps the live ones while the rule is as it was live, and `diff` agrees
+    with what it sends."""
     raw = load_fixture("automations/form_submission.raw.json")
     live = next(s for s in raw["steps"] if s["step_type"] == "condition")
     (live_rule,) = live["step_condition"]["filter_config"]["query"][0]["filters"]
-    rule = {k: v for k, v in live_rule.items() if k != "description"}
+    rule = {
+        k: v for k, v in live_rule.items() if k not in ("description", "view_model")
+    }
     spec = {
         "api_name": "form_submission",
         "name": "Form Submission",
@@ -4905,14 +4894,16 @@ def test_update_keeps_the_ui_description_of_an_unchanged_rule(
     dropped = [
         d
         for d in diff_automation(spec)["diff"]
-        if d["path"].endswith(".filters[0].description")
+        if d["path"].endswith((".filters[0].description", ".filters[0].view_model"))
     ]
     if rhs_value is True:
         assert sent["description"] == live_rule["description"]
+        assert json.dumps(sent["view_model"]) == json.dumps(live_rule["view_model"])
         assert dropped == []
     else:
         assert "description" not in sent
-        assert [d["after"] for d in dropped] == ["<absent>"]
+        assert "view_model" not in sent
+        assert [d["after"] for d in dropped] == ["<absent>", "<absent>"]
 
 
 def _variable_spec(rule, *declarations):
@@ -4971,10 +4962,7 @@ def test_condition_compares_a_field_to_a_declared_array_variable(
     assert clause["value"] == "genders"
     assert clause["value_type"] == "variable"
     assert clause["condition"] == "is_any_of"
-    assert [
-        "variable",
-        {"name": "genders", "is_array": True, "data_type": "string"},
-    ] in (clause["view_model"])
+    assert "view_model" not in clause
 
 
 @pytest.mark.parametrize(
@@ -5025,11 +5013,7 @@ def test_search_records_filter_compares_to_a_declared_string_variable(
         "wanted",
         "variable",
     )
-    assert clause["view_model"][2:] == [
-        ["condition", "equals"],
-        ["value_type", "variable"],
-        ["variable", {"name": "wanted", "is_array": False, "data_type": "string"}],
-    ]
+    assert "view_model" not in clause
 
 
 def test_search_records_filter_variable_checked_against_the_declarations(

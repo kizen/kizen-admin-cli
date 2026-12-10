@@ -563,7 +563,7 @@ rule.
 | A condition needs at least one rule (empty `query`, a group with no `filters`, `in_group` with no `group_ids`); the UI shows an error on an empty one | `_condition_rules_problem` | reported 2026-09-29 |
 | A filter value can't hold a `{{ … }}` merge field; Kizen stores it as text and matches nothing | `_refuse_merge_fields` | 2026-11-02 |
 | A `{{ … }}` token naming the trigger record in another step's form is refused (a warning when the live step already carries it) | `merge_fields.TEXT_SITES`, `check_step`, `merge_fields_against_live` | 2026-11-25 |
-| The plan warns about each compiled rule without a `view_model` | `_unlaid_rule_warnings` | — |
+| Kizen writes a filter rule's `view_model` when none is sent, so the CLI sends none; `update` keeps an unchanged rule's live one | `_keep_rule_descriptions_and_layouts` | 2026-12-08 |
 | Webhook `headers` only with `http_header`, `secret` only with `basic_auth` (Kizen drops them silently); retired `auth_header_name`/`auth_header_value` refused | `TriggerWebhookConfig._validate_auth` | 2026-10-27 |
 | Webhook header names are 2-100 characters | `WebhookAuthHeader` | 2026-10-27 |
 | Each webhook header's `html_value` is filled the way the UI does, and re-rendered on create/update when stale | `_webhook_auth` | 2026-10-27 |
