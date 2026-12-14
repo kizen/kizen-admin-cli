@@ -14,6 +14,15 @@ called out explicitly under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Custom-object dashlets can be added to an object's chart group.**
+  `dashboards create|update` refused them on anything but a homepage; they're
+  now refused only on a `generic_dashboard`, as Kizen does. A chart group
+  dashlet whose `custom_object` isn't the chart group's object is now a plan
+  error, not a 400 at apply, and a filter spec on a chart group dashlet that
+  leaves `custom_object` out compiles against the chart group's object.
+
 ## [0.9.0] — 2026-12-10
 
 ### Added

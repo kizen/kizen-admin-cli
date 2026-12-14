@@ -14,6 +14,7 @@ each dashlet's parent (reusing the same machinery objects/fields use).
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 from kizen_builder.config import load_env_config
@@ -34,28 +35,79 @@ from kizen_builder.tools.plans import (
     copy_name_preview,
     fetch_existing,
 )
+from kizen_builder.utils import is_uuid
 
-# entity_type=custom_object dashlets (table_of_records/field_breakdown/
-# field_sum/pivot_table/field_range_breakdown) 400 with "Cannot create
-# Custom Object Dashlet for generic Dashboards" on anything but a homepage —
-# confirmed live 2026-07-20. Catch it at plan time instead of on apply.
-_CUSTOM_OBJECT_ONLY_ON_HOMEPAGE_MSG = (
-    "dashlet '{name}' has entity_type=custom_object, which Kizen only allows "
-    "on a 'homepage'-type dashboard (this one is '{dash_type}'). Rebuild it "
-    "with type='homepage', or drop this dashlet."
+# Kizen refuses an entity_type=custom_object dashlet (table_of_records/
+# field_breakdown/field_sum/pivot_table/field_range_breakdown) only on a
+# generic_dashboard: its custom-object config validator raises "Cannot create
+# Custom Object Dashlet for generic Dashboards" when the dashboard
+# is_generic_dashboard. A homepage or the object's chart_group takes them.
+# Read from the Kizen web app source, 2026-12-10. Catch it at plan time
+# instead of on apply.
+_CUSTOM_OBJECT_DASHLET_ON_GENERIC_MSG = (
+    "dashlet '{name}' has entity_type=custom_object, which Kizen refuses on "
+    "a 'generic_dashboard'{defaulted}. Put it on a 'homepage' or on its "
+    "object's 'chart_group', or drop this dashlet."
 )
 
 
-def _check_custom_object_dashlets_need_homepage(
-    dash_type: str | None, dashlets: list[DashletDef]
+def _check_no_custom_object_dashlets_on_generic(
+    dash_type: str | None, dashlets: list[DashletDef], *, type_defaulted: bool = False
 ) -> None:
-    if dash_type == "homepage":
+    """Refuse a custom-object dashlet on a ``generic_dashboard``, as the API
+    would on apply. ``type_defaulted`` says the spec left ``type`` out, so the
+    message can say where the ``generic_dashboard`` came from."""
+    if dash_type != "generic_dashboard":
         return
     for dl in dashlets:
         if (dl.config or {}).get("entity_type") == "custom_object":
             raise PlanError(
-                _CUSTOM_OBJECT_ONLY_ON_HOMEPAGE_MSG.format(
-                    name=dl.name or _DEFAULT_DASHLET_NAME, dash_type=dash_type
+                _CUSTOM_OBJECT_DASHLET_ON_GENERIC_MSG.format(
+                    name=dl.name or _DEFAULT_DASHLET_NAME,
+                    defaulted=" (the default when the spec omits type)"
+                    if type_defaulted
+                    else "",
+                )
+            )
+
+
+# On a chart_group, DashletSerializer._validate_custom_object fills a
+# dashlet's null custom_object with the chart group's, and 400s with "All the
+# dashlets belong to the same Custom Object which is defined by the Chart
+# Group itself" when a set one differs. Read from the Kizen web app source,
+# 2026-12-10. Only the dashlet's top-level custom_object is compared, as the
+# server does; config.object_id isn't. On update the server checks against the
+# persisted dashboard, whose type and custom_object an update can't change
+# (DashboardSerializer.update drops both), so the planner uses the live ones.
+_CHART_GROUP_DASHLET_OBJECT_MSG = (
+    "dashlet '{name}' has custom_object {dashlet_object}, but every dashlet "
+    "on a chart_group belongs to the chart group's object ({group_object}). "
+    "Leave custom_object out to get the chart group's, or set it to that."
+)
+
+
+def _same_object(a: str, b: str) -> bool:
+    """Whether two object references name the same object: as UUIDs when both
+    parse (case and hyphens don't matter), else as strings."""
+    if is_uuid(a) and is_uuid(b):
+        return uuid.UUID(a) == uuid.UUID(b)
+    return a == b
+
+
+def _check_chart_group_dashlet_objects(
+    dash_type: str | None, group_object: str | None, dashlets: list[DashletDef]
+) -> None:
+    if dash_type != "chart_group":
+        return
+    for dl in dashlets:
+        if dl.custom_object is None:
+            continue
+        if group_object is None or not _same_object(dl.custom_object, group_object):
+            raise PlanError(
+                _CHART_GROUP_DASHLET_OBJECT_MSG.format(
+                    name=dl.name or _DEFAULT_DASHLET_NAME,
+                    dashlet_object=dl.custom_object,
+                    group_object=group_object or "none set",
                 )
             )
 
@@ -113,11 +165,13 @@ def _dashboard_payload(d: DashboardDef) -> dict[str, Any]:
     return payload
 
 
-def _dashlet_config(dl: DashletDef) -> dict[str, Any]:
+def _dashlet_config(dl: DashletDef, group_object: str | None) -> dict[str, Any]:
     """``dl.config``, with a filter spec in ``filters`` compiled to the wire.
 
     Wire filters (a ``custom_filters`` block, as a live read returns) pass
-    through untouched.
+    through untouched. ``group_object`` is a chart group's object, which the
+    server gives a dashlet that leaves its own ``custom_object`` out, so a
+    filter spec compiles against it then.
     """
     config = dl.config or {}
     filters = config.get("filters")
@@ -130,7 +184,7 @@ def _dashlet_config(dl: DashletDef) -> dict[str, Any]:
             f"dashlet '{name}': entity_type '{entity_type}' has no record "
             f"filter. A filter spec works on {FILTERABLE_TYPES_TEXT}."
         )
-    object_id = dl.custom_object or config.get("object_id")
+    object_id = dl.custom_object or group_object or config.get("object_id")
     if not object_id:
         raise PlanError(
             f"dashlet '{name}': a filter spec needs the dashlet's "
@@ -142,7 +196,9 @@ def _dashlet_config(dl: DashletDef) -> dict[str, Any]:
         raise PlanError(f"dashlet '{name}': {e}") from e
 
 
-def _dashlet_payload(dl: DashletDef, *, create: bool) -> dict[str, Any]:
+def _dashlet_payload(
+    dl: DashletDef, *, create: bool, group_object: str | None = None
+) -> dict[str, Any]:
     """The dashlet body: only the fields the spec sets.
 
     An update is a PATCH, so a field left out keeps its live value. On create
@@ -155,6 +211,10 @@ def _dashlet_payload(dl: DashletDef, *, create: bool) -> dict[str, Any]:
     dashlet from its object. The server treats a null and a missing key alike
     on create (``DashletSerializer._validate_custom_object`` reads
     ``attrs.get("custom_object")``), so create follows the same rule.
+
+    ``group_object`` is the chart group's object on a ``chart_group``, else
+    ``None``. It's only the fallback a filter spec compiles against; it's
+    never sent as the dashlet's ``custom_object``.
     """
     payload: dict[str, Any] = {}
     if dl.name is not None:
@@ -166,7 +226,7 @@ def _dashlet_payload(dl: DashletDef, *, create: bool) -> dict[str, Any]:
     if dl.layout is not None:
         payload["layout"] = dl.layout
     if dl.config is not None:
-        payload["config"] = _dashlet_config(dl)
+        payload["config"] = _dashlet_config(dl, group_object)
     return payload
 
 
@@ -187,8 +247,12 @@ def plan_create_dashboard(spec: dict[str, Any] | DashboardDef) -> Plan:
     dash_type = d.type or _DEFAULT_DASHBOARD_TYPE
     if dash_type == "chart_group" and not d.custom_object:
         raise PlanError("chart_group dashboards require a 'custom_object' UUID.")
-    _check_custom_object_dashlets_need_homepage(dash_type, d.dashlets)
+    _check_no_custom_object_dashlets_on_generic(
+        dash_type, d.dashlets, type_defaulted=d.type is None
+    )
+    _check_chart_group_dashlet_objects(dash_type, d.custom_object, d.dashlets)
     _check_new_dashlets_have_config(list(enumerate(d.dashlets)))
+    group_object = d.custom_object if dash_type == "chart_group" else None
 
     existing = next(
         (x for x in list_dashboards() if x.get("api_name") == d.api_name), None
@@ -226,7 +290,7 @@ def plan_create_dashboard(spec: dict[str, Any] | DashboardDef) -> Plan:
                     "report_type": (dl.config or {}).get("report_type"),
                     "chart_type": (dl.config or {}).get("chart_type"),
                 },
-                payload=_dashlet_payload(dl, create=True),
+                payload=_dashlet_payload(dl, create=True, group_object=group_object),
                 deferred_parent_object_key=d.api_name,
             )
         )
@@ -256,7 +320,14 @@ def plan_update_dashboard(dashboard: str, spec: dict[str, Any] | DashboardDef) -
 
     dash_id = live["id"]
     raw = live["raw"]
-    _check_custom_object_dashlets_need_homepage(d.type or raw.get("type"), d.dashlets)
+    # An update can't change a dashboard's type or custom_object (the server's
+    # DashboardSerializer.update drops both), and dashlets are checked against
+    # the persisted dashboard, so these checks use the live values only.
+    live_type = raw.get("type")
+    live_object = raw.get("custom_object")
+    _check_no_custom_object_dashlets_on_generic(live_type, d.dashlets)
+    _check_chart_group_dashlet_objects(live_type, live_object, d.dashlets)
+    group_object = live_object if live_type == "chart_group" else None
     live_dashlet_ids = {dl.get("id") for dl in (raw.get("dashlets") or [])}
     _check_new_dashlets_have_config(
         [
@@ -318,7 +389,9 @@ def plan_update_dashboard(dashboard: str, spec: dict[str, Any] | DashboardDef) -
                     kind="dashlet",
                     key=f"{d.api_name or dash_id}.{_dashlet_label(dl, i)}",
                     preview=preview,
-                    payload=_dashlet_payload(dl, create=False),
+                    payload=_dashlet_payload(
+                        dl, create=False, group_object=group_object
+                    ),
                     existing_uuid=dl.id,
                     parent_object_uuid=dash_id,
                 )
@@ -334,7 +407,9 @@ def plan_update_dashboard(dashboard: str, spec: dict[str, Any] | DashboardDef) -
                         "dashlet": dl.name or _DEFAULT_DASHLET_NAME,
                         "report_type": (dl.config or {}).get("report_type"),
                     },
-                    payload=_dashlet_payload(dl, create=True),
+                    payload=_dashlet_payload(
+                        dl, create=True, group_object=group_object
+                    ),
                     parent_object_uuid=dash_id,
                 )
             )

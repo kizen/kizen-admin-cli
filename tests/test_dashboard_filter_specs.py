@@ -269,3 +269,59 @@ def test_rep_home_example_plans_with_each_dashlet_filtered_to_the_viewer(
             },
         ],
     ]
+
+
+# ---------------------------------------------------------------------------
+# chart_group: a dashlet without custom_object gets the chart group's
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("verb", ["create", "update"])
+def test_chart_group_dashlet_filter_compiles_against_the_chart_group_object(
+    schema, no_dashboards, monkeypatch, verb
+):
+    """The server fills a chart_group dashlet's null custom_object with the
+    chart group's, so a filter spec compiles against that object; the dashlet
+    still sends no custom_object of its own."""
+    seen: list[str] = []
+    real = dash_planners.compile_filters
+
+    def recording(filters, object_id):
+        seen.append(object_id)
+        return real(filters, object_id)
+
+    monkeypatch.setattr(dash_planners, "compile_filters", recording)
+    dashlet = {
+        "name": "My deals",
+        "config": {"entity_type": "custom_object", "filters": MINE},
+    }
+    if verb == "create":
+        spec = {
+            "api_name": "policies_charts",
+            "name": "Policies",
+            "type": "chart_group",
+            "custom_object": POLICIES_OBJ_ID,
+            "dashlets": [dashlet],
+        }
+        _, op = dash_planners.plan_create_dashboard(spec).operations
+    else:
+        detail = {
+            "id": DASH_ID,
+            "raw": {
+                "id": DASH_ID,
+                "type": "chart_group",
+                "custom_object": POLICIES_OBJ_ID,
+                "dashlets": [],
+            },
+        }
+        monkeypatch.setattr(dash_planners, "get_dashboard_detail", lambda d: detail)
+        spec = {
+            "api_name": "policies_charts",
+            "name": "Policies",
+            "dashlets": [dashlet],
+        }
+        _, op = dash_planners.plan_update_dashboard(DASH_ID, spec).operations
+
+    assert seen == [POLICIES_OBJ_ID]
+    assert _query(op) == [OWNER_IS_ME]
+    assert "custom_object" not in op.payload

@@ -8,8 +8,9 @@ dashboards (see `kizen docs show reference`, "Dashboards / Homepages API"):
     entity_type, varying only report_type/chart_type/metric_type/frequency;
   * dashboard_type=generic_dashboard and dashboard_type=homepage are distinct
     list queries that must be merged to see everything;
-  * entity_type=custom_object dashlets 400 on a generic_dashboard, so the
-    planner must catch that before apply.
+  * entity_type=custom_object dashlets 400 on a generic_dashboard (and only
+    there), and a chart_group's dashlets must be on the chart group's object,
+    so the planner must catch both before apply.
 """
 
 from __future__ import annotations
@@ -603,8 +604,17 @@ def test_layout_takes_no_default_geometry():
 
 
 # ---------------------------------------------------------------------------
-# planner guard: entity_type=custom_object dashlets need type=homepage
+# planner guards: where entity_type=custom_object dashlets may go
+#
+# Kizen refuses a custom-object dashlet only on a generic_dashboard; a
+# homepage or the object's chart_group takes it. A chart_group's dashlets all
+# belong to its object: a dashlet custom_object that differs 400s, a null one
+# is filled in by the server. An update can't change a dashboard's type or
+# custom_object, so the update checks use the live ones.
 # ---------------------------------------------------------------------------
+
+OTHER_OBJECT_ID = "6f0d6a3e-5b1c-4d2a-9e8f-0a1b2c3d4e5f"
+GROUP_ID = "0c6a2b9e-7d4f-4e1a-8b3c-5d6e7f8a9b0c"
 
 
 @pytest.fixture
@@ -622,38 +632,292 @@ def no_dashboards(monkeypatch):
     )
 
 
-def test_custom_object_dashlet_on_generic_dashboard_errors(no_dashboards):
-    spec = {
-        "api_name": "d1",
-        "name": "D1",
-        "type": "generic_dashboard",
-        "dashlets": [
-            {
-                "name": "Sum",
-                "layout": {},
-                "config": field_sum_config(OBJECT_ID, FIELD_ID),
-            }
-        ],
+def _live(
+    monkeypatch,
+    dash_type: str,
+    custom_object: str | None = None,
+    dashlet_ids: tuple[str, ...] = (),
+) -> None:
+    """Serve a live dashboard of ``dash_type`` holding ``dashlet_ids``."""
+    monkeypatch.setattr(
+        dash_planners,
+        "get_dashboard_detail",
+        lambda d: {
+            "id": GROUP_ID,
+            "raw": {
+                "id": GROUP_ID,
+                "name": "Live",
+                "type": dash_type,
+                "custom_object": custom_object,
+                "dashlets": [{"id": i} for i in dashlet_ids],
+            },
+        },
+    )
+
+
+def _sum_dashlet(**extra) -> dict:
+    return {
+        "name": "Sum",
+        "layout": {},
+        "config": field_sum_config(OBJECT_ID, FIELD_ID),
+        **extra,
     }
-    with pytest.raises(PlanError, match="entity_type=custom_object"):
+
+
+def _create_spec(dashlet: dict, **board) -> dict:
+    return {"api_name": "d1", "name": "D1", **board, "dashlets": [dashlet]}
+
+
+def test_custom_object_dashlet_on_generic_dashboard_errors(no_dashboards):
+    spec = _create_spec(_sum_dashlet(), type="generic_dashboard")
+    with pytest.raises(
+        PlanError, match=r"dashlet 'Sum' .* refuses on a 'generic_dashboard'\. Put"
+    ):
+        dash_planners.plan_create_dashboard(spec)
+
+
+def test_custom_object_dashlet_with_omitted_type_errors(no_dashboards):
+    spec = _create_spec(_sum_dashlet())
+    with pytest.raises(
+        PlanError,
+        match=r"refuses on a 'generic_dashboard' \(the default when the spec "
+        r"omits type\)",
+    ):
         dash_planners.plan_create_dashboard(spec)
 
 
 def test_custom_object_dashlet_on_homepage_is_fine(no_dashboards):
+    spec = _create_spec(_sum_dashlet(), type="homepage")
+    board, dashlet = dash_planners.plan_create_dashboard(spec).operations
+    assert (board.kind, board.action, board.payload["type"]) == (
+        "dashboard",
+        "create",
+        "homepage",
+    )
+    assert (dashlet.kind, dashlet.action) == ("dashlet", "create")
+    assert dashlet.payload["config"]["entity_type"] == "custom_object"
+
+
+def test_custom_object_dashlet_on_chart_group_is_fine(no_dashboards):
+    spec = _create_spec(
+        _sum_dashlet(custom_object=OBJECT_ID),
+        type="chart_group",
+        custom_object=OBJECT_ID,
+    )
+    board, dashlet = dash_planners.plan_create_dashboard(spec).operations
+    assert board.payload["type"] == "chart_group"
+    assert board.payload["custom_object"] == OBJECT_ID
+    assert (dashlet.kind, dashlet.action) == ("dashlet", "create")
+    assert dashlet.payload["custom_object"] == OBJECT_ID
+    assert dashlet.payload["config"]["entity_type"] == "custom_object"
+
+
+def test_custom_object_dashlet_added_to_a_live_chart_group_is_fine(monkeypatch):
+    """KZN-20097: adding a custom-object chart to an object's chart group by
+    `dashboards update`, with the spec leaving `type` to the live one."""
+    _live(monkeypatch, "chart_group", OBJECT_ID)
     spec = {
-        "api_name": "d1",
-        "name": "D1",
-        "type": "homepage",
+        "api_name": "deals_charts",
+        "name": "Live",
         "dashlets": [
             {
-                "name": "Sum",
+                "name": "Record Count by Stage",
+                "custom_object": OBJECT_ID,
                 "layout": {},
                 "config": field_sum_config(OBJECT_ID, FIELD_ID),
             }
         ],
     }
-    plan = dash_planners.plan_create_dashboard(spec)
-    assert len(plan.operations) == 2
+    board, dashlet = dash_planners.plan_update_dashboard(GROUP_ID, spec).operations
+    assert (board.kind, board.action) == ("dashboard", "skip")
+    assert (dashlet.kind, dashlet.action) == ("dashlet", "create")
+    assert dashlet.parent_object_uuid == GROUP_ID
+    assert dashlet.payload["custom_object"] == OBJECT_ID
+    assert dashlet.payload["config"]["entity_type"] == "custom_object"
+
+
+def test_custom_object_dashlet_on_a_live_generic_dashboard_errors(monkeypatch):
+    _live(monkeypatch, "generic_dashboard")
+    spec = {"api_name": "d1", "name": "Live", "dashlets": [_sum_dashlet()]}
+    with pytest.raises(PlanError, match=r"refuses on a 'generic_dashboard'\. Put"):
+        dash_planners.plan_update_dashboard(GROUP_ID, spec)
+
+
+def test_chart_group_dashlet_with_another_custom_object_errors_on_create(
+    no_dashboards,
+):
+    spec = _create_spec(
+        _sum_dashlet(custom_object=OTHER_OBJECT_ID),
+        type="chart_group",
+        custom_object=OBJECT_ID,
+    )
+    with pytest.raises(
+        PlanError,
+        match=rf"dashlet 'Sum' has custom_object {OTHER_OBJECT_ID}, but every "
+        rf"dashlet on a chart_group belongs to the chart group's object "
+        rf"\({OBJECT_ID}\)",
+    ):
+        dash_planners.plan_create_dashboard(spec)
+
+
+def test_chart_group_dashlet_with_another_custom_object_errors_on_update(
+    monkeypatch,
+):
+    _live(monkeypatch, "chart_group", OBJECT_ID)
+    spec = {
+        "api_name": "deals_charts",
+        "name": "Live",
+        "dashlets": [_sum_dashlet(custom_object=OTHER_OBJECT_ID)],
+    }
+    with pytest.raises(
+        PlanError, match=rf"belongs to the chart group's object \({OBJECT_ID}\)"
+    ):
+        dash_planners.plan_update_dashboard(GROUP_ID, spec)
+
+
+def test_chart_group_update_compares_against_the_live_object_not_the_spec(
+    monkeypatch,
+):
+    """An update can't change a chart group's custom_object (the server drops
+    it), so a dashlet is checked against the live object even when the spec
+    names another."""
+    _live(monkeypatch, "chart_group", OBJECT_ID)
+    spec = {
+        "api_name": "deals_charts",
+        "name": "Live",
+        "custom_object": OTHER_OBJECT_ID,
+        "dashlets": [_sum_dashlet(custom_object=OTHER_OBJECT_ID)],
+    }
+    with pytest.raises(PlanError, match=rf"chart group's object \({OBJECT_ID}\)"):
+        dash_planners.plan_update_dashboard(GROUP_ID, spec)
+
+    spec["dashlets"] = [_sum_dashlet(custom_object=OBJECT_ID)]
+    _, dashlet = dash_planners.plan_update_dashboard(GROUP_ID, spec).operations
+    assert (dashlet.kind, dashlet.action) == ("dashlet", "create")
+    assert dashlet.payload["custom_object"] == OBJECT_ID
+
+
+def test_spec_type_homepage_on_a_live_generic_dashboard_is_still_refused(
+    monkeypatch,
+):
+    """An update can't change a dashboard's type, so the live
+    generic_dashboard decides, not the spec's homepage."""
+    _live(monkeypatch, "generic_dashboard")
+    spec = {
+        "api_name": "d1",
+        "name": "Live",
+        "type": "homepage",
+        "dashlets": [_sum_dashlet()],
+    }
+    with pytest.raises(PlanError, match=r"refuses on a 'generic_dashboard'\. Put"):
+        dash_planners.plan_update_dashboard(GROUP_ID, spec)
+
+
+def test_spec_type_generic_on_a_live_chart_group_is_fine(monkeypatch):
+    _live(monkeypatch, "chart_group", OBJECT_ID)
+    spec = {
+        "api_name": "deals_charts",
+        "name": "Live",
+        "type": "generic_dashboard",
+        "dashlets": [_sum_dashlet()],
+    }
+    _, dashlet = dash_planners.plan_update_dashboard(GROUP_ID, spec).operations
+    assert (dashlet.kind, dashlet.action) == ("dashlet", "create")
+    assert dashlet.payload["config"]["entity_type"] == "custom_object"
+
+
+LIVE_DASHLET_ID = "3e1f5a7c-9b2d-4c6e-8f0a-1b3d5f7a9c2e"
+
+
+@pytest.mark.parametrize(
+    ("dashlet_object", "ok"),
+    [(OTHER_OBJECT_ID, False), (OBJECT_ID, True)],
+    ids=["spec_object", "live_object"],
+)
+def test_existing_dashlet_on_a_live_chart_group_is_checked_against_the_live_object(
+    monkeypatch, dashlet_object, ok
+):
+    """Updating a dashlet by id on a chart group: the spec's type and
+    custom_object are ignored, the live chart group's object decides."""
+    _live(monkeypatch, "chart_group", OBJECT_ID, dashlet_ids=(LIVE_DASHLET_ID,))
+    spec = {
+        "api_name": "deals_charts",
+        "name": "Live",
+        "type": "homepage",
+        "custom_object": OTHER_OBJECT_ID,
+        "dashlets": [_sum_dashlet(id=LIVE_DASHLET_ID, custom_object=dashlet_object)],
+    }
+    if not ok:
+        with pytest.raises(PlanError, match=rf"chart group's object \({OBJECT_ID}\)"):
+            dash_planners.plan_update_dashboard(GROUP_ID, spec)
+        return
+    _, dashlet = dash_planners.plan_update_dashboard(GROUP_ID, spec).operations
+    assert (dashlet.kind, dashlet.action) == ("dashlet", "update")
+    assert dashlet.existing_uuid == LIVE_DASHLET_ID
+    assert dashlet.parent_object_uuid == GROUP_ID
+    assert dashlet.payload["custom_object"] == OBJECT_ID
+
+
+def test_chart_group_dashlet_object_match_ignores_uuid_case(no_dashboards):
+    spec = _create_spec(
+        _sum_dashlet(custom_object=OBJECT_ID.upper()),
+        type="chart_group",
+        custom_object=OBJECT_ID,
+    )
+    _, dashlet = dash_planners.plan_create_dashboard(spec).operations
+    assert dashlet.payload["custom_object"] == OBJECT_ID.upper()
+
+
+@pytest.mark.parametrize(
+    ("dashlet_object", "ok"),
+    [("<deals_object_uuid>", True), ("<other_object_uuid>", False)],
+)
+def test_chart_group_dashlet_object_match_falls_back_to_strings(
+    no_dashboards, dashlet_object, ok
+):
+    """A placeholder isn't a UUID, so it's compared as written."""
+    spec = _create_spec(
+        _sum_dashlet(custom_object=dashlet_object),
+        type="chart_group",
+        custom_object="<deals_object_uuid>",
+    )
+    if ok:
+        _, dashlet = dash_planners.plan_create_dashboard(spec).operations
+        assert dashlet.payload["custom_object"] == dashlet_object
+    else:
+        with pytest.raises(PlanError, match="belongs to the chart group's object"):
+            dash_planners.plan_create_dashboard(spec)
+
+
+@pytest.mark.parametrize(
+    "dashlet_extra", [{}, {"custom_object": None}], ids=["omitted", "null"]
+)
+def test_chart_group_dashlet_without_custom_object_is_fine(
+    no_dashboards, dashlet_extra
+):
+    spec = _create_spec(
+        _sum_dashlet(**dashlet_extra), type="chart_group", custom_object=OBJECT_ID
+    )
+    _, dashlet = dash_planners.plan_create_dashboard(spec).operations
+    assert (dashlet.kind, dashlet.action) == ("dashlet", "create")
+    assert dashlet.payload.get("custom_object") is None
+
+
+@pytest.mark.parametrize(
+    "dashlet_extra", [{}, {"custom_object": None}], ids=["omitted", "null"]
+)
+def test_live_chart_group_dashlet_without_custom_object_is_fine(
+    monkeypatch, dashlet_extra
+):
+    _live(monkeypatch, "chart_group", OBJECT_ID)
+    spec = {
+        "api_name": "deals_charts",
+        "name": "Live",
+        "dashlets": [_sum_dashlet(**dashlet_extra)],
+    }
+    _, dashlet = dash_planners.plan_update_dashboard(GROUP_ID, spec).operations
+    assert (dashlet.kind, dashlet.action) == ("dashlet", "create")
+    assert dashlet.payload.get("custom_object") is None
 
 
 def test_pipeline_dashlet_on_generic_dashboard_is_fine(no_dashboards):
@@ -671,5 +935,7 @@ def test_pipeline_dashlet_on_generic_dashboard_is_fine(no_dashboards):
             }
         ],
     }
-    plan = dash_planners.plan_create_dashboard(spec)
-    assert len(plan.operations) == 2
+    board, dashlet = dash_planners.plan_create_dashboard(spec).operations
+    assert board.payload["type"] == "generic_dashboard"
+    assert (dashlet.kind, dashlet.action) == ("dashlet", "create")
+    assert dashlet.payload["config"]["entity_type"] == "pipeline"

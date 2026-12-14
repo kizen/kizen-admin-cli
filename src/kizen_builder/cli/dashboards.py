@@ -327,7 +327,11 @@ def dashboards_dashlet_config(
                 takes.append(f"--object ({dt.object_kind})")
             if dt.takes_field:
                 takes.append("--field")
-            note = " [dim](homepage only)[/dim]" if dt.homepage_only else ""
+            note = (
+                " [dim](not on generic dashboards)[/dim]"
+                if dt.not_on_generic_dashboard
+                else ""
+            )
             t.add_row(
                 dt.key,
                 f"{dt.report_type}/{dt.chart_type or '∅'}",
@@ -362,10 +366,11 @@ def dashboards_dashlet_config(
             "[dim]note: config has <...> placeholders — replace them, or "
             "re-run with --object/--field (api_names) to resolve live.[/dim]"
         )
-    if gen.homepage_only:
+    if gen.not_on_generic_dashboard:
         err_console.print(
-            "[dim]note: custom-object dashlet — only valid on a "
-            "type=homepage dashboard.[/dim]"
+            "[dim]note: custom-object dashlet - not allowed on a "
+            "generic_dashboard; use a homepage or the object's chart_group."
+            "[/dim]"
         )
 
     payload = (

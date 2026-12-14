@@ -368,9 +368,9 @@ To show each viewer only their own tickets, add `--filter '{"all": [{"field":
 "owner", "op": "is_me"}]}'`; see `kizen docs show dashboard`, "Showing each
 viewer their own records."
 
-Custom-object dashlets (`table_of_records`, `field_breakdown`) are
-**homepage-only** — `dashlet-config --full` picks `type: "homepage"` for
-this reason; see `kizen docs show dashboard`'s `⚠️` section.
+Custom-object dashlets (`table_of_records`, `field_breakdown`) **can't go on a
+`generic_dashboard`**, so `dashlet-config --full` picks `type: "homepage"`; see
+`kizen docs show dashboard`'s `⚠️` section.
 
 ```bash
 # dashlets 2 and 3: a status breakdown, and the activity leg's dashlet — added
@@ -474,7 +474,7 @@ kizen objects delete service_tickets --yes
   UUID-vs-api_name associations gotcha, `activity_custom_field`.
 - `kizen docs show automation` / `automation-step` — the step graph rules,
   `create_related_entity`, `schedule_activity`, `code_step` input binding.
-- `kizen docs show dashboard` — `dashlet-config`, the homepage-only
-  restriction, per-`entity_type` config shapes.
+- `kizen docs show dashboard` — `dashlet-config`, where custom-object dashlets
+  may go, per-`entity_type` config shapes.
 - `kizen docs show filters` — the filter DSL used by the condition step.
 - `kizen docs show code-steps` — writing and testing the `code_step` script.
