@@ -44,7 +44,9 @@ class DashletType:
     report_type: str
     chart_type: str
     summary: str
-    homepage_only: bool = False
+    # Kizen refuses it on a generic_dashboard; a homepage or the object's
+    # chart_group takes it (`kizen docs show dashboard`).
+    not_on_generic_dashboard: bool = False
     takes_object: bool = False
     takes_field: bool = False
     object_kind: str = "custom object"  # human hint for --object
@@ -59,7 +61,7 @@ TYPES: dict[str, DashletType] = {
         "table_of_records",
         "table",
         "Filterable list of records with chosen columns",
-        homepage_only=True,
+        not_on_generic_dashboard=True,
         takes_object=True,
         takes_field=True,
     ),
@@ -69,7 +71,7 @@ TYPES: dict[str, DashletType] = {
         "field_metrics",
         "donut",
         "Donut breaking records down by a dropdown/status field's values",
-        homepage_only=True,
+        not_on_generic_dashboard=True,
         takes_object=True,
         takes_field=True,
     ),
@@ -79,7 +81,7 @@ TYPES: dict[str, DashletType] = {
         "field_metrics",
         "numeric",
         "Numeric widget summing a number/money field",
-        homepage_only=True,
+        not_on_generic_dashboard=True,
         takes_object=True,
         takes_field=True,
     ),
@@ -89,7 +91,7 @@ TYPES: dict[str, DashletType] = {
         "field_metrics",
         "bar",
         "Bar chart bucketing a numeric field into ranges",
-        homepage_only=True,
+        not_on_generic_dashboard=True,
         takes_object=True,
         takes_field=True,
     ),
@@ -99,7 +101,7 @@ TYPES: dict[str, DashletType] = {
         "pivot_table",
         "table",
         "Pivot table cross-tabulating records by row/column fields",
-        homepage_only=True,
+        not_on_generic_dashboard=True,
         takes_object=True,
         takes_field=True,
     ),
@@ -257,7 +259,7 @@ class GeneratedDashlet:
 
     config: dict[str, Any]
     entity_type: str
-    homepage_only: bool
+    not_on_generic_dashboard: bool
     custom_object: str | None = (
         None  # dashlet-level custom_object (uuid/placeholder/None)
     )
@@ -318,7 +320,9 @@ def generate(
         if dt.takes_object and dt.entity_type in ("custom_object", "pipeline")
         else None
     )
-    return GeneratedDashlet(config, dt.entity_type, dt.homepage_only, custom_object)
+    return GeneratedDashlet(
+        config, dt.entity_type, dt.not_on_generic_dashboard, custom_object
+    )
 
 
 def build_dashlet_config(
@@ -454,10 +458,12 @@ def wrap_as_dashboard(
 ) -> dict[str, Any]:
     """Wrap a config in a full copy-paste-ready ``DashboardDef`` for `create`.
 
-    Picks ``homepage`` vs ``generic_dashboard`` from the dashlet type (custom
-    object dashlets are homepage-only). The dashboard ``api_name``/``name`` are
-    placeholders to rename. ``custom_object`` sets the dashlet-level object
-    link; when not given it falls back to the config's ``object_id`` (which
+    Picks ``homepage`` vs ``generic_dashboard`` from the dashlet type: a
+    custom-object dashlet isn't allowed on a ``generic_dashboard``, so it gets
+    a ``homepage`` (its object's ``chart_group`` would also take it). The
+    dashboard ``api_name``/``name`` are placeholders to rename.
+    ``custom_object`` sets the dashlet-level object link; when not given it
+    falls back to the config's ``object_id`` (which
     ``table_of_records`` doesn't carry — pass it explicitly there, or use
     :func:`generate`).
 
@@ -471,7 +477,7 @@ def wrap_as_dashboard(
     return {
         "api_name": "my_dashboard",
         "name": name,
-        "type": "homepage" if dt.homepage_only else "generic_dashboard",
+        "type": "homepage" if dt.not_on_generic_dashboard else "generic_dashboard",
         "dashlets": [
             {
                 "name": dt.summary,

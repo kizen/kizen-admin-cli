@@ -9,8 +9,12 @@ wrap, since those remain the wire-format source of truth (SOL-115).
 
 from __future__ import annotations
 
-import pytest
+import re
 
+import pytest
+from typer.testing import CliRunner
+
+import kizen_builder.cli as cli
 from kizen_builder.tools import dashlet_templates as tpl
 
 OBJECT_ID = "18a93b82-9925-4fd8-9c18-7d291412f0fa"
@@ -342,3 +346,30 @@ def test_bad_filter_field_is_the_dsl_message_prefixed(policies):
             object_ref="policies",
             filter_spec={"all": [{"field": "nope", "op": "is_me"}]},
         )
+
+
+# ---------------------------------------------------------------------------
+# not_on_generic_dashboard: the custom-object types, and the CLI's note
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dashlet_type", list(tpl.TYPES))
+def test_only_custom_object_types_are_kept_off_generic_dashboards(dashlet_type):
+    dt = tpl.TYPES[dashlet_type]
+    assert dt.not_on_generic_dashboard == (dt.entity_type == "custom_object")
+
+
+@pytest.mark.parametrize(
+    ("dashlet_type", "noted"), [("field_sum", True), ("pipeline_metric", False)]
+)
+def test_dashlet_config_notes_the_generic_dashboard_rule(dashlet_type, noted):
+    result = CliRunner().invoke(
+        cli.app, ["dashboards", "dashlet-config", "--type", dashlet_type]
+    )
+    assert result.exit_code == 0
+    stderr = " ".join(re.sub(r"\x1b\[[0-9;]*m", "", result.stderr).split())
+    note = (
+        "note: custom-object dashlet - not allowed on a generic_dashboard; "
+        "use a homepage or the object's chart_group."
+    )
+    assert (note in stderr) is noted

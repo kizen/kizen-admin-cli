@@ -172,14 +172,13 @@ def col(field_id: str, label: str, display_name: str | None = None) -> dict:
 # ---------------------------------------------------------------------------
 #
 # entity_type=custom_object dashlets (every builder below through
-# field_range_breakdown_config) can ONLY be added to a ``type: "homepage"``
-# dashboard — a ``generic_dashboard`` 400s with "Cannot create Custom Object
-# Dashlet for generic Dashboards" even though the dashlet's own config is
-# otherwise valid. Confirmed live 2026-07-20 (also true of the pre-existing
-# table_of_records/field_breakdown/field_sum/pivot_table builders, not just
-# the new ones — this was never actually exercised against a real
-# generic_dashboard before). pipeline/activity/email/static_content dashlets
-# further down this file have no such restriction.
+# field_range_breakdown_config) are refused only on a ``generic_dashboard``:
+# "Cannot create Custom Object Dashlet for generic Dashboards", confirmed live
+# 2026-07-20. A ``homepage`` or the object's ``chart_group`` takes them (read
+# from the Kizen web app source, 2026-12-10). pipeline/activity/email/
+# static_content dashlets further down this file have no such restriction.
+# The full rule, chart-group object matching included: `kizen docs show
+# dashboard`.
 
 _BASE_CONFIG: dict[str, Any] = {
     "entity_type": "custom_object",

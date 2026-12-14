@@ -40,15 +40,15 @@ kizen dashboards dashlet-config --type field_breakdown --object clinics --field 
   for example to the viewer's own. See
   [Showing each viewer their own records](#showing-each-viewer-their-own-records).
 - **`--full`** wraps the config in a full `DashboardDef` (picking `homepage`
-  vs `generic_dashboard` for you — see the homepage rule below). The dashlet
-  has no `layout`; add one before `create` — see
+  vs `generic_dashboard` for you — see the custom-object rule below). The
+  dashlet has no `layout`; add one before `create` — see
   [Layout & sizing](#layout--sizing--dont-guess-wh).
-- Guidance (placeholders present, homepage-only) prints to **stderr**, so
-  stdout stays pure JSON you can pipe.
+- Guidance (placeholders present, not allowed on a `generic_dashboard`)
+  prints to **stderr**, so stdout stays pure JSON you can pipe.
 
 ### Dashlet types
 
-| `--type` | entity_type | report/chart | takes | homepage-only |
+| `--type` | entity_type | report/chart | takes | not on `generic_dashboard` |
 |----------|-------------|--------------|-------|:---:|
 | `table_of_records` | custom_object | table_of_records / table | `--object` `--field`* | ✓ |
 | `field_breakdown` | custom_object | field_metrics / donut | `--object` `--field` | ✓ |
@@ -65,10 +65,10 @@ kizen dashboards dashlet-config --type field_breakdown --object clinics --field 
 
 \* `--field` seeds one example column/row; add the rest by hand.
 
-- **Custom-object dashlets are homepage-only.** The five `custom_object` types
-  above 400 on a `generic_dashboard` ("Cannot create Custom Object Dashlet for
-  generic Dashboards") — put them on a `type: "homepage"` dashboard. The
-  planner catches this before apply; `--full` sets the right type for you.
+- **Custom-object dashlets can't go on a `generic_dashboard`.** Put the five
+  `custom_object` types above on a `homepage` or on their object's
+  `chart_group` (the `⚠️` section below has the rule). The planner catches it
+  before apply; `--full` picks `homepage`.
 - **Copying a live dashlet still works** (`dashboards get <id> --raw`) if you
   want to mirror an existing one, but it's no longer the only path.
 
@@ -253,24 +253,33 @@ Every custom object appears to get a `chart_group` dashboard auto-created
 (`dashlets: []` until populated). They work fine and need no special
 permissions.
 
-## ⚠️ `entity_type: "custom_object"` dashlets are homepage-only
-
-Confirmed live 2026-07-20:
+## ⚠️ `entity_type: "custom_object"` dashlets: not on a `generic_dashboard`
 
 - **`table_of_records`, `field_metrics` (donut/numeric/bar), and `pivot_table`
-  can only be created on a `homepage`.** A `generic_dashboard` 400s with
-  *"Cannot create Custom Object Dashlet for generic Dashboards"* — true even of
-  configs that are otherwise perfectly valid and round-trip fine once moved to a
-  homepage. The CLI raises this at plan time rather than letting it 400 on apply.
+  are refused only on a `generic_dashboard`**: *"Cannot create Custom Object
+  Dashlet for generic Dashboards"*. A `homepage` or the object's `chart_group`
+  takes them. Confirmed 2026-12-10 against the server's validator (it checks
+  `is_generic_dashboard`); the 400 on a `generic_dashboard` confirmed live
+  2026-07-20. The CLI refuses it at plan time, including on a create spec
+  that leaves `type` out (that's a `generic_dashboard`).
+- **A `chart_group`'s dashlets all belong to the chart group's object.** A
+  dashlet's top-level `custom_object` that differs from the chart group's
+  `custom_object` 400s: *"All the dashlets belong to the same Custom Object
+  which is defined by the Chart Group itself. It cannot be changed."* Left out
+  or `null`, the server fills in the chart group's. Confirmed 2026-12-10
+  against the server's serializer. The CLI refuses a mismatch at plan time,
+  comparing against the spec's `custom_object` on `create` and the live one on
+  `update`. `config.object_id` isn't compared.
+- **A dashboard's `type` and `custom_object` can't change after creation.** An
+  update ignores both, so dashlets are checked against the dashboard as it is.
+  Confirmed 2026-12-10 against the server's serializer. On `update` the CLI's
+  checks above use the live `type` and `custom_object`, not the spec's.
 - **A dashlet's top-level `custom_object` key** (not `config.object_id`) **is
   itself rejected on a `generic_dashboard`**: *"Dashlets from Generic dashboards
   types don't accept 'custom_object' key"*. Leave it `None` there even for
   custom-object metric dashlets; a homepage dashlet may set it.
 - `entity_type: "pipeline"`, `"activity"`, `"email"`, and `"static_content"`
   have no such restriction — confirmed working on both.
-
-`entity_type: "custom_object"` dashlets also round-trip fine on a `chart_group`
-dashboard, which makes sense: it's specifically for one object's own charts.
 
 ## `sharing_settings` is required on create
 
@@ -337,7 +346,7 @@ goal/progress-bar at all.
 Every shape below confirmed live 2026-07-20, either read from a real dashboard or
 round-tripped by creating a dashlet and reading its config back.
 
-- **`custom_object`** (homepage-only): `table_of_records_config`,
+- **`custom_object`** (not on a `generic_dashboard`): `table_of_records_config`,
   `field_breakdown_config` (`chart_type=donut`,
   `metric_type=fields_value_breakdown`, discrete buckets), `field_sum_config`
   (`chart_type=numeric`, `metric_type=fields_value_sum`),
@@ -443,7 +452,8 @@ There are two ways in, and both compile against the dashlet's object:
   `in_group_ids` or `not_in_group_ids`, passed through; anything else exits 2.
 - In a `dashboards create|update` spec, set a dashlet's `config.filters` to a
   filter spec. The planner compiles it against the dashlet's `custom_object`,
-  or else `config.object_id`. Wire filters, such as a `custom_filters` block
+  else a `chart_group`'s own (which the server gives the dashlet), else
+  `config.object_id`. Wire filters, such as a `custom_filters` block
   from `dashboards get --raw`, pass through unchanged, so a read-back dashlet
   re-applies as it was.
 
