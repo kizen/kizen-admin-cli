@@ -14,6 +14,19 @@ called out explicitly under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Relationship values given by name now resolve to the related record** (by
+  email for contacts) in `records create|update|upsert|set-field`, and an empty
+  `--field api_name=` clears a field instead of failing with a 400. A name
+  that matches no record, or more than one, is a plan error that `--dry-run`
+  shows, naming the value.
+
+### Changed
+
+- **A JSON record spec's `""` values are now skipped**, like blank CSV cells,
+  instead of being sent. Use `null` to clear a field.
+
 ## [0.9.1] — 2026-12-14
 
 ### Fixed
