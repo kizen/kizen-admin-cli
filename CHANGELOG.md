@@ -14,6 +14,16 @@ called out explicitly under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`smart-connectors seeds add`/`remove` keep every other seed's fields.** A
+  seed added with `--no-regenerate`, or re-added with new `--field`s without a
+  refresh, was re-saved as `kizen_id` only by the next seed change, because its
+  fields were rebuilt from the script instead of read from the connector.
+  `seeds list` now shows each seed's saved fields and marks one whose script
+  view is out of date. `seeds remove --dry-run --json` no longer carries
+  `dropped_columns`, since a remove can't drop another seed's fields.
+
 ## [0.9.1] — 2026-12-14
 
 ### Fixed
