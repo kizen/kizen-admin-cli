@@ -1601,7 +1601,7 @@
                                                                                                     
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    object_api_name      <str>  Parent object api_name. [required]                              │
-│ *    category_name        <str>  Display name of the category to delete. [required]              │
+│ *    category_name        <str>  Display name or UUID of the category to delete. [required]      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --dry-run            Show the plan without applying.                                             │
@@ -1618,7 +1618,7 @@
                                                                                                     
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    object_api_name      <str>  Parent object api_name. [required]                              │
-│ *    category_name        <str>  Current display name of the category. [required]                │
+│ *    category_name        <str>  Current display name or UUID of the category. [required]        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ *  --name             <str>  New display name. [required]                                        │
@@ -2152,7 +2152,7 @@
 │ --api-name                       <str>  New field api_name (single-field mode).                  │
 │ --name                           <str>  Human display name (single-field mode).                  │
 │ --type                           <str>  Field type (text, dropdown, rating, etc.).               │
-│ --category                       <str>  Display name of the target category.                     │
+│ --category                       <str>  Display name or UUID of the target category.             │
 │ --spec-file                      <str>  Bulk mode: path to a JSON list of field objects (or an   │
 │                                         object with a "fields" list). Omit with stdin to read    │
 │                                         the spec from stdin. One plan/confirm/apply for the      │
@@ -2271,7 +2271,7 @@
 │ --name                          <str>  New display name (optional).                              │
 │ --description                   <str>  New description (use empty string to clear).              │
 │ --hidden           --visible           Set hidden flag.                                          │
-│ --category                      <str>  Move to a different category (display name).              │
+│ --category                      <str>  Move to a different category (display name or UUID).      │
 │ --dry-run                              Show the plan without applying.                           │
 │ --yes          -y                      Skip the y/N confirmation prompt.                         │
 │ --json                                 Emit JSON (plan with --dry-run, results otherwise). `raw` │

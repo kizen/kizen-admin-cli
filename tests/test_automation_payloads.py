@@ -5055,6 +5055,61 @@ def test_plan_create_omitted_active_defaults_false(patch_live_lookups):
     assert op.preview["active"] is False
 
 
+HYPHENATED = "example-pipeline_project"
+
+
+@pytest.fixture
+def hyphenated_object(patch_live_lookups, monkeypatch):
+    """An object built in the UI whose api_name has a hyphen."""
+    import kizen_builder.tools.planners.automations as ma
+
+    obj = patch_live_lookups("tax_lot")
+    obj["api_name"] = HYPHENATED
+    monkeypatch.setattr(
+        ma,
+        "get_object",
+        lambda api_name: (
+            obj if api_name == HYPHENATED else patch_live_lookups(api_name)
+        ),
+    )
+    return obj
+
+
+def test_plan_create_resolves_a_hyphenated_target_object(hyphenated_object):
+    spec = {
+        "api_name": "on_new_project",
+        "name": "On New Project",
+        "type": "record_based",
+        "target_object": HYPHENATED,
+        "triggers": [
+            {
+                "trigger_type": "new_entity_created",
+                "order": 0,
+                "trigger_new_entity_created": {},
+            }
+        ],
+        "steps": [],
+    }
+    (op,) = plan_create_automation(spec).operations
+    assert op.payload["custom_object_id"] == hyphenated_object["id"]
+
+
+def test_steps_add_builds_its_automation_for_a_hyphenated_live_target():
+    from kizen_builder.tools.automations import _payload_auto
+
+    payload = {"name": "A", "api_name": "a", "type": "record_based", "steps": []}
+    assert _payload_auto(payload, HYPHENATED).target_object == HYPHENATED
+
+
+def test_create_related_entity_target_object_alias_takes_a_hyphenated_object():
+    from kizen_builder.models.spec import ActionCreateRelatedEntityConfig
+
+    block = ActionCreateRelatedEntityConfig.model_validate(
+        {"target_object": HYPHENATED}
+    )
+    assert block.target_object == HYPHENATED
+
+
 # ---------------------------------------------------------------------------
 # diff_automation: live vs. spec-as-applied, no write
 # ---------------------------------------------------------------------------

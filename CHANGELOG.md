@@ -14,6 +14,16 @@ called out explicitly under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Specs can reference objects whose api_name has a hyphen.** Automation
+  `target_object`, relationship `target_object` and `create_related_entity`
+  refused api_names like `example-pipeline_project`, which Kizen gives some
+  objects built in the UI. **`relation.target_category` takes a category's
+  display name or UUID.** It refused any name with a space. `fields
+  create|update --category`, a field spec's `category` key and `categories
+  update|delete` also accept a category UUID now.
+
 ## [0.9.1] — 2026-12-14
 
 ### Fixed
