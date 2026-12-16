@@ -366,14 +366,15 @@ CLI: `kizen smart-connectors seeds list|add|remove`. The wire details:
   reads as not found to the SQL — a match-or-create connector re-creates it on
   every run. `seeds add --filter-group` warns when the segment covers fewer
   records than the object has.
-- `fields_ids` (write-only — it doesn't come back on a read) picks which fields
-  come along; the server always includes `kizen_id`. Omitting it exposes only
-  `kizen_id` (confirmed live 2026-09-25).
-  Since a whole-list save re-sends every seed, `seeds add`/`remove` rebuild
-  `fields_ids` for each seed they re-save from its seed table's
-  `columns_mapping`, so a replace without `--field` keeps the current columns
-  (confirmed live 2026-10-05). A seed not yet in the script has no table to
-  rebuild from; the preview says it's re-saved as `kizen_id` only.
+- `fields_ids` picks which fields come along; the server always includes
+  `kizen_id`. Omitting it exposes only `kizen_id` (confirmed live 2026-09-25).
+  The read doesn't return `fields_ids`; it returns the saved fields as
+  `fields` (each with `id` and `name`, `[]` for none), whether or not the seed
+  is in the script yet. A deleted field drops out of the saved list. Since a
+  whole-list save re-sends every seed, `seeds add`/`remove` re-send each seed's
+  saved fields, so every seed keeps its fields through any change, refreshed or
+  not, and a replace without `--field` keeps them too (confirmed live
+  2026-12-16).
 - Only the field types in `metadata.kizen_data_seeds_allowed_field_types` can be
   seeded.
 
@@ -382,9 +383,14 @@ to `config_metadata.seed_tables` **the next time `get-file-template` runs** —
 PATCHing `kizen_data_seeds` does **not** retroactively populate an
 already-generated script's `seed_tables`. A saved seed is inert until
 regeneration, which is why `seeds add` regenerates by default (`seeds list`
-shows `in_script` so you can see which state each seed is in). Regeneration
-keeps the existing `user_script` and takes only the fresh `config_metadata`, so
-adding a seed doesn't discard SQL you've been iterating on.
+shows `in_script` so you can see which state each seed is in, plus each seed's
+saved fields, and marks a seed whose view's columns lag behind them as `stale`
+until a refresh: any `seeds add` or `seeds remove` without
+`--no-regenerate`). Each view column is named after its field's `name`, for
+every seedable field type, relationships included (confirmed live 2026-12-16).
+Regeneration keeps the existing `user_script` and takes only the fresh
+`config_metadata`, so adding a seed doesn't discard SQL you've been iterating
+on.
 
 `pull` **exports each seeded object's rows** to `data/<seed name>` — the seed
 table's `name` verbatim, since the runtime appends no extension, so
