@@ -8,7 +8,11 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from kizen_builder.models.spec._base import ApiName, RelationCardinality, RelationType
+from kizen_builder.models.spec._base import (
+    ObjectApiName,
+    RelationCardinality,
+    RelationType,
+)
 
 _API_SPELLINGS = {
     "display_name": "name",
@@ -79,7 +83,7 @@ class RelationConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    target_object: ApiName = Field(
+    target_object: ObjectApiName = Field(
         description="api_name of the target custom object. Must exist in this spec."
     )
     relation_type: RelationType | RelationCardinality | None = Field(
@@ -98,11 +102,13 @@ class RelationConfig(BaseModel):
         default=None,
         description="Display label for the inverse relation on the target object.",
     )
-    target_category: ApiName | None = Field(
+    target_category: str | None = Field(
         default=None,
+        min_length=1,
         description=(
-            "api_name of the field category on the target object where the inverse "
-            "relation field should live. If omitted, Kizen picks a default."
+            "Display name or UUID of the field category on the target object "
+            "where the inverse relation field goes. If omitted, the target's "
+            "first category is used."
         ),
     )
 
