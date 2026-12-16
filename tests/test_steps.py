@@ -9,8 +9,14 @@ initialize_variable steps must lead the automation).
 
 from __future__ import annotations
 
-import pytest
+import copy
+import json
 
+import pytest
+from typer.testing import CliRunner
+
+from kizen_builder import cli
+from kizen_builder.tools import automations as auto_tools
 from kizen_builder.tools.plans import PlanError
 from kizen_builder.tools.steps import (
     children_of,
@@ -165,6 +171,169 @@ def test_insert_into_branch(kitchen: dict) -> None:
         assert moved["parent_key"] == new["key"]
         assert moved["parent_yes_no"] == ""
     assert validate_payload(kitchen) == []
+
+
+def _mk_branching(payload: dict, step_type: str) -> dict:
+    """A copy of the payload's first condition or goal, as a new step."""
+    step = copy.deepcopy(next(s for s in payload["steps"] if s["type"] == step_type))
+    step.pop("id", None)
+    for trigger in (step.get("step_goal") or {}).get("triggers") or []:
+        trigger.pop("id", None)
+    step["key"] = synthesize_key(payload, step_type)
+    return step
+
+
+@pytest.mark.parametrize("adopt_branch", ["yes", "no"])
+def test_insert_condition_into_chain_puts_adopted_on_a_branch(
+    kitchen: dict, adopt_branch: str
+) -> None:
+    delay = _key_of(kitchen, "delay")
+    kids_before = [c["key"] for c in children_of(kitchen, delay)]
+    new = _mk_branching(kitchen, "condition")
+    report = insert_step(kitchen, new, parent_key=delay, adopt_branch=adopt_branch)
+    assert report["adopted"] == kids_before
+    for kid in kids_before:
+        moved = find_step(kitchen, kid)
+        assert moved["parent_key"] == new["key"]
+        assert moved["parent_yes_no"] == moved["parent_condition"] == adopt_branch
+    assert new["parent_yes_no"] == ""
+    assert validate_payload(kitchen) == []
+
+
+def test_insert_goal_into_chain_puts_adopted_on_a_branch(kitchen: dict) -> None:
+    delay = _key_of(kitchen, "delay")
+    new = _mk_branching(kitchen, "goal")
+    report = insert_step(kitchen, new, parent_key=delay, adopt_branch="no")
+    assert report["adopted"] == ["s15_condition"]
+    assert find_step(kitchen, "s15_condition")["parent_yes_no"] == "no"
+    assert validate_payload(kitchen) == []
+
+
+def test_insert_condition_at_root_puts_old_root_on_a_branch(kitchen: dict) -> None:
+    new = _mk_branching(kitchen, "condition")
+    insert_step(kitchen, new, parent_key=None, adopt_branch="yes")
+    old_root = find_step(kitchen, "s00_initialize_variable")
+    assert (old_root["parent_key"], old_root["parent_yes_no"]) == (new["key"], "yes")
+    graph = [p for p in validate_payload(kitchen) if "initialize_variable" not in p]
+    assert graph == []
+
+
+@pytest.mark.parametrize("step_type", ["condition", "goal"])
+def test_insert_condition_that_would_adopt_needs_a_branch(
+    kitchen: dict, step_type: str
+) -> None:
+    delay = _key_of(kitchen, "delay")
+    with pytest.raises(PlanError) as e:
+        insert_step(kitchen, _mk_branching(kitchen, step_type), parent_key=delay)
+    assert str(e.value) == (
+        f"a new {step_type} would adopt s15_condition, and they need a branch: "
+        "pass --adopt-branch yes or --adopt-branch no to say which branch they "
+        "continue on, or --leaf to leave them where they are"
+    )
+    assert find_step(kitchen, "s15_condition")["parent_key"] == delay
+
+
+def test_insert_condition_as_a_leaf_needs_no_adopt_branch(kitchen: dict) -> None:
+    delay = _key_of(kitchen, "delay")
+    new = _mk_branching(kitchen, "condition")
+    report = insert_step(kitchen, new, parent_key=delay, adopt_children=False)
+    assert report["adopted"] == []
+    assert find_step(kitchen, "s15_condition")["parent_key"] == delay
+
+
+def test_insert_condition_with_nothing_to_adopt_needs_no_adopt_branch(
+    kitchen: dict,
+) -> None:
+    leaf = max(kitchen["steps"], key=lambda s: s["order"])["key"]
+    report = insert_step(kitchen, _mk_branching(kitchen, "condition"), leaf)
+    assert report["adopted"] == []
+
+
+@pytest.mark.parametrize("parent_type", ["condition", "goal"])
+def test_insert_under_condition_without_branch_refuses(
+    kitchen: dict, parent_type: str
+) -> None:
+    parent = _key_of(kitchen, parent_type)
+    with pytest.raises(PlanError) as e:
+        insert_step(kitchen, _mk_stop(kitchen), parent_key=parent)
+    assert str(e.value) == (
+        f"'{parent}' is a {parent_type}: pass --branch yes or --branch no to say "
+        "which branch the new step goes on"
+    )
+
+
+@pytest.mark.parametrize(
+    "new_type, placement, message",
+    [
+        (
+            "stop_execution",
+            {"adopt_branch": "yes"},
+            "--adopt-branch only applies when the new step is a condition or goal",
+        ),
+        (
+            "condition",
+            {"adopt_branch": "no", "adopt_children": False},
+            "--adopt-branch and --leaf can't be used together",
+        ),
+        (
+            "condition",
+            {"adopt_branch": "maybe"},
+            "adopt_branch must be 'yes' or 'no', got 'maybe'",
+        ),
+    ],
+)
+def test_insert_adopt_branch_misuse_refuses(
+    kitchen: dict, new_type: str, placement: dict, message: str
+) -> None:
+    delay = _key_of(kitchen, "delay")
+    if new_type == "stop_execution":
+        new = _mk_stop(kitchen)
+    else:
+        new = _mk_branching(kitchen, new_type)
+    with pytest.raises(PlanError) as e:
+        insert_step(kitchen, new, parent_key=delay, **placement)
+    assert str(e.value) == message
+
+
+def _steps_add_dry_run(monkeypatch, kitchen: dict, *flags: str):
+    """`steps add --dry-run` of a condition under the kitchen sink's delay."""
+    new = _mk_branching(kitchen, "condition")
+    monkeypatch.setattr(auto_tools, "check_step_spec", lambda *a: [])
+    monkeypatch.setattr(auto_tools, "build_wire_step", lambda *a: new)
+
+    def patch_steps(_api, mutate, execute):
+        report = mutate(kitchen, {})
+        return {
+            "revision_before": 1,
+            "report": report,
+            "payload": kitchen,
+            "validation_problems": validate_payload(kitchen),
+        }
+
+    monkeypatch.setattr(auto_tools, "patch_steps", patch_steps)
+    spec = {"step_type": "condition", "step_condition": new["step_condition"]}
+    argv = ["automations", "steps", "add", "a", "--parent", _key_of(kitchen, "delay")]
+    return CliRunner().invoke(
+        cli.app, [*argv, *flags, "--dry-run"], input=json.dumps(spec)
+    )
+
+
+def test_steps_add_condition_without_adopt_branch_is_refused(
+    monkeypatch, kitchen: dict
+) -> None:
+    result = _steps_add_dry_run(monkeypatch, kitchen)
+    assert result.exit_code != 0
+    assert "--adopt-branch yes or --adopt-branch no" in result.stderr
+    assert "--leaf" in result.stderr
+
+
+def test_steps_add_condition_with_adopt_branch_validates(
+    monkeypatch, kitchen: dict
+) -> None:
+    result = _steps_add_dry_run(monkeypatch, kitchen, "--adopt-branch", "no")
+    assert result.exit_code == 0, result.output
+    assert "validated" in result.stdout
+    assert find_step(kitchen, "s15_condition")["parent_yes_no"] == "no"
 
 
 def test_insert_branch_under_non_condition_refuses(kitchen: dict) -> None:

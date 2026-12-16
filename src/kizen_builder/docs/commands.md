@@ -357,7 +357,7 @@ kizen business-variables delete <api_name>
 
 # patch one automation step (GET → translate → mutate node → validate → atomic PUT)
 kizen automations steps edit <api> <key> [--spec-file path | < stdin]
-kizen automations steps add <api> --parent <key> [--branch yes|no] [--leaf] [--spec-file | < stdin]
+kizen automations steps add <api> --parent <key> [--branch yes|no] [--adopt-branch yes|no] [--leaf] [--spec-file | < stdin]
 kizen automations steps remove <api> <key> [--cascade]
 
 # notify_member_via_email step content (a separate resource, not inline — see below)

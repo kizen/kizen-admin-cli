@@ -14,6 +14,14 @@ called out explicitly under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`automations steps add` of a condition or goal no longer leaves the steps
+  it adopts with no branch:** pass `--adopt-branch yes|no` (or `--leaf`).
+  `--parent <condition>` without `--branch` is refused, and the dry run of any
+  write now flags a step under a condition or goal with no branch instead of
+  reporting it valid.
+
 ## [0.9.1] — 2026-12-14
 
 ### Fixed
