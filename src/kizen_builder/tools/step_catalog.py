@@ -773,6 +773,32 @@ _CONDITION = Guide(
             },
         ),
         Variant(
+            "variable_is_true",
+            "Yes when a boolean variable is true.",
+            {
+                "type": "custom_filter",
+                "filter_config": {
+                    "all": [
+                        {
+                            "variable_value": "<boolean variable>",
+                            "op": "=",
+                            "value": True,
+                        }
+                    ]
+                },
+            },
+        ),
+        Variant(
+            "variable_not_blank",
+            "Yes when a variable has a value.",
+            {
+                "type": "custom_filter",
+                "filter_config": {
+                    "all": [{"variable_value": "<variable>", "op": "not_blank"}]
+                },
+            },
+        ),
+        Variant(
             "variable_vs_record_variable_field",
             "Yes when a string variable equals a field of the record in a "
             "record variable.",
@@ -832,7 +858,7 @@ _CONDITION = Guide(
         Lookup(
             "filter_config.all[].field",
             "kizen objects get <object>",
-            "a field api_name on the automation's object",
+            "a field api_name on the automation's object (none on a global automation)",
         ),
         Lookup("group_ids", "kizen filter-groups list <object>", "UUID"),
         Lookup(
@@ -849,17 +875,19 @@ _CONDITION = Guide(
         "field also takes a single employee variable). For a dropdown the "
         "array holds option names or option UUIDs.",
         "`variable_value` tests a string, number, date or date-time "
-        "variable against a `value` or a `record_variable_field`, and a date "
-        "or date-time one with the relative date ops. A field "
+        "variable against a `value` or a `record_variable_field`, a date "
+        "or date-time one with the relative date ops, a boolean one with = "
+        "true or false, and any variable with is_blank or not_blank. A field "
         "also takes `record_variable_field` in place of `value`: "
         '"<record variable>.<field>", where the record variable holds one '
         "record. The ops are in `kizen docs show filters`, 'Variable-"
-        "comparison clauses'; a blank check on a variable stays in the wire "
-        "form.",
+        "comparison clauses'.",
         "`record_variable` on a field clause tests that field on the record "
         "in a record variable, with any op and value the field takes "
         "(`kizen docs show filters`, 'Filtering on a record variable's "
         "field').",
+        "On a global automation, a filter_config can test variables "
+        "(variable_value) and record variables' fields (record_variable) only.",
     ),
     concepts=("filter", "variable", "field", "merge-fields"),
     doc="kizen docs show filters",

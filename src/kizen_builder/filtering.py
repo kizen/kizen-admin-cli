@@ -64,21 +64,23 @@ def set_default_client(client):
 @contextlib.contextmanager
 def filter_context(obj_id, client=None):
     """Resolve field names against ``obj_id`` for the conditions serialized
-    inside the block."""
+    inside the block. ``obj_id`` None sets no object, for a global
+    automation's condition step: its rules test variables only."""
     prev_client = getattr(_local_filter_cx, "client", None)
     prev_obj_id = getattr(_local_filter_cx, "obj_id", None)
     if client is None:
         client = get_default_client()
 
-    try:
-        UUID(obj_id)
-        is_uuid = True
-    except ValueError:
-        is_uuid = False
-    # Resolved outside the except block so a LookupError isn't chained to
-    # the UUID parse failure.
-    if not is_uuid:
-        obj_id = client.custom_object(obj_id)["id"]
+    if obj_id is not None:
+        try:
+            UUID(obj_id)
+            is_uuid = True
+        except ValueError:
+            is_uuid = False
+        # Resolved outside the except block so a LookupError isn't chained to
+        # the UUID parse failure.
+        if not is_uuid:
+            obj_id = client.custom_object(obj_id)["id"]
 
     _local_filter_cx.client = client
     _local_filter_cx.obj_id = obj_id
@@ -294,6 +296,9 @@ _VARIABLE_COMPARISON_KINDS = {
     "date": "date",
     "datetime": "date",
 }
+# A variable of any kind tested for a value. Both send condition "is_blank"
+# with value true or false (confirmed live 2026-12-16).
+_VARIABLE_BLANK_OPS = ("is_blank", "not_blank")
 
 
 class VariableReferenceError(ValueError):
@@ -413,6 +418,8 @@ class FilterCondition:
                 raise VariableReferenceError(no_stage)
             rv_obj = client.custom_object(rv["data_subtype"])
             obj_id = rv_obj["id"]
+        elif obj_id is None:
+            raise ValueError(f"field '{self.field}' has no object to resolve against")
         field = client.get_field(obj_id, self.field)
 
         if field is None:
@@ -710,22 +717,36 @@ class VariableValue:
     def as_dict(self, parent=None):
         var = self.variable
         rvf = self.record_variable_field
+        name = var["name"]
         type_ = var["data_type"] + (" array" if var.get("is_array") else "")
+        head = {
+            "type": "variable",
+            "subtype": "automation_variable",
+            "lhs_variable_name": name,
+        }
+        # Kizen writes the editor's layout for the blank and boolean rules
+        # (confirmed live 2026-12-16), so they carry none.
+        if self.op in _VARIABLE_BLANK_OPS:
+            # true is blank, false has a value. The editor writes
+            # "is_not_blank" only as the layout's token.
+            return {**head, "condition": "is_blank", "value": self.op == "is_blank"}
+        if type_ == "boolean":
+            return {**head, **self._boolean_clause()}
+        if isinstance(self.value, bool):
+            raise VariableReferenceError(
+                f"variable '{name}' ({type_}) takes a string or number \"value\"; "
+                "true and false are only for a boolean variable"
+            )
         if self.op in _RELATIVE_DATE_OPS:
             return self._relative_clause(type_)
         condition, token = _comparison(
             _VARIABLE_COMPARISON_KINDS,
             type_,
             self.op,
-            f"variable '{var['name']}'",
+            f"variable '{name}'",
             "a record variable field" if rvf else "a value",
         )
-        clause = {
-            "type": "variable",
-            "subtype": "automation_variable",
-            "lhs_variable_name": var["name"],
-            "condition": condition,
-        }
+        clause = {**head, "condition": condition}
         if rvf is None:
             return {**clause, "rhs_value": str(self.value), "rhs_value_type": "static"}
         client = get_cx_client()
@@ -746,6 +767,22 @@ class VariableValue:
                 ["entity_variable_field", _field_ref(rvf_obj, rvf_field)],
             ],
         }
+
+    def _boolean_clause(self):
+        """The editor's only boolean test: ``=`` a JSON true or false. Kizen
+        writes no layout for ``!=`` or a string value (2026-12-16)."""
+        name = self.variable["name"]
+        if self.op != "=":
+            raise VariableReferenceError(
+                f"op '{self.op}' can't test boolean variable '{name}'. Use one "
+                f"of: =, {', '.join(_VARIABLE_BLANK_OPS)}"
+            )
+        if not isinstance(self.value, bool):
+            raise VariableReferenceError(
+                f'variable \'{name}\' is a boolean; test it with "op": "=" and '
+                '"value": true or false'
+            )
+        return {"condition": "=", "rhs_value": self.value, "rhs_value_type": "static"}
 
     def _relative_clause(self, type_):
         name, op, value = self.variable["name"], self.op, self.value
@@ -781,20 +818,26 @@ def _filter_type_entry(client, filter_type):
     """The ``filter_type`` entry every layout opens with. Its vars name the
     filtered object, even when the rule tests a record variable's field.
     In a search step that's taken to be the searched object, unconfirmed
-    where it differs from the automation's."""
+    where it differs from the automation's. With no object (a global
+    automation's condition step) they name none, as the editor and Kizen
+    save it (confirmed live 2026-12-16)."""
     obj_id = get_cx_obj_id()
-    obj = client.custom_object(obj_id)
+    object_vars = []
+    if obj_id is not None:
+        obj = client.custom_object(obj_id)
+        object_type = (
+            "client_client"
+            if obj.get("fetch_url") == "client"
+            else obj.get("object_type")
+        )
+        object_vars = [["custom_object_id", obj_id], ["object_type", object_type]]
     tags = client.get_field("client_client", "tags")
-    object_type = (
-        "client_client" if obj.get("fetch_url") == "client" else obj.get("object_type")
-    )
     return [
         "filter_type",
         {
             "vars": [
                 ["fields_settings_search", True],
-                ["custom_object_id", obj_id],
-                ["object_type", object_type],
+                *object_vars,
                 ["client_tag_field_id", tags["id"] if tags else None],
             ],
             "filter_type": filter_type,
@@ -1904,7 +1947,8 @@ def as_custom_filters(expr):
 # "variable" (condition and search steps only) compares the field to
 # an automation variable instead of a literal, with the ops in _VARIABLE_OPS.
 # "record_variable_field" and "variable_value" (the same steps only) take
-# the ops in _COMPARISONS, and "variable_value" the relative date ops.
+# the ops in _COMPARISONS, and "variable_value" the relative date ops,
+# _VARIABLE_BLANK_OPS, and "=" true/false on a boolean variable.
 # "record_variable" (the same steps only) moves the field to a record
 # variable's record.
 # ---------------------------------------------------------------------------
@@ -2230,11 +2274,13 @@ def _variable_value_condition(spec, variables):
     _need_variables(variables)
     op = spec.get("op")
     allowed = {"variable_value", "op", "value", "record_variable_field"}
-    if op in _RELATIVE_DATE_OPS:
+    if op in _RELATIVE_DATE_OPS or op in _VARIABLE_BLANK_OPS:
         allowed.update(_RELATIVE_DATE_UNITS)
     unknown = set(spec) - allowed
     if unknown:
         raise ValueError(f"unknown keys in condition: {sorted(unknown)}")
+    if op in _VARIABLE_BLANK_OPS and set(spec) - {"variable_value", "op"}:
+        raise ValueError(f'op "{op}" takes no "value"')
     _one_compared_to(spec)
     name = spec["variable_value"]
     if not isinstance(name, str) or name not in variables:
@@ -2242,6 +2288,8 @@ def _variable_value_condition(spec, variables):
             f"variable '{name}' isn't declared in this automation"
         )
     variable = {"name": name, **variables[name]}
+    if op in _VARIABLE_BLANK_OPS:
+        return VariableValue(variable, op)
     if op in _RELATIVE_DATE_OPS:
         _takes_no_compared_to(op, spec)
         value = _relative_value(op, spec.get("days"), spec.get("hours"))
@@ -2250,7 +2298,10 @@ def _variable_value_condition(spec, variables):
         rvf = _record_variable(spec["record_variable_field"], variables)
         return VariableValue(variable, spec.get("op"), record_variable_field=rvf)
     value = spec.get("value")
-    if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+    # A boolean variable's value, and a bool on another kind, are checked
+    # with its kind at serialization.
+    is_boolean = variable["data_type"] == "boolean" and not variable.get("is_array")
+    if not (isinstance(value, (str, int, float)) or is_boolean):
         raise ValueError(
             '"variable_value" takes a string or number "value", or a '
             '"record_variable_field"'
