@@ -51,12 +51,16 @@ def _parse_field_flags(fields: list[str]) -> dict[str, Any]:
     return mapping
 
 
-def _read_records_spec(spec_file: str) -> tuple[list[dict[str, Any]], bool]:
+def _read_records_spec(
+    spec_file: str, skip_blank_json: bool = False
+) -> tuple[list[dict[str, Any]], bool]:
     """Read a batch of record mappings from a CSV or JSON file (or stdin).
 
     JSON may be a single object or a list of objects. CSV uses the header row
     as field api_names; blank cells are skipped (so a sparse wide sheet only
-    sets the columns it fills). Returns `(records, from_stdin)`.
+    sets the columns it fills). `skip_blank_json` drops JSON `""` values the
+    same way, for the per-record verbs; JSON `null` is always kept and clears
+    the field. Returns `(records, from_stdin)`.
     """
     if spec_file:
         text = read_text_file(spec_file, "--spec-file")
@@ -82,7 +86,17 @@ def _read_records_spec(spec_file: str) -> tuple[list[dict[str, Any]], bool]:
                 "[red]error:[/red] no records found in the CSV/JSON input."
             )
             raise typer.Exit(code=2)
-        return [dict(r) for r in records], from_stdin
+        rows = [dict(r) for r in records]
+        if skip_blank_json:
+            rows = [
+                {
+                    k: v
+                    for k, v in r.items()
+                    if k == "id" or not (isinstance(v, str) and not v.strip())
+                }
+                for r in rows
+            ]
+        return rows, from_stdin
 
     import csv
     import io
@@ -115,7 +129,8 @@ def records_create(
         [],
         "--field",
         "-f",
-        help="Set a field: --field api_name=value (repeatable). One record.",
+        help="Set a field: --field api_name=value (repeatable). One record. "
+        "An empty value (api_name=) clears the field.",
     ),
     spec_file: str = typer.Option(
         "",
@@ -134,8 +149,9 @@ def records_create(
     """Create one record (via --field) or many (via CSV/JSON spec).
 
     Field values are resolved against the live object schema: dropdown/status
-    option labels become option ids, relationship values become record refs,
-    and booleans/numbers are coerced. Provide a full wire `fields` list per
+    option labels become option ids, relationship values (a UUID, or the
+    related record's name, email for contacts) become record refs, and
+    booleans/numbers are coerced. Provide a full wire `fields` list per
     record in a JSON spec if you need exact control.
     """
     from_stdin = False
@@ -145,7 +161,7 @@ def records_create(
     if field:
         records = [_parse_field_flags(field)]
     else:
-        records, from_stdin = _read_records_spec(spec_file)
+        records, from_stdin = _read_records_spec(spec_file, skip_blank_json=True)
 
     _run_mutation(
         lambda: record_planners.plan_create_records(object_api_name, records),
@@ -170,7 +186,8 @@ def records_update(
         [],
         "--field",
         "-f",
-        help="Set a field: --field api_name=value (repeatable).",
+        help="Set a field: --field api_name=value (repeatable). "
+        "An empty value (api_name=) clears the field.",
     ),
     spec_file: str = typer.Option(
         "",
@@ -210,7 +227,7 @@ def records_update(
                 "[red]error:[/red] --field needs a record UUID; use --spec-file for bulk."
             )
             raise typer.Exit(code=2)
-        records, from_stdin = _read_records_spec(spec_file)
+        records, from_stdin = _read_records_spec(spec_file, skip_blank_json=True)
 
     _run_mutation(
         lambda: record_planners.plan_update_records(object_api_name, records),
@@ -236,7 +253,8 @@ def records_upsert(
         [],
         "--field",
         "-f",
-        help="Set a field: --field api_name=value (repeatable). One record.",
+        help="Set a field: --field api_name=value (repeatable). One record. "
+        "An empty value (api_name=) clears the field.",
     ),
     spec_file: str = typer.Option(
         "",
@@ -291,7 +309,7 @@ def records_upsert(
                 "[red]error:[/red] --field needs a lookup_value; use --spec-file for bulk."
             )
             raise typer.Exit(code=2)
-        records, from_stdin = _read_records_spec(spec_file)
+        records, from_stdin = _read_records_spec(spec_file, skip_blank_json=True)
 
     _run_mutation(
         lambda: record_planners.plan_upsert_records(
@@ -497,7 +515,7 @@ def records_set_field(
         "--field",
         "-f",
         help="The field to set: --field api_name=value (exactly one; value coerced "
-        "as in `records update`).",
+        "as in `records update`). An empty value (api_name=) clears the field.",
     ),
     value: str | None = typer.Option(None, "--value", hidden=True),
     resolution: str = typer.Option(

@@ -6,20 +6,26 @@ they run through the same plan → preview → confirm → apply loop so a bulk
 create/update is previewed and logged like everything else.
 
 Field values authored as ``{api_name: value}`` are resolved against the live
-object schema: option labels become option UUIDs, relationship ids become
-``{"id": uuid}``, booleans/numbers are coerced from their string forms. A
-record may instead carry a raw ``"fields"`` list (the wire shape accepted by
-the records API) as an escape hatch for values the resolver doesn't cover.
+object schema: option labels become option UUIDs, relationship values become
+``{"id": uuid}`` (a value that isn't a UUID is looked up by the related
+record's name, or email for contacts, one search per distinct value per plan),
+booleans/numbers are coerced from their string forms. ``None`` or an empty
+string sends ``null``, which clears the field. A record may instead carry a
+raw ``"fields"`` list (the wire shape accepted by the records API) as an
+escape hatch for values the resolver doesn't cover.
 """
 
 from __future__ import annotations
 
 from typing import Any, cast
 
+from kizen_builder.api import records as records_api
+from kizen_builder.api.client import KizenClient
 from kizen_builder.config import load_env_config
 from kizen_builder.tools.objects import get_object
 from kizen_builder.tools.plans import Action, Plan, PlanError, PlanOperation
-from kizen_builder.utils import match_option
+from kizen_builder.tools.records import exact_matches
+from kizen_builder.utils import is_uuid, match_option
 
 # Field types whose value is one option chosen from a fixed set.
 _SINGLE_SELECT = {"dropdown", "radio", "status", "choices", "selector", "yesnomaybe"}
@@ -27,7 +33,11 @@ _SINGLE_SELECT = {"dropdown", "radio", "status", "choices", "selector", "yesnoma
 _MULTI_SELECT = {"checkboxes", "dynamictags"}
 _NUMERIC = {"integer", "decimal", "money", "rating"}
 _TRUE = {"true", "1", "yes", "y", "t"}
-_FALSE = {"false", "0", "no", "n", "f", ""}
+_FALSE = {"false", "0", "no", "n", "f"}
+_CONTACTS = "client_client"
+
+# (target object, authored value) -> related record UUID, shared across a plan.
+RecordRefCache = dict[tuple[str, str], str]
 
 
 def _field_index(obj: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -58,9 +68,49 @@ def _resolve_option(field: dict[str, Any], value: Any) -> Any:
     return {"name": label}
 
 
-def _resolve_value(field: dict[str, Any], value: Any) -> Any:
+def _related_record_id(field: dict[str, Any], value: str, cache: RecordRefCache) -> str:
+    """The UUID of the record a relationship value names.
+
+    Matches the target's name exactly and case-insensitively, or its email
+    when the target is contacts (a contact has no name to match).
+    """
+    api_name = field["api_name"]
+    target = (field.get("relation") or {}).get("related_object_object_name")
+    if not target:
+        raise PlanError(
+            f"field '{api_name}': can't look up {value!r} by name, the field's "
+            "target object is unknown. Pass the UUID instead."
+        )
+    key = (target, value.lower())
+    if key in cache:
+        return cache[key]
+
+    by = "email" if target == _CONTACTS else "name"
+    with KizenClient(load_env_config()) as client:
+        candidates = records_api.search_records(
+            client, target, search=value, field_names=[by], page_size=100, limit=100
+        )
+    exact = exact_matches(candidates, value, by)
+    if target == _CONTACTS:
+        missing = f"no contact with email '{value}'"
+        several = f"{len(exact)} contacts have email '{value}'"
+    else:
+        missing = f"no {target} record named '{value}'"
+        several = f"{len(exact)} records in {target} are named '{value}'"
+    if not exact:
+        raise PlanError(f"field '{api_name}': {missing}")
+    if len(exact) > 1:
+        ids = ", ".join(r.get("id", "?") for r in exact)
+        raise PlanError(f"field '{api_name}': {several}: {ids}. Pass the UUID instead.")
+    cache[key] = exact[0]["id"]
+    return cache[key]
+
+
+def _resolve_value(
+    field: dict[str, Any], value: Any, cache: RecordRefCache | None = None
+) -> Any:
     """Coerce an authored field value into the shape the records API expects."""
-    if value is None:
+    if value is None or (isinstance(value, str) and not value.strip()):
         return None
     ft = field.get("field_type")
 
@@ -72,11 +122,17 @@ def _resolve_value(field: dict[str, Any], value: Any) -> Any:
         return [_resolve_option(field, v) for v in items]
 
     if ft == "relationship":
+        refs = {} if cache is None else cache
 
         def _rel(v: Any) -> Any:
-            return v if isinstance(v, dict) else {"id": str(v)}
+            if isinstance(v, dict):
+                return v
+            s = str(v).strip()
+            return {"id": s if is_uuid(s) else _related_record_id(field, s, refs)}
 
-        return [_rel(v) for v in value] if isinstance(value, list) else _rel(value)
+        if isinstance(value, list):
+            return [_rel(v) for v in value if v is not None and str(v).strip()]
+        return _rel(value)
 
     if ft == "checkbox":
         if isinstance(value, bool):
@@ -100,7 +156,7 @@ def _resolve_value(field: dict[str, Any], value: Any) -> Any:
 
 
 def _resolve_fields(
-    obj: dict[str, Any], mapping: dict[str, Any]
+    obj: dict[str, Any], mapping: dict[str, Any], cache: RecordRefCache
 ) -> list[dict[str, Any]]:
     """Turn an ``{api_name: value}`` mapping into wire ``fields`` entries.
 
@@ -123,7 +179,7 @@ def _resolve_fields(
                 f"field '{api_name}' not found on '{obj['api_name']}'. "
                 f"Available: {available}"
             )
-        wire.append({"name": api_name, "value": _resolve_value(field, value)})
+        wire.append({"name": api_name, "value": _resolve_value(field, value, cache)})
     return wire
 
 
@@ -146,9 +202,10 @@ def plan_create_records(object_api_name: str, records: list[dict[str, Any]]) -> 
     except LookupError as e:
         raise PlanError(f"object '{object_api_name}' not found: {e}") from e
 
+    cache: RecordRefCache = {}
     operations: list[PlanOperation] = []
     for i, rec in enumerate(records):
-        fields = _resolve_fields(obj, rec)
+        fields = _resolve_fields(obj, rec, cache)
         if not fields:
             raise PlanError(f"record #{i + 1} has no field values to set")
         operations.append(
@@ -185,6 +242,7 @@ def plan_update_records(object_api_name: str, records: list[dict[str, Any]]) -> 
     except LookupError as e:
         raise PlanError(f"object '{object_api_name}' not found: {e}") from e
 
+    cache: RecordRefCache = {}
     operations: list[PlanOperation] = []
     for i, rec in enumerate(records):
         record_id = rec.get("id")
@@ -193,7 +251,7 @@ def plan_update_records(object_api_name: str, records: list[dict[str, Any]]) -> 
                 f"record #{i + 1} has no 'id' — updates target an existing "
                 "record by UUID (add an 'id' column/key)."
             )
-        fields = _resolve_fields(obj, rec)
+        fields = _resolve_fields(obj, rec, cache)
         if not fields:
             raise PlanError(f"record '{record_id}' has no field values to change")
         operations.append(
@@ -242,6 +300,7 @@ def plan_upsert_records(
     except LookupError as e:
         raise PlanError(f"object '{object_api_name}' not found: {e}") from e
 
+    cache: RecordRefCache = {}
     operations: list[PlanOperation] = []
     for i, rec in enumerate(records):
         lookup_value = rec.get("lookup_value")
@@ -251,7 +310,7 @@ def plan_upsert_records(
                 "existing record by this value (add a 'lookup_value' column/key)."
             )
         fields = _resolve_fields(
-            obj, {k: v for k, v in rec.items() if k != "lookup_value"}
+            obj, {k: v for k, v in rec.items() if k != "lookup_value"}, cache
         )
         if not fields:
             raise PlanError(f"record #{i + 1} has no field values to set")
