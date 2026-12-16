@@ -14,6 +14,13 @@ called out explicitly under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`smart-connectors configure-flow` can drop a variable whose column the
+  published SQL removed.** It used to fail with `Invalid column name` on every
+  run. New variables no longer collide with a dropped variable's
+  `display_order`.
+
 ## [0.9.1] — 2026-12-14
 
 ### Fixed

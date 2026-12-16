@@ -67,7 +67,9 @@ class ExecutionVariableDef(BaseModel):
         default=None, description="Literal value, for a variable with no data_source."
     )
     display_order: int | None = Field(
-        default=None, description="Defaults to the order listed in the spec."
+        default=None,
+        description="Defaults to the order listed in the spec. Must be unique "
+        "across the declared variables.",
     )
 
     @model_validator(mode="after")
