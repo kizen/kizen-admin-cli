@@ -10,7 +10,11 @@ import respx
 from typer.testing import CliRunner
 
 import kizen_builder.cli as cli
+from kizen_builder.api import plugins as plugins_api
+from kizen_builder.api.client import KizenClient
+from kizen_builder.config import load_env_config
 from kizen_builder.models.spec import AutomationDef
+from kizen_builder.tools import business_apps as ba_tools
 from kizen_builder.tools.planners import automations as ma
 from kizen_builder.tools.planners.automations import (
     LiveContext,
@@ -19,7 +23,7 @@ from kizen_builder.tools.planners.automations import (
     plugin_binding_warnings,
 )
 from kizen_builder.tools.plans import PlanError
-from tests.conftest import FAKE_BASE_URL, FAKE_BUSINESS_ID, load_fixture
+from tests.conftest import FAKE_BASE_URL, FAKE_BUSINESS_ID, load_fixture, request_json
 
 runner = CliRunner()
 BOOTSTRAP_URL = f"{FAKE_BASE_URL}/api/external-integrations/bootstrap"
@@ -67,7 +71,7 @@ def test_list_with_steps_keeps_only_installs_that_ship_one(served):
     result = _invoke("list", "--with-steps", "-o", "csv")
     assert result.exit_code == 0, result.output
     lines = result.stdout.strip().splitlines()
-    assert lines[0] == "api_name,name,kind,version,steps"
+    assert lines[0] == "api_name,name,kind,version,steps,base_api_name,status"
     assert [line.split(",")[0] for line in lines[1:]] == [
         "example_plugin",
         "example_plugin_preview_some_branch",
@@ -357,3 +361,653 @@ def test_steps_edit_warns_about_the_edited_plugin_step(patch_live_lookups):
         f"step '{key}': plugin step 'convert_to_pdf' takes no input 'note'. Kizen "
         "saves it, but the step never receives it."
     ]
+
+
+# --- list: business-app columns, --own, apps bootstrap leaves out -----------
+
+APPS = load_fixture("business_apps/apps.json")["results"]
+HIDDEN_APPS = [
+    {
+        "api_name": "hidden_app_a1b2c3",
+        "base_api_name": "hidden_app",
+        "name": "Hidden App",
+        "status": "preview",
+        "live_version": None,
+        "has_releases": False,
+        "versions": [],
+    },
+    {
+        "api_name": "off_app_a1b2c3",
+        "base_api_name": "off_app",
+        "name": "Off App",
+        "status": "disabled",
+        "live_version": "4",
+        "has_releases": True,
+        "versions": [],
+    },
+    {
+        "api_name": "other_app_a1b2c3",
+        "base_api_name": "other_app",
+        "name": "Other App",
+        "status": "live",
+        "live_version": "3",
+        "has_releases": True,
+        "versions": [],
+    },
+]
+
+
+@pytest.fixture
+def with_hidden(served):
+    served.get(APPS_URL).respond(json={"next": None, "results": APPS + HIDDEN_APPS})
+    return served
+
+
+def test_list_json_has_status_and_base_name_on_business_apps_only(served):
+    result = _invoke("list", "--json")
+    assert result.exit_code == 0, result.output
+    rows = {r["api_name"]: r for r in json.loads(result.stdout)}
+    assert rows["field_tools_a1b2c3"]["status"] == "live"
+    assert rows["draft_app_a1b2c3"]["status"] == "preview"
+    assert rows["draft_app_a1b2c3"]["base_api_name"] == "draft_app"
+    for plugin in ("example_plugin", "example_plugin_preview_some_branch", "kizen_ai"):
+        assert "status" not in rows[plugin]
+        assert "base_api_name" not in rows[plugin]
+
+
+def test_list_csv_appends_the_new_columns(served):
+    result = _invoke("list", "-o", "csv")
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.strip().splitlines()
+    assert lines[0] == "api_name,name,kind,version,steps,base_api_name,status"
+    assert "field_tools_a1b2c3,Field Tools,business app,2,0,field_tools,live" in lines
+    # Plugin rows leave both new columns empty.
+    assert "kizen_ai,Kizen AI,plugin,1.2.0,0,," in lines
+
+
+def test_list_table_shows_the_new_columns(served):
+    result = _invoke("list")
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.strip().splitlines()
+    assert lines[1] == (
+        "| api_name | name | kind | version | steps | base_api_name | status |"
+    )
+    assert (
+        "| field_tools_a1b2c3 | Field Tools | business app | 2 | 0 | field_tools "
+        "| live |" in lines
+    )
+    assert "| kizen_ai | Kizen AI | plugin | 1.2.0 | 0 |  |  |" in lines
+
+
+def test_list_own_keeps_only_business_apps(served):
+    result = _invoke("list", "--own", "--json")
+    assert result.exit_code == 0, result.output
+    assert [r["api_name"] for r in json.loads(result.stdout)] == [
+        "draft_app_a1b2c3",
+        "field_tools_a1b2c3",
+    ]
+
+
+def test_list_adds_apps_bootstrap_leaves_out(with_hidden):
+    result = _invoke("list", "--own", "--json")
+    assert result.exit_code == 0, result.output
+    rows = {r["api_name"]: r for r in json.loads(result.stdout)}
+    assert list(rows) == [
+        "draft_app_a1b2c3",
+        "field_tools_a1b2c3",
+        "hidden_app_a1b2c3",
+        "off_app_a1b2c3",
+        "other_app_a1b2c3",
+    ]
+    assert rows["hidden_app_a1b2c3"]["name"] == "Hidden App"
+    assert rows["hidden_app_a1b2c3"]["kind"] == "business app"
+    assert rows["off_app_a1b2c3"]["status"] == "disabled"
+    assert rows["off_app_a1b2c3"]["version"] == "4"
+    assert rows["other_app_a1b2c3"]["base_api_name"] == "other_app"
+    # The step count is unknown, so piped JSON drops it rather than say 0.
+    assert "steps" not in rows["hidden_app_a1b2c3"]
+    assert rows["field_tools_a1b2c3"]["steps"] == 0
+
+
+def test_list_csv_prints_an_unknown_step_count_as_empty(with_hidden):
+    result = _invoke("list", "-o", "csv")
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.strip().splitlines()
+    assert "hidden_app_a1b2c3,Hidden App,business app,,,hidden_app,preview" in lines
+    assert "off_app_a1b2c3,Off App,business app,4,,off_app,disabled" in lines
+    assert "None" not in result.stdout
+
+
+def test_list_table_prints_an_unknown_step_count_as_empty(with_hidden):
+    result = _invoke("list", "--own")
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.strip().splitlines()
+    assert (
+        "| hidden_app_a1b2c3 | Hidden App | business app |  |  | hidden_app "
+        "| preview |" in lines
+    )
+    assert (
+        "| off_app_a1b2c3 | Off App | business app | 4 |  | off_app | disabled |"
+        in (lines)
+    )
+    assert "None" not in result.stdout
+
+
+def test_list_with_steps_leaves_out_apps_bootstrap_lacks(with_hidden):
+    result = _invoke("list", "--with-steps", "--json")
+    assert result.exit_code == 0, result.output
+    names = [r["api_name"] for r in json.loads(result.stdout)]
+    assert names == ["example_plugin", "example_plugin_preview_some_branch"]
+
+
+@pytest.mark.parametrize(
+    ("ref", "message"),
+    [
+        ("off_app", "'off_app' is disabled; its steps aren't available."),
+        (
+            "hidden_app_a1b2c3",
+            "'hidden_app_a1b2c3' is a business app whose steps aren't visible to "
+            "this user: its preview isn't in use for them.",
+        ),
+        (
+            "other_app",
+            "'other_app' is a business app that isn't among this user's installs; "
+            "its steps aren't available.",
+        ),
+    ],
+    ids=["disabled", "preview", "live"],
+)
+def test_steps_on_an_app_bootstrap_lacks_explains_by_status(with_hidden, ref, message):
+    result = _invoke("steps", ref)
+    assert result.exit_code == 1
+    text = " ".join(result.output.split())
+    assert message in text
+    assert "business-apps list" not in text
+
+
+# --- API wrappers ------------------------------------------------------------
+
+INSTALLS_URL = f"{FAKE_BASE_URL}/api/external-integrations/business-plugin-apps"
+FIELD_TOOLS_ID = "5a1e0000-0000-4000-8000-000000000001"
+DRAFT_APP_ID = "5a1e0000-0000-4000-8000-000000000002"
+ASSETS_URL = f"{INSTALLS_URL}/{FIELD_TOOLS_ID}/assets"
+RELATED_URL = f"{FAKE_BASE_URL}/api/external-integrations/assets"
+NOT_FOUND = {"detail": "No BusinessPluginApp matches the given query."}
+
+
+def _client() -> KizenClient:
+    return KizenClient(load_env_config())
+
+
+@respx.mock
+def test_list_business_plugin_apps_returns_the_bare_list():
+    route = respx.get(INSTALLS_URL).respond(
+        json=load_fixture("business_apps/installs.json")
+    )
+    with _client() as client:
+        rows = plugins_api.list_business_plugin_apps(client)
+    assert route.call_count == 1
+    assert [r["source"] for r in rows] == ["business", "business", "marketplace"]
+
+
+@respx.mock
+def test_list_app_assets_unwraps_assets_and_sends_the_type():
+    route = respx.get(ASSETS_URL).respond(
+        json=load_fixture("business_apps/assets.json")
+    )
+    with _client() as client:
+        rows = plugins_api.list_app_assets(client, FIELD_TOOLS_ID, "custom_object")
+        plugins_api.list_app_assets(client, FIELD_TOOLS_ID)
+    assert [r["api_name"] for r in rows] == ["pets", "pet_charts", None, None]
+    assert route.calls[0].request.url.params["asset_type"] == "custom_object"
+    assert "asset_type" not in route.calls[1].request.url.params
+
+
+@respx.mock
+def test_add_app_asset_posts_the_body():
+    body = {"asset_type": "custom_object", "asset": "pets"}
+    link = load_fixture("business_apps/assets.json")["assets"][0]
+    route = respx.post(ASSETS_URL).respond(
+        status_code=201, json={**link, "origin": "manual"}
+    )
+    with _client() as client:
+        result = plugins_api.add_app_asset(client, FIELD_TOOLS_ID, body)
+    assert request_json(route) == body
+    assert result["origin"] == "manual"
+
+
+@respx.mock
+def test_remove_app_asset_sends_the_json_body_with_the_delete():
+    body = {"asset_type": "custom_object", "asset": "pets"}
+    route = respx.delete(ASSETS_URL).respond(status_code=204)
+    with _client() as client:
+        plugins_api.remove_app_asset(client, FIELD_TOOLS_ID, body)
+    assert route.calls.last.request.method == "DELETE"
+    assert request_json(route) == body
+
+
+@respx.mock
+def test_related_assets_sends_the_params_and_unwraps_related():
+    route = respx.get(RELATED_URL).respond(
+        json=load_fixture("business_apps/related.json")
+    )
+    with _client() as client:
+        rows = plugins_api.related_assets(
+            client, "custom_object", "pets", related_type="business_plugin_app"
+        )
+        plugins_api.related_assets(client, "custom_object", "pets")
+    assert rows[0]["api_name"] == "field_tools_a1b2c3"
+    assert dict(route.calls[0].request.url.params) == {
+        "asset_type": "custom_object",
+        "asset": "pets",
+        "related_type": "business_plugin_app",
+    }
+    assert "related_type" not in route.calls[1].request.url.params
+
+
+# --- type map ----------------------------------------------------------------
+
+
+def test_cli_asset_type_maps_back_and_passes_an_unknown_type_through():
+    assert ba_tools.cli_asset_type("custom_object") == "object"
+    assert ba_tools.cli_asset_type("agentic_workflow") == "automation"
+    assert ba_tools.cli_asset_type("brand_new_type") == "brand_new_type"
+    assert len(ba_tools.ASSET_TYPES) == len(ba_tools.API_ASSET_TYPES) == 17
+    assert set(ba_tools.ASSET_TYPES) >= ba_tools.NAME_ONLY_TYPES
+
+
+# --- resolve_business_app ----------------------------------------------------
+
+
+@pytest.fixture
+def installs() -> respx.MockRouter:
+    with respx.mock as router:
+        router.get(INSTALLS_URL).respond(
+            json=load_fixture("business_apps/installs.json")
+        )
+        router.get(APPS_URL).respond(json=load_fixture("business_apps/apps.json"))
+        yield router
+
+
+def _resolve(ref: str) -> dict:
+    with _client() as client:
+        return ba_tools.resolve_business_app(client, FAKE_BUSINESS_ID, ref)
+
+
+EXPECTED_FIELD_TOOLS = {
+    "id": FIELD_TOOLS_ID,
+    "api_name": "field_tools_a1b2c3",
+    "base_api_name": "field_tools",
+    "name": "Field Tools",
+    "status": "live",
+}
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        FIELD_TOOLS_ID,
+        FIELD_TOOLS_ID.upper(),
+        FIELD_TOOLS_ID.replace("-", ""),
+        "field_tools_a1b2c3",
+        "field_tools",
+    ],
+    ids=["uuid", "upper-uuid", "bare-uuid", "api_name", "base_api_name"],
+)
+def test_resolve_business_app_matches_each_kind_of_ref(installs, ref):
+    assert _resolve(ref) == EXPECTED_FIELD_TOOLS
+
+
+def test_resolve_business_app_refuses_a_marketplace_install(installs):
+    with pytest.raises(LookupError) as e:
+        _resolve("example_plugin")
+    assert str(e.value) == (
+        "'example_plugin' is a marketplace install; only business apps can have assets."
+    )
+
+
+def test_resolve_business_app_names_both_apps_a_ref_matches(installs):
+    clash = {
+        "api_name": "tools_d4e5f6",
+        "base_api_name": "field_tools_a1b2c3",
+        "name": "Clashing Tools",
+        "status": "live",
+    }
+    installs.get(APPS_URL).respond(json={"next": None, "results": [*APPS, clash]})
+    other = {
+        "id": "5a1e0000-0000-4000-8000-000000000009",
+        "source": "business",
+        "plugin_app": {"api_name": "tools_d4e5f6"},
+    }
+    installs.get(INSTALLS_URL).respond(
+        json=[*load_fixture("business_apps/installs.json"), other]
+    )
+    with pytest.raises(LookupError) as e:
+        _resolve("field_tools_a1b2c3")
+    message = str(e.value)
+    assert "'field_tools_a1b2c3' matches more than one app" in message
+    assert f"field_tools_a1b2c3 ({FIELD_TOOLS_ID})" in message
+    assert "tools_d4e5f6 (5a1e0000-0000-4000-8000-000000000009)" in message
+    assert "Use the install UUID." in message
+
+
+def test_resolve_business_app_miss_suggests_the_closest(installs):
+    with pytest.raises(LookupError) as e:
+        _resolve("field_tool")
+    assert str(e.value) == (
+        "no business app 'field_tool'; did you mean 'field_tools'? "
+        "Run kizen business-apps list --own."
+    )
+
+
+def test_resolve_business_app_miss_by_uuid(installs):
+    with pytest.raises(LookupError) as e:
+        _resolve("5a1e0000-0000-4000-8000-0000000000ff")
+    assert "no business app '5a1e0000-0000-4000-8000-0000000000ff'" in str(e.value)
+
+
+NO_INSTALL = "is a business app with no install this user can see"
+
+
+def test_resolve_business_app_with_no_visible_install(installs):
+    installs.get(INSTALLS_URL).respond(
+        json=load_fixture("business_apps/installs.json")[:1]
+    )
+    with pytest.raises(LookupError) as e:
+        _resolve("draft_app")
+    assert str(e.value) == (
+        f"'draft_app' {NO_INSTALL}; its assets can't be read or changed."
+    )
+
+
+def test_resolve_business_app_when_the_installs_list_is_empty(installs):
+    installs.get(INSTALLS_URL).respond(json=[])
+    with pytest.raises(LookupError) as e:
+        _resolve("field_tools")
+    assert NO_INSTALL in str(e.value)
+
+
+def test_resolve_business_app_install_without_an_apps_list_row(installs):
+    orphan = {
+        "id": "5a1e0000-0000-4000-8000-000000000007",
+        "source": "business",
+        "plugin_app": {"api_name": "orphan_app_a1b2c3", "name": "Orphan App"},
+    }
+    installs.get(INSTALLS_URL).respond(json=[orphan])
+    assert _resolve("orphan_app_a1b2c3") == {
+        "id": orphan["id"],
+        "api_name": "orphan_app_a1b2c3",
+        "base_api_name": None,
+        "name": "Orphan App",
+        "status": None,
+    }
+
+
+# --- assets ------------------------------------------------------------------
+
+
+@pytest.fixture
+def assets(installs) -> respx.MockRouter:
+    installs.get(ASSETS_URL).respond(json=load_fixture("business_apps/assets.json"))
+    return installs
+
+
+def test_assets_json_maps_each_link_for_display(assets):
+    result = _invoke("assets", "field_tools", "--json")
+    assert result.exit_code == 0, result.output
+    rows = json.loads(result.stdout)
+    assert [(r["type"], r["name"], r["origin"]) for r in rows] == [
+        ("object", "Pets", "automatic"),
+        ("chart-group", "Pet Charts", "manual"),
+        ("filter-group", "Friendly Pets", "manual"),
+        ("role", "Pet Sitter", "import"),
+    ]
+    object_id = "0b1e0000-0000-4000-8000-000000000001"
+    assert rows[1]["object_id"] == object_id
+    assert rows[2]["object_id"] == object_id
+    assert "object_id" not in rows[0]
+    assert "object_id" not in rows[3]
+    assert rows[0]["id"] == object_id
+    # Resolution reads the installs and apps lists; the asset route takes the UUID.
+    assert assets.routes[2].call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("cli_type", "api_type"),
+    [
+        ("object", "custom_object"),
+        ("automation", "agentic_workflow"),
+        ("secret", "integration_secret"),
+        ("filter-group", "filter_group"),
+    ],
+)
+def test_assets_type_sends_the_api_asset_type(assets, cli_type, api_type):
+    result = _invoke("assets", "field_tools", "--type", cli_type, "--json")
+    assert result.exit_code == 0, result.output
+    assert assets.routes[2].calls.last.request.url.params["asset_type"] == api_type
+
+
+def test_assets_shows_an_unknown_api_type_as_itself(installs):
+    link = {
+        "asset_type": "brand_new_type",
+        "id": "0b1e0000-0000-4000-8000-000000000009",
+        "api_name": "something",
+        "name": "Something",
+        "context": {},
+        "origin": "manual",
+    }
+    installs.get(ASSETS_URL).respond(json={"assets": [link]})
+    result = _invoke("assets", "field_tools", "--json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)[0]["type"] == "brand_new_type"
+
+
+def test_assets_csv_has_every_column(assets):
+    result = _invoke("assets", "field_tools", "-o", "csv")
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.strip().splitlines()
+    assert lines[0] == "type,name,api_name,origin,id,object_id"
+    assert (
+        lines[1] == "object,Pets,pets,automatic,0b1e0000-0000-4000-8000-000000000001,"
+    )
+    assert lines[3].startswith("filter-group,Friendly Pets,,manual,")
+    assert lines[3].endswith(",0b1e0000-0000-4000-8000-000000000001")
+
+
+def test_assets_table_renders_when_piped(assets):
+    result = _invoke("assets", "field_tools", "-o", "table")
+    assert result.exit_code == 0, result.output
+    assert result.stdout.strip().splitlines() == [
+        "Assets linked to field_tools_a1b2c3:",
+        "| type | name | api_name | origin | id |",
+        "| object | Pets | pets | automatic | 0b1e0000-0000-4000-8000-000000000001 |",
+        "| chart-group | Pet Charts | pet_charts | manual "
+        "| 0b1e0000-0000-4000-8000-000000000002 |",
+        "| filter-group | Friendly Pets |  | manual "
+        "| 0b1e0000-0000-4000-8000-000000000003 |",
+        "| role | Pet Sitter |  | import | 0b1e0000-0000-4000-8000-000000000004 |",
+    ]
+
+
+def test_assets_output_json_matches_json_flag(assets):
+    result = _invoke("assets", "field_tools", "-o", "json")
+    assert result.exit_code == 0, result.output
+    rows = json.loads(result.stdout)
+    assert rows[0] == {
+        "type": "object",
+        "name": "Pets",
+        "api_name": "pets",
+        "origin": "automatic",
+        "id": "0b1e0000-0000-4000-8000-000000000001",
+    }
+    assert len(rows) == 4
+
+
+def test_assets_table_with_no_links(installs):
+    installs.get(ASSETS_URL).respond(json={"assets": []})
+    result = _invoke("assets", "field_tools")
+    assert result.exit_code == 0, result.output
+    assert "No linked assets." in result.stdout
+
+
+def test_assets_unknown_app_suggests_the_closest_without_an_asset_read(assets):
+    result = _invoke("assets", "field_tool")
+    assert result.exit_code == 1
+    assert (
+        "error: no business app 'field_tool'; did you mean 'field_tools'? "
+        "Run kizen business-apps list --own." in " ".join(result.output.split())
+    )
+    assert not assets.routes[2].called
+
+
+def test_assets_on_a_marketplace_install_is_refused_before_any_asset_read(assets):
+    result = _invoke("assets", "example_plugin")
+    assert result.exit_code == 1
+    assert "only business apps can have assets" in " ".join(result.output.split())
+    assert not assets.routes[2].called
+
+
+def test_assets_404_from_the_route_names_the_business_app(installs):
+    installs.get(ASSETS_URL).respond(status_code=404, json=NOT_FOUND)
+    result = _invoke("assets", "field_tools")
+    assert result.exit_code == 1
+    assert (
+        "error: business app 'field_tools' not found: No BusinessPluginApp "
+        "matches the given query." in " ".join(result.output.split())
+    )
+
+
+def test_assets_400_for_a_marketplace_app_surfaces_as_an_http_error(installs):
+    installs.get(ASSETS_URL).respond(
+        status_code=400, json={"detail": "Assets are only supported for business apps."}
+    )
+    result = _invoke("assets", "field_tools")
+    assert result.exit_code == 1
+    assert "error: HTTP 400" in result.output
+
+
+def test_assets_unknown_type_is_a_usage_error(assets):
+    result = _invoke("assets", "field_tools", "--type", "objekt")
+    assert result.exit_code == 2
+    assert assets.calls.call_count == 0
+
+
+# --- for -----------------------------------------------------------------------
+
+
+@pytest.fixture
+def related() -> respx.MockRouter:
+    with respx.mock as router:
+        router.get(RELATED_URL).respond(json=load_fixture("business_apps/related.json"))
+        yield router
+
+
+def test_for_sends_the_api_type_the_asset_and_the_related_type(related):
+    result = _invoke("for", "object", "pets", "--json")
+    assert result.exit_code == 0, result.output
+    params = dict(related.routes[0].calls.last.request.url.params)
+    assert params == {
+        "asset_type": "custom_object",
+        "asset": "pets",
+        "related_type": "business_plugin_app",
+    }
+    assert json.loads(result.stdout) == [
+        {
+            "name": "field_tools_a1b2c3",
+            "api_name": "field_tools_a1b2c3",
+            "origin": "automatic",
+            "id": FIELD_TOOLS_ID,
+        }
+    ]
+
+
+def test_for_csv(related):
+    result = _invoke("for", "object", "pets", "-o", "csv")
+    assert result.exit_code == 0, result.output
+    assert result.stdout.strip().splitlines() == [
+        "name,api_name,origin",
+        "field_tools_a1b2c3,field_tools_a1b2c3,automatic",
+    ]
+
+
+def test_for_table_renders_when_piped(related):
+    result = _invoke("for", "object", "pets", "-o", "table")
+    assert result.exit_code == 0, result.output
+    assert result.stdout.strip().splitlines() == [
+        "Business apps linked to object pets:",
+        "| name | api_name | origin |",
+        "| field_tools_a1b2c3 | field_tools_a1b2c3 | automatic |",
+    ]
+
+
+def test_for_output_json(related):
+    result = _invoke("for", "object", "pets", "-o", "json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == [
+        {
+            "name": "field_tools_a1b2c3",
+            "api_name": "field_tools_a1b2c3",
+            "origin": "automatic",
+            "id": FIELD_TOOLS_ID,
+        }
+    ]
+
+
+def test_for_table_with_no_links(related):
+    related.get(RELATED_URL).respond(json={"related": []})
+    result = _invoke("for", "object", "pets")
+    assert result.exit_code == 0, result.output
+    assert "No business app links this asset." in result.stdout
+
+
+def test_for_resolves_a_name_only_type_to_its_uuid(related):
+    role_id = "0b1e0000-0000-4000-8000-000000000004"
+    roles = related.get(f"{FAKE_BASE_URL}/api/role").respond(
+        json={"next": None, "results": [{"id": role_id, "name": "Pet Sitter"}]}
+    )
+    result = _invoke("for", "role", "Pet Sitter", "--json")
+    assert result.exit_code == 0, result.output
+    assert roles.called
+    params = related.routes[0].calls.last.request.url.params
+    assert params["asset_type"] == "role"
+    assert params["asset"] == role_id
+
+
+def test_for_sends_a_uuid_without_resolving_it(related):
+    group_id = "0B1E0000-0000-4000-8000-000000000003"
+    result = _invoke("for", "filter-group", group_id, "--json")
+    assert result.exit_code == 0, result.output
+    params = related.routes[0].calls.last.request.url.params
+    assert params["asset"] == group_id.lower()
+    assert params["asset_type"] == "filter_group"
+
+
+def test_for_filter_group_by_name_needs_object(related):
+    result = _invoke("for", "filter-group", "Friendly Pets")
+    assert result.exit_code == 2
+    assert "--object" in result.output
+    assert related.calls.call_count == 0
+
+
+def test_for_unknown_type_is_a_usage_error(related):
+    result = _invoke("for", "objekt", "pets")
+    assert result.exit_code == 2
+    assert related.calls.call_count == 0
+
+
+def test_for_unknown_asset_surfaces_the_400(related):
+    related.get(RELATED_URL).respond(
+        status_code=400, json={"asset": "Custom Object 'nope' not found."}
+    )
+    result = _invoke("for", "object", "nope")
+    assert result.exit_code == 1
+    assert "error: HTTP 400" in result.output
+
+
+def test_for_404_names_the_asset(related):
+    related.get(RELATED_URL).respond(status_code=404, json={"detail": "Not found."})
+    result = _invoke("for", "object", "pets")
+    assert result.exit_code == 1
+    assert "error: object 'pets' not found: Not found." in " ".join(
+        result.output.split()
+    )

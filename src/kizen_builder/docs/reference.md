@@ -26,7 +26,7 @@ the wire formats, endpoints, and confirmed quirks together.
 | Record layouts | `layout` |
 | Filter groups, quick filters, column templates | `saved-views` |
 | Toolbar templates (the toolbar across the top of the page) | `toolbar-templates` |
-| Installed plugins and business apps, and the steps they ship | `business-apps` |
+| Installed plugins and business apps, the steps they ship, and a business app's linked assets | `business-apps` |
 | Roles & permission groups | `permission-group` |
 | Team members and their roles | `team` |
 | Service accounts (run-tools-as identities) | `service-account` |

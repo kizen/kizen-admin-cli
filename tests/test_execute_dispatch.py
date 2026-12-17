@@ -534,6 +534,32 @@ ROWS = [
             ("delete", []),
         )
     ],
+    # existing_uuid is the business app's install id; DELETE carries the same
+    # JSON body as POST.
+    _row(
+        "app_asset",
+        "create",
+        {"existing_uuid": E, "payload": {"asset_type": "role", "asset": F}},
+        [
+            (
+                "POST",
+                f"/api/external-integrations/business-plugin-apps/{E}/assets",
+                {"asset_type": "role", "asset": F},
+            )
+        ],
+    ),
+    _row(
+        "app_asset",
+        "delete",
+        {"existing_uuid": E, "payload": {"asset_type": "role", "asset": F}},
+        [
+            (
+                "DELETE",
+                f"/api/external-integrations/business-plugin-apps/{E}/assets",
+                {"asset_type": "role", "asset": F},
+            )
+        ],
+    ),
 ]
 
 
@@ -629,6 +655,27 @@ def test_unresolved_deferred_ref_fails_without_a_request():
     assert skipped.status == "skipped"
     assert failed.status == "failed"
     assert failed.message.startswith("unresolved deferred ref")
+    assert sent == []
+
+
+@pytest.mark.parametrize("action", ["create", "delete"])
+def test_app_asset_without_existing_uuid_fails_without_a_request(action):
+    op = PlanOperation(
+        action=action,
+        kind="app_asset",
+        key="object:projects",
+        payload={"asset_type": "custom_object", "asset": "projects"},
+    )
+    with respx.mock(assert_all_mocked=True) as mock:
+        result = plan_tools.apply_plan(
+            Plan.build(env="testenv", summary="t", operations=[op])
+        )
+        sent = list(mock.calls)
+
+    (r,) = result.results
+    assert r.status == "failed"
+    assert "planning bug" in r.message
+    assert f"{action} app_asset op 'object:projects' has no existing_uuid" in r.message
     assert sent == []
 
 

@@ -60,6 +60,10 @@ the PUT fails loudly instead of clobbering their change.
 
 Building an automation spec: `kizen docs show automation`.
 
+Building assets for a Business App: once they exist, link them with
+`kizen business-apps link` and check with `kizen business-apps assets`
+(`kizen docs show business-apps`).
+
 ## Where to find things
 
 These sources, in this order — don't guess, and don't grep `src/` for any of them:
