@@ -515,7 +515,7 @@ def test_list_with_steps_leaves_out_apps_bootstrap_lacks(with_hidden):
             "its steps aren't available.",
         ),
     ],
-    ids=["disabled", "preview", "live"],
+    ids=["disabled", "preview", "published"],
 )
 def test_steps_on_an_app_bootstrap_lacks_explains_by_status(with_hidden, ref, message):
     result = _invoke("steps", ref)
