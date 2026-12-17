@@ -42,8 +42,11 @@ def resolve_by_name(ref: str, items: list[dict[str, Any]], what: str) -> dict[st
     names = [i.get("name") for i in items]
     if not exact and not ci:
         raise LookupError(f"{what} '{ref}' not found. Available: {names}")
+    matches = exact or ci
+    candidates = ", ".join(f"{i.get('name')} ({i.get('id')})" for i in matches)
     raise LookupError(
-        f"{what} '{ref}' is ambiguous ({len(exact or ci)} matches). Use the UUID."
+        f"{what} '{ref}' is ambiguous ({len(matches)} matches: {candidates}). "
+        "Use the UUID."
     )
 
 

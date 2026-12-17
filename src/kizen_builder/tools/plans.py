@@ -39,6 +39,7 @@ from kizen_builder.api import layouts as layout_api
 from kizen_builder.api import mcp_servers as mcp_api
 from kizen_builder.api import permissions as perm_api
 from kizen_builder.api import pipelines as pipelines_api
+from kizen_builder.api import plugins as plugins_api
 from kizen_builder.api import records as records_api
 from kizen_builder.api import saved_views as sv_api
 from kizen_builder.api import service_accounts as sa_api
@@ -118,6 +119,7 @@ Kind = Literal[
     "record_import",
     "toolbar_template",
     "business_variable",
+    "app_asset",
 ]
 
 # Forms and surveys are structurally identical — one op-kind pair
@@ -1168,6 +1170,17 @@ def _execute(client: KizenClient, op: PlanOperation) -> Any:
 
     if op.kind == "business_variable":
         return _execute_business_variable(client, op)
+
+    if op.kind == "app_asset":
+        # existing_uuid is the business app's install id.
+        if op.existing_uuid is None:
+            raise PlanError(
+                f"{op.action} app_asset op '{op.key}' has no existing_uuid — planning bug"
+            )
+        if op.action == "create":
+            return plugins_api.add_app_asset(client, op.existing_uuid, op.payload)
+        if op.action == "delete":
+            return plugins_api.remove_app_asset(client, op.existing_uuid, op.payload)
 
     raise ValueError(f"unknown operation kind: {op.kind}")
 
