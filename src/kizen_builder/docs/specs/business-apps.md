@@ -135,8 +135,9 @@ Every link carries an `origin`:
 | `import` | Installing the app linked it. |
 | `manual` | Someone linked it, with `kizen business-apps link` or in Kizen. |
 
-A POST creates a `manual` link (confirmed live 2026-12-17). Where `automatic`
-and `import` links come from is not confirmed live (2026-12-17).
+A POST creates a `manual` link, and attaching an app's JS action to an object
+links that object as `automatic` (both confirmed live 2026-12-17). Where
+`import` links come from is not confirmed live (2026-12-17).
 
 They rank `automatic`, then `import`, then `manual`, and a POST on an asset
 whose link is `automatic` or `import` turns the link `manual` (not confirmed
@@ -144,7 +145,9 @@ live (2026-12-17)). `link` plans an asset that is already linked as a `skip`
 and sends nothing, so it never changes an existing link's origin.
 
 Kizen re-creates the link as `automatic` when an unlinked asset is one the app
-still uses (not confirmed live (2026-12-17)). The app uses an asset when:
+still uses: unlinking an object the app's JS action is attached to left it
+linked as `automatic` (confirmed live 2026-12-17). The app uses an asset when
+(not confirmed live (2026-12-17) beyond the JS action case):
 
 - a JS action or route script of the app is attached to the object;
 - an automation has one of the app's steps (plugin code, LLM call, file
