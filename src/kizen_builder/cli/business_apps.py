@@ -205,9 +205,9 @@ _OBJECT = typer.Option(
 
 def _check_type(cli_type: str) -> None:
     if cli_type not in ba_tools.ASSET_TYPES:
+        hint = ba_tools.did_you_mean(cli_type, list(ba_tools.ASSET_TYPES))
         raise typer.BadParameter(
-            f"unknown asset type '{cli_type}'{ba_tools.did_you_mean(cli_type, list(ba_tools.ASSET_TYPES))} "
-            f"Types: {_TYPES_HELP}."
+            f"unknown asset type '{cli_type}'{hint or '.'} Types: {_TYPES_HELP}."
         )
 
 
@@ -285,6 +285,8 @@ def _link_command(
     if asset_type is not None and asset is None:
         err_console.print("[red]error:[/red] TYPE needs an ASSET after it.")
         raise typer.Exit(code=2)
+    if asset_type is not None:
+        _check_type(asset_type)
     if asset_type is None and object_api_name is not None:
         err_console.print(
             "[red]error:[/red] --object goes with TYPE ASSET; in a spec, give "

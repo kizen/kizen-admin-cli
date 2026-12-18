@@ -18,10 +18,6 @@ from typer.testing import CliRunner
 import kizen_builder.cli as cli
 from kizen_builder.models.spec.business_apps import APP_ASSET_TYPES, AppAssetRef
 from kizen_builder.tools import business_apps as ba_tools
-from kizen_builder.tools import messages as msg_tools
-from kizen_builder.tools import permissions as perm_tools
-from kizen_builder.tools import saved_views as sv_tools
-from kizen_builder.tools import toolbar_templates as tt_tools
 from kizen_builder.tools.planners.app_assets import plan_app_assets
 from kizen_builder.tools.plans import PlanError, apply_plan
 from tests.conftest import FAKE_BASE_URL, FAKE_BUSINESS_ID
@@ -104,15 +100,26 @@ def _plan(links: list[dict[str, Any]], refs: Any, action: str = "link"):
         return plan_app_assets(APP, refs, action)  # type: ignore[arg-type]
 
 
+def _lists(
+    monkeypatch: pytest.MonkeyPatch, lists: dict[tuple[str, str], list[Any]]
+) -> list[tuple[str, str]]:
+    """Serve the resolver's lists from ``lists``, keyed (kind, scope); return
+    the reads it made."""
+    reads: list[tuple[str, str]] = []
+
+    def fetch(_self: Any, kind: str, scope: str) -> list[Any]:
+        reads.append((kind, scope))
+        return lists[(kind, scope)]
+
+    monkeypatch.setattr(ba_tools.AssetResolver, "_fetch", fetch)
+    return reads
+
+
 def _no_resolvers(monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(*_a: Any, **_k: Any) -> Any:
-        raise AssertionError("a name resolver ran")
+        raise AssertionError("a name list was read")
 
-    monkeypatch.setattr(perm_tools, "resolve_role", boom)
-    monkeypatch.setattr(perm_tools, "resolve_group", boom)
-    monkeypatch.setattr(sv_tools, "find_saved_view", boom)
-    monkeypatch.setattr(tt_tools, "find_toolbar_template", boom)
-    monkeypatch.setattr(msg_tools, "resolve_template", boom)
+    monkeypatch.setattr(ba_tools.AssetResolver, "_fetch", boom)
 
 
 # --- spec model ------------------------------------------------------------
@@ -175,33 +182,27 @@ def test_planner_empty_spec_is_a_plan_error():
 
 
 @pytest.mark.parametrize(
-    "cli_type, api_type, resolved",
+    "cli_type, api_type, scope, resolved",
     [
-        ("role", "role", ROLE_ID),
-        ("permission-group", "permission_group", GROUP_ID),
-        ("filter-group", "filter_group", FG_ID),
-        ("toolbar-template", "toolbar_template", TT_ID),
-        ("email-template", "email_template", ET_ID),
+        ("role", "role", "", ROLE_ID),
+        ("permission-group", "permission_group", "", GROUP_ID),
+        ("filter-group", "filter_group", "projects", FG_ID),
+        ("toolbar-template", "toolbar_template", "", TT_ID),
+        ("email-template", "email_template", "", ET_ID),
     ],
 )
 def test_name_only_types_resolve_a_name_to_its_uuid(
-    monkeypatch, cli_type, api_type, resolved
+    monkeypatch, cli_type, api_type, scope, resolved
 ):
-    seen: list[tuple[Any, ...]] = []
-
-    def resolver(result_id: str):
-        def fn(*args: Any) -> dict[str, Any]:
-            seen.append(args)
-            return {"id": result_id, "name": "Named"}
-
-        return fn
-
-    monkeypatch.setattr(perm_tools, "resolve_role", resolver(ROLE_ID))
-    monkeypatch.setattr(perm_tools, "resolve_group", resolver(GROUP_ID))
-    monkeypatch.setattr(sv_tools, "find_saved_view", resolver(FG_ID))
-    monkeypatch.setattr(tt_tools, "find_toolbar_template", resolver(TT_ID))
-    monkeypatch.setattr(msg_tools, "resolve_template", resolver(ET_ID))
-
+    reads = _lists(
+        monkeypatch,
+        {
+            (cli_type, scope): [
+                {"id": "other", "name": "Other"},
+                {"id": resolved, "name": "Named"},
+            ]
+        },
+    )
     ref: dict[str, Any] = {"type": cli_type, "asset": "Named"}
     if cli_type == "filter-group":
         ref["object"] = "projects"
@@ -210,18 +211,41 @@ def test_name_only_types_resolve_a_name_to_its_uuid(
     (op,) = plan.operations
     assert op.action == "create"
     assert op.payload == {"asset_type": api_type, "asset": resolved}
-    assert len(seen) == 1
+    assert reads == [(cli_type, scope)]
     if cli_type == "filter-group":
-        from kizen_builder.api.saved_views import FILTER_GROUPS_BASE
-
-        assert seen[0] == ("projects", FILTER_GROUPS_BASE, "Named")
         assert op.key == "filter-group:projects/Named"
-    elif cli_type == "email-template":
-        assert seen[0][1] == "Named"
-        assert op.key == "email-template:Named"
     else:
-        assert seen[0] == ("Named",)
         assert op.key == f"{cli_type}:Named"
+
+
+def test_each_name_list_is_read_once_per_plan(monkeypatch):
+    roles = [{"id": ROLE_ID, "name": "Ops"}, {"id": GROUP_ID, "name": "Sales"}]
+    reads = _lists(
+        monkeypatch,
+        {
+            ("role", ""): roles,
+            ("filter-group", "projects"): [{"id": FG_ID, "name": "Hot"}],
+            ("filter-group", "owners"): [{"id": FG_ID_2, "name": "Hot"}],
+        },
+    )
+    refs = [
+        {"type": "role", "asset": "Ops"},
+        {"type": "role", "asset": "Sales"},
+        {"type": "filter-group", "asset": "Hot", "object": "projects"},
+        {"type": "filter-group", "asset": "Hot", "object": "owners"},
+    ]
+    plan = _plan([], refs)
+    assert [op.payload["asset"] for op in plan.operations] == [
+        ROLE_ID,
+        GROUP_ID,
+        FG_ID,
+        FG_ID_2,
+    ]
+    assert reads == [
+        ("role", ""),
+        ("filter-group", "projects"),
+        ("filter-group", "owners"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -269,20 +293,15 @@ def test_an_ambiguous_name_is_a_plan_error_listing_the_candidates():
 
 
 def test_an_unknown_name_is_a_plan_error(monkeypatch):
-    def missing(_ref: str) -> dict[str, Any]:
-        raise LookupError("toolbar template 'Nope' not found")
-
-    monkeypatch.setattr(tt_tools, "find_toolbar_template", missing)
-    with pytest.raises(PlanError, match="'Nope' not found"):
+    _lists(monkeypatch, {("toolbar-template", ""): [{"id": TT_ID, "name": "Main"}]})
+    with pytest.raises(PlanError, match="no toolbar template 'Nope'; available: Main"):
         _plan([], [{"type": "toolbar-template", "asset": "Nope"}])
 
 
-def test_an_email_template_resolver_value_error_is_a_plan_error(monkeypatch):
-    def ambiguous(_client: Any, _ref: str) -> dict[str, Any]:
-        raise ValueError("email template 'Hi' is ambiguous")
-
-    monkeypatch.setattr(msg_tools, "resolve_template", ambiguous)
-    with pytest.raises(PlanError, match="ambiguous"):
+def test_an_ambiguous_email_template_name_is_a_plan_error(monkeypatch):
+    templates = [{"id": ET_ID, "name": "Hi"}, {"id": TT_ID, "name": "hi"}]
+    _lists(monkeypatch, {("email-template", ""): templates})
+    with pytest.raises(PlanError, match=f"2 templates named 'Hi': {ET_ID}, {TT_ID}"):
         _plan([], [{"type": "email-template", "asset": "Hi"}])
 
 
@@ -351,7 +370,10 @@ def test_unlink_plans_a_delete():
 
 
 def test_unlink_a_linked_filter_group_by_name_is_a_delete(monkeypatch):
-    monkeypatch.setattr(sv_tools, "find_saved_view", lambda *_a: {"id": FG_ID})
+    _lists(
+        monkeypatch,
+        {("filter-group", "projects"): [{"id": FG_ID, "name": "Hot leads"}]},
+    )
     link = _link("filter_group", FG_ID, None, name="Hot leads")
     plan = _plan(
         [link],
@@ -365,8 +387,13 @@ def test_unlink_a_linked_filter_group_by_name_is_a_delete(monkeypatch):
 
 
 def test_filter_groups_with_one_name_on_two_objects_get_two_keys(monkeypatch):
-    ids = {"projects": FG_ID, "owners": FG_ID_2}
-    monkeypatch.setattr(sv_tools, "find_saved_view", lambda obj, *_a: {"id": ids[obj]})
+    _lists(
+        monkeypatch,
+        {
+            ("filter-group", "projects"): [{"id": FG_ID, "name": "Hot"}],
+            ("filter-group", "owners"): [{"id": FG_ID_2, "name": "Hot"}],
+        },
+    )
     refs = [
         {"type": "filter-group", "asset": "Hot", "object": "projects"},
         {"type": "filter-group", "asset": "Hot", "object": "owners"},
@@ -634,14 +661,13 @@ def test_cli_bad_spec_is_a_spec_error(tmp_path, spec):
     assert "internal:" not in result.stderr
 
 
-def test_cli_bad_single_asset_type_is_a_spec_error():
+def test_cli_unknown_single_asset_type_is_a_usage_error():
     with respx.mock(assert_all_mocked=True) as router:
         result = _invoke("link", APP, "widget", "x", "--yes")
         assert router.calls.call_count == 0
-    assert result.exit_code == 1, result.output
-    assert "spec error:" in result.stderr
-    assert "plan error:" not in result.stderr
-    assert "internal:" not in result.stderr
+    assert result.exit_code == 2, result.output
+    text = " ".join(result.output.split())
+    assert "unknown asset type 'widget'. Types: object," in text
 
 
 def test_cli_empty_spec_is_a_plan_error(tmp_path):

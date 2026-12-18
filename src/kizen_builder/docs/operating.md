@@ -60,7 +60,7 @@ the PUT fails loudly instead of clobbering their change.
 
 Building an automation spec: `kizen docs show automation`.
 
-Building assets for a Business App: once they exist, link them with
+Building assets for a business app: once they exist, link them with
 `kizen business-apps link` and check with `kizen business-apps assets`
 (`kizen docs show business-apps`).
 

@@ -187,6 +187,11 @@ def find_toolbar_template(ref: str) -> dict[str, Any]:
                 if e.status_code != 404:
                     raise
         items = tt_api.list_toolbar_templates(c)
+    return match_toolbar_template(ref, items)
+
+
+def match_toolbar_template(ref: str, items: list[dict[str, Any]]) -> dict[str, Any]:
+    """The one template in ``items`` named exactly ``ref``."""
     matches = [t for t in items if t.get("name") == ref]
     if not matches:
         names = ", ".join(sorted(t.get("name") or "" for t in items)) or "none"

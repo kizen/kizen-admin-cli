@@ -60,8 +60,9 @@ kizen business-apps link <app> --spec-file assets.json --dry-run
 | `object` | Only for a `filter-group` given by name: the api_name of the object it belongs to. On the command line, `--object`. |
 
 An asset already linked plans as a `skip` on `link`, and one that isn't linked
-plans as a `skip` on `unlink`. The same asset twice in one list is planned
-once.
+plans as a `skip` on `unlink`. The same asset written the same way twice in one
+list is planned once: an api_name or UUID in any case, or a name in the same
+case. Written two ways, such as by api_name and by UUID, it is planned twice.
 
 | CLI type | API `asset_type` | `asset` takes |
 |---|---|---|
@@ -86,9 +87,11 @@ once.
 The CLI resolves a name to a UUID while planning. A name that doesn't resolve
 is a plan error; an ambiguous role or permission-group name lists every match
 with its UUID. An api_name goes to Kizen as given, and Kizen matches it
-without regard to case (not confirmed live (2026-12-17)). The plan doesn't
-check that an api_name exists: on `link`, Kizen refuses an unknown one at
-apply with a 400 (not confirmed live (2026-12-17)).
+without regard to case: `for object PETS` finds `pets` (confirmed live
+2026-12-17 on the reverse lookup; not confirmed live on POST or DELETE). The
+plan doesn't check that an api_name exists: on `link`, Kizen refuses an
+unknown one at apply with a 400, `asset: Custom Object '<x>' not found.`,
+and the other assets in the plan still apply (confirmed live 2026-12-17).
 
 ---
 
@@ -178,7 +181,8 @@ asking Kizen whether the asset exists, so a mistyped api_name also plans as
   live 2026-12-03). The CLI never prints `script`.
 - Bootstrap leaves out a preview-only business app for a user who doesn't
   have that preview in use (confirmed live 2026-12-16). `list` still shows the
-  app from the apps list, with an empty `steps`.
+  app from the apps list, with an empty `steps`, and `steps` on it says its
+  preview isn't in use for this user (confirmed live 2026-12-17).
 - `GET /api/external-integrations/plugin-apps/{business_id}/apps` — the
   business's own apps: `api_name` (the bootstrap key), `base_api_name`,
   `status` (`live` or `preview`, confirmed live 2026-12-03; `disabled`, not
@@ -204,7 +208,7 @@ asking Kizen whether the asset exists, so a mistyped api_name also plans as
 - `GET /api/external-integrations/business-plugin-apps/{id}/assets`:
   `{"assets": [<RelatedAsset>, ...]}`. `{id}` takes the install UUID or the
   installed api_name (confirmed live 2026-12-16). `?asset_type=` narrows it to
-  one type (not confirmed live (2026-12-17)).
+  one type (confirmed live 2026-12-17).
 - `POST /api/external-integrations/business-plugin-apps/{id}/assets` with
   `{"asset_type": "<API type>", "asset": "<api_name or UUID>"}` links one
   asset and returns its `RelatedAsset`, `origin` `manual`.

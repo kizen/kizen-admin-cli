@@ -1181,6 +1181,10 @@ def _execute(client: KizenClient, op: PlanOperation) -> Any:
             return plugins_api.add_app_asset(client, op.existing_uuid, op.payload)
         if op.action == "delete":
             return plugins_api.remove_app_asset(client, op.existing_uuid, op.payload)
+        raise PlanError(
+            f"app_asset op '{op.key}' has action '{op.action}'; only create and "
+            "delete apply"
+        )
 
     raise ValueError(f"unknown operation kind: {op.kind}")
 

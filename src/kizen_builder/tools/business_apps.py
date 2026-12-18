@@ -408,55 +408,90 @@ def list_assets(app_ref: str, cli_type: str | None = None) -> dict[str, Any]:
     return {"app": app["api_name"], "assets": [link_row(link) for link in links]}
 
 
-def resolve_asset_ref(
-    cli_type: str, asset: str, object_api_name: str | None = None
-) -> tuple[str, str | None]:
-    """What to send as ``asset``, and the asset's UUID when it is known.
+class AssetResolver:
+    """Turns an asset ref into what to send as ``asset``, reading each list it
+    needs once and reusing it for later refs.
 
-    A UUID goes as is. A type with an api_name sends it unchanged; the server
-    resolves it. A name-only type resolves its name to a UUID here. Raises
-    ``LookupError`` or ``ValueError`` when a name doesn't resolve.
+    A UUID is sent in canonical form. A type with an api_name sends it
+    unchanged; the server resolves it. A name-only type resolves its name to
+    a UUID from its list. Raises ``LookupError`` or ``ValueError`` when a
+    name doesn't resolve.
     """
-    if is_uuid(asset):
-        canonical = str(uuid.UUID(asset))
-        return canonical, canonical
-    if cli_type not in NAME_ONLY_TYPES:
-        return asset, None
-    from kizen_builder.tools import permissions as perm_tools
 
-    if cli_type == "role":
-        found = perm_tools.resolve_role(asset)["id"]
-    elif cli_type == "permission-group":
-        found = perm_tools.resolve_group(asset)["id"]
-    elif cli_type == "filter-group":
-        if not object_api_name:
-            raise ValueError(
-                f"filter-group '{asset}' is a name; give its object (--object, "
-                "or `object` in the spec), or use its UUID."
+    def __init__(self, client: KizenClient) -> None:
+        self._client = client
+        self._lists: dict[tuple[str, str], list[dict[str, Any]]] = {}
+
+    def _list(self, kind: str, scope: str = "") -> list[dict[str, Any]]:
+        key = (kind, scope)
+        if key not in self._lists:
+            self._lists[key] = self._fetch(kind, scope)
+        return self._lists[key]
+
+    def _fetch(self, kind: str, scope: str) -> list[dict[str, Any]]:
+        from kizen_builder.api import messages as messages_api
+        from kizen_builder.api import permissions as perm_api
+        from kizen_builder.api import saved_views as sv_api
+        from kizen_builder.api import toolbar_templates as tt_api
+
+        c = self._client
+        if kind == "role":
+            return perm_api.list_roles(c)
+        if kind == "permission-group":
+            return perm_api.list_permission_groups(c)
+        if kind == "toolbar-template":
+            return tt_api.list_toolbar_templates(c)
+        if kind == "email-template":
+            return messages_api.list_templates(c)
+        from kizen_builder.tools.saved_views import resolve_object_id
+
+        return sv_api.list_saved_views(
+            c, resolve_object_id(scope), sv_api.FILTER_GROUPS_BASE
+        )
+
+    def resolve(
+        self, cli_type: str, asset: str, object_api_name: str | None = None
+    ) -> tuple[str, str | None]:
+        """What to send as ``asset``, and the asset's UUID when it is known."""
+        if is_uuid(asset):
+            canonical = str(uuid.UUID(asset))
+            return canonical, canonical
+        if cli_type not in NAME_ONLY_TYPES:
+            return asset, None
+        from kizen_builder.tools.messages import match_template
+        from kizen_builder.tools.permissions import resolve_by_name
+        from kizen_builder.tools.saved_views import match_saved_view
+        from kizen_builder.tools.toolbar_templates import match_toolbar_template
+
+        if cli_type == "role":
+            found = resolve_by_name(asset, self._list("role"), "role")
+        elif cli_type == "permission-group":
+            found = resolve_by_name(
+                asset, self._list("permission-group"), "permission group"
             )
-        from kizen_builder.api.saved_views import FILTER_GROUPS_BASE
-        from kizen_builder.tools.saved_views import find_saved_view
-
-        found = find_saved_view(object_api_name, FILTER_GROUPS_BASE, asset)["id"]
-    elif cli_type == "toolbar-template":
-        from kizen_builder.tools.toolbar_templates import find_toolbar_template
-
-        found = find_toolbar_template(asset)["id"]
-    else:  # email-template
-        from kizen_builder.tools.messages import resolve_template
-
-        with KizenClient(load_env_config()) as client:
-            found = resolve_template(client, asset)["id"]
-    return str(found), str(found)
+        elif cli_type == "filter-group":
+            if not object_api_name:
+                raise ValueError(
+                    f"filter-group '{asset}' is a name; give its object (--object, "
+                    "or `object` in the spec), or use its UUID."
+                )
+            found = match_saved_view(
+                self._list("filter-group", object_api_name), asset, object_api_name
+            )
+        elif cli_type == "toolbar-template":
+            found = match_toolbar_template(asset, self._list("toolbar-template"))
+        else:  # email-template
+            found = match_template(asset, self._list("email-template"))
+        return str(found["id"]), str(found["id"])
 
 
 def apps_for(
     cli_type: str, asset: str, object_api_name: str | None = None
 ) -> list[dict[str, Any]]:
     """The business apps an asset is linked to."""
-    value, _ = resolve_asset_ref(cli_type, asset, object_api_name)
     config = load_env_config()
     with KizenClient(config) as client:
+        value, _ = AssetResolver(client).resolve(cli_type, asset, object_api_name)
         try:
             related = plugins_api.related_assets(
                 client,

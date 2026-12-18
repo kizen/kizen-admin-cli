@@ -63,32 +63,13 @@ def _unlink_warning(cli_type: str, origin: str | None) -> str | None:
     return None
 
 
-def plan_app_assets(app_ref: str, refs: Any, action: Literal["link", "unlink"]) -> Plan:
-    """Plan linking (``action="link"``) or unlinking ``refs`` on one app.
-
-    ``refs`` is a list of ``{type, asset, object?}``. A malformed list raises
-    pydantic's ``ValidationError``; an app or name that doesn't resolve
-    raises ``PlanError``.
-    """
-    specs = _SPEC.validate_python(refs)
-    if not specs:
-        raise PlanError("no assets given")
-
-    config = load_env_config()
-    with KizenClient(config) as client:
-        try:
-            app = ba_tools.resolve_business_app(client, config.business_id, app_ref)
-        except LookupError as e:
-            raise PlanError(str(e)) from e
-        try:
-            links = ba_tools.read_app_links(client, app["id"])
-        except KizenAPIError as e:
-            if e.status_code != 404:
-                raise
-            raise PlanError(
-                f"business app '{app_ref}' not found: {ba_tools.not_found_detail(e)}"
-            ) from e
-
+def _ops(
+    resolver: ba_tools.AssetResolver,
+    app: dict[str, Any],
+    links: list[dict[str, Any]],
+    specs: list[AppAssetRef],
+    action: Literal["link", "unlink"],
+) -> list[PlanOperation]:
     ops: list[PlanOperation] = []
     seen: set[str] = set()
     for ref in specs:
@@ -97,9 +78,7 @@ def plan_app_assets(app_ref: str, refs: Any, action: Literal["link", "unlink"]) 
             continue
         seen.add(key)
         try:
-            value, asset_id = ba_tools.resolve_asset_ref(
-                ref.type, ref.asset, ref.object
-            )
+            value, asset_id = resolver.resolve(ref.type, ref.asset, ref.object)
         except (LookupError, ValueError) as e:
             raise PlanError(str(e)) from e
         api_type = ba_tools.ASSET_TYPES[ref.type]
@@ -132,6 +111,36 @@ def plan_app_assets(app_ref: str, refs: Any, action: Literal["link", "unlink"]) 
                 existing_uuid=app["id"],
             )
         )
+
+    return ops
+
+
+def plan_app_assets(app_ref: str, refs: Any, action: Literal["link", "unlink"]) -> Plan:
+    """Plan linking (``action="link"``) or unlinking ``refs`` on one app.
+
+    ``refs`` is a list of ``{type, asset, object?}``. A malformed list raises
+    pydantic's ``ValidationError``; an app or name that doesn't resolve
+    raises ``PlanError``.
+    """
+    specs = _SPEC.validate_python(refs)
+    if not specs:
+        raise PlanError("no assets given")
+
+    config = load_env_config()
+    with KizenClient(config) as client:
+        try:
+            app = ba_tools.resolve_business_app(client, config.business_id, app_ref)
+        except LookupError as e:
+            raise PlanError(str(e)) from e
+        try:
+            links = ba_tools.read_app_links(client, app["id"])
+        except KizenAPIError as e:
+            if e.status_code != 404:
+                raise
+            raise PlanError(
+                f"business app '{app_ref}' not found: {ba_tools.not_found_detail(e)}"
+            ) from e
+        ops = _ops(ba_tools.AssetResolver(client), app, links, specs, action)
 
     verb = "Link" if action == "link" else "Unlink"
     prep = "to" if action == "link" else "from"

@@ -679,6 +679,29 @@ def test_app_asset_without_existing_uuid_fails_without_a_request(action):
     assert sent == []
 
 
+def test_app_asset_with_an_action_it_cannot_apply_fails_without_a_request():
+    op = PlanOperation(
+        action="update",
+        kind="app_asset",
+        key="object:projects",
+        existing_uuid=E,
+        payload={"asset_type": "custom_object", "asset": "projects"},
+    )
+    with respx.mock(assert_all_mocked=True) as mock:
+        result = plan_tools.apply_plan(
+            Plan.build(env="testenv", summary="t", operations=[op])
+        )
+        sent = list(mock.calls)
+
+    (r,) = result.results
+    assert r.status == "failed"
+    assert (
+        "app_asset op 'object:projects' has action 'update'; only create and "
+        "delete apply"
+    ) in r.message
+    assert sent == []
+
+
 @pytest.mark.parametrize(
     "stored, message",
     [
