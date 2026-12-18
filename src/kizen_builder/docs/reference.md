@@ -26,7 +26,7 @@ the wire formats, endpoints, and confirmed quirks together.
 | Record layouts | `layout` |
 | Filter groups, quick filters, column templates | `saved-views` |
 | Toolbar templates (the toolbar across the top of the page) | `toolbar-templates` |
-| Installed plugins and business apps, and the steps they ship | `business-apps` |
+| Installed plugins and business apps, the steps they ship, and a business app's linked assets | `business-apps` |
 | Roles & permission groups | `permission-group` |
 | Team members and their roles | `team` |
 | Service accounts (run-tools-as identities) | `service-account` |
@@ -118,6 +118,9 @@ field, read it with `KIZEN_OUTPUT=terminal`. Everything else keeps every key:
 `steps get`, `layouts get`, `activities get`), diffs and drift, run logs and
 step history, `code test`, and every other result. `KIZEN_OUTPUT=terminal`
 gives every key on any command.
+
+[`business-apps list`](specs/business-apps.md#list-columns) is an exception: its JSON rows keep every key present on the
+row, including empty values.
 
 ### Everything mutating is plan → preview → confirm
 

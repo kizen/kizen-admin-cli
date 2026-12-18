@@ -1,0 +1,38 @@
+{
+  "assets": [
+    {
+      "asset_type": "custom_object",
+      "id": "0b1e0000-0000-4000-8000-000000000001",
+      "api_name": "pets",
+      "name": "Pets",
+      "context": {},
+      "origin": "automatic"
+    },
+    {
+      "asset_type": "chart_group",
+      "id": "0b1e0000-0000-4000-8000-000000000002",
+      "api_name": "pet_charts",
+      "name": "Pet Charts",
+      "context": {},
+      "origin": "manual",
+      "custom_object_id": "0b1e0000-0000-4000-8000-000000000001"
+    },
+    {
+      "asset_type": "filter_group",
+      "id": "0b1e0000-0000-4000-8000-000000000003",
+      "api_name": null,
+      "name": "Friendly Pets",
+      "context": {},
+      "origin": "manual",
+      "custom_object_id": "0b1e0000-0000-4000-8000-000000000001"
+    },
+    {
+      "asset_type": "role",
+      "id": "0b1e0000-0000-4000-8000-000000000004",
+      "api_name": null,
+      "name": "Pet Sitter",
+      "context": {},
+      "origin": "import"
+    }
+  ]
+}

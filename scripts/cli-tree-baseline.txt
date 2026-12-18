@@ -51,7 +51,8 @@
 │ columns             Per-object saved column layouts: /columns.                                   │
 │ toolbar-templates   Toolbar templates: named top-of-page toolbars. Nothing here applies one to   │
 │                     anyone.                                                                      │
-│ business-apps       List installed plugins and business apps and the steps they ship.            │
+│ business-apps       List installed plugins and business apps and the steps they ship; list, link │
+│                     and unlink a business app's assets.                                          │
 │ activities          Read and edit activity types (loggable definitions) and their fields, read   │
 │                     logged instances, and manage scheduled ones. An 'activity' here is the       │
 │                     type/template; logging an activity is done in the Kizen UI by users.         │
@@ -1449,26 +1450,115 @@
                                                                                                     
  Usage: business-apps [OPTIONS] COMMAND [ARGS]...                                                   
                                                                                                     
- List installed plugins and business apps and the steps they ship.                                  
+ List installed plugins and business apps and the steps they ship; list, link and unlink a business 
+ app's assets.                                                                                      
                                                                                                     
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ list   List every plugin and business app installed in the configured env.                       │
-│ steps  List the automation steps an install ships, with their inputs and                         │
-│        outputs (* marks required).                                                               │
+│ list    List every plugin and business app installed in the configured env.                      │
+│ steps   List the automation steps an install ships, with their inputs and                        │
+│         outputs (* marks required).                                                              │
+│ assets  List the assets linked to a business app, with each link's origin.                       │
+│ link    Link one asset (TYPE ASSET) or a list of them (a spec) to a business app.                │
+│ unlink  Unlink one asset (TYPE ASSET) or a list of them (a spec) from a business                 │
+│         app.                                                                                     │
+│ for     List the business apps an asset is linked to, with each link's origin.                   │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                    
+ Usage: business-apps assets [OPTIONS] {APP}                                                        
+                                                                                                    
+ List the assets linked to a business app, with each link's origin.                                 
+                                                                                                    
+ `automatic` links come from what the app uses, `import` from installing                            
+ it, and `manual` from `kizen business-apps link`.                                                  
+                                                                                                    
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    APP      <str>  A business app: its api_name, base_api_name or install UUID. [required]     │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --type    -t      <str>  Only this asset type: object, activity, automation, dashboard,          │
+│                          homepage, chart-group, form, survey, smart-connector, secret, role,     │
+│                          permission-group, filter-group, toolbar-template, email-template,       │
+│                          business-variable, team-member-field.                                   │
+│ --output  -o      <str>  Output format: table (default), json, or csv.                           │
+│ --json                   Alias for --output json.                                                │
+│ --help                   Show this message and exit.                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                    
+ See `kizen docs show business-apps`                                                                
+                                                                                                    
+                                                                                                    
+ Usage: business-apps for [OPTIONS] {TYPE} {ASSET}                                                  
+                                                                                                    
+ List the business apps an asset is linked to, with each link's origin.                             
+                                                                                                    
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    TYPE       <str>  Asset type: object, activity, automation, dashboard, homepage,            │
+│                        chart-group, form, survey, smart-connector, secret, role,                 │
+│                        permission-group, filter-group, toolbar-template, email-template,         │
+│                        business-variable, team-member-field.                                     │
+│                        [required]                                                                │
+│ *    ASSET      <str>  The asset's api_name or UUID; a name for a role, permission-group,        │
+│                        filter-group, toolbar-template or email-template.                         │
+│                        [required]                                                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --object          <str>  The object a filter-group given by name belongs to (its api_name).      │
+│ --output  -o      <str>  Output format: table (default), json, or csv.                           │
+│ --json                   Alias for --output json.                                                │
+│ --help                   Show this message and exit.                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                    
+ See `kizen docs show business-apps`                                                                
+                                                                                                    
+                                                                                                    
+ Usage: business-apps link [OPTIONS] {APP} [TYPE] [ASSET]                                           
+                                                                                                    
+ Link one asset (TYPE ASSET) or a list of them (a spec) to a business app.                          
+                                                                                                    
+ The whole list is one plan with one confirmation. An asset that is already                         
+ linked is skipped, which keeps an automatic or import link from turning                            
+ manual.                                                                                            
+                                                                                                    
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    APP          <str>  A business app: its api_name, base_api_name or install UUID. [required] │
+│      [TYPE]       <str>  Asset type: object, activity, automation, dashboard, homepage,          │
+│                          chart-group, form, survey, smart-connector, secret, role,               │
+│                          permission-group, filter-group, toolbar-template, email-template,       │
+│                          business-variable, team-member-field.                                   │
+│      [ASSET]      <str>  The asset's api_name or UUID; a name for a role, permission-group,      │
+│                          filter-group, toolbar-template or email-template.                       │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --object             <str>  The object a filter-group given by name belongs to (its api_name).   │
+│ --spec-file          <str>  A JSON list of assets: [{"type": ..., "asset": ..., "object": ...}]. │
+│                             Reads stdin when neither this nor TYPE ASSET is given.               │
+│ --dry-run                   Show the plan without applying.                                      │
+│ --yes        -y             Skip the y/N confirmation prompt.                                    │
+│ --json                      Emit JSON (plan with --dry-run, results otherwise). `raw` holds the  │
+│                             server response's top-level values; `--full` gives the whole body.   │
+│ --full                      With --json, keep the whole server response in `raw`.                │
+│ --help                      Show this message and exit.                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                    
+ See `kizen docs show business-apps`                                                                
+                                                                                                    
                                                                                                     
  Usage: business-apps list [OPTIONS]                                                                
                                                                                                     
  List every plugin and business app installed in the configured env.                                
                                                                                                     
  `api_name` is what a plugin_code_step's plugin_app_api_name takes; `kizen                          
- business-apps steps <api_name>` lists its steps.                                                   
+ business-apps steps <api_name>` lists its steps. A business app this user                          
+ can't see in use (another developer's preview, or a disabled app) is                               
+ listed with an unknown step count: null in JSON, blank in CSV and tables.                          
+ Check that a JSON count is an integer before doing arithmetic.                                     
                                                                                                     
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --with-steps                 Only installs that ship automation steps.                           │
+│ --own                        Only the business's own apps.                                       │
 │ --output      -o      <str>  Output format: table (default), json, or csv.                       │
 │ --json                       Alias for --output json.                                            │
 │ --help                       Show this message and exit.                                         │
@@ -1492,6 +1582,38 @@
 │ --output  -o      <str>  Output format: table (default), json, or csv.                           │
 │ --json                   Alias for --output json.                                                │
 │ --help                   Show this message and exit.                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                    
+ See `kizen docs show business-apps`                                                                
+                                                                                                    
+                                                                                                    
+ Usage: business-apps unlink [OPTIONS] {APP} [TYPE] [ASSET]                                         
+                                                                                                    
+ Unlink one asset (TYPE ASSET) or a list of them (a spec) from a business app.                      
+                                                                                                    
+ An asset that isn't linked is skipped. While the app still uses an asset,                          
+ Kizen re-creates its link as automatic; the plan warns when that can                               
+ happen.                                                                                            
+                                                                                                    
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    APP          <str>  A business app: its api_name, base_api_name or install UUID. [required] │
+│      [TYPE]       <str>  Asset type: object, activity, automation, dashboard, homepage,          │
+│                          chart-group, form, survey, smart-connector, secret, role,               │
+│                          permission-group, filter-group, toolbar-template, email-template,       │
+│                          business-variable, team-member-field.                                   │
+│      [ASSET]      <str>  The asset's api_name or UUID; a name for a role, permission-group,      │
+│                          filter-group, toolbar-template or email-template.                       │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --object             <str>  The object a filter-group given by name belongs to (its api_name).   │
+│ --spec-file          <str>  A JSON list of assets: [{"type": ..., "asset": ..., "object": ...}]. │
+│                             Reads stdin when neither this nor TYPE ASSET is given.               │
+│ --dry-run                   Show the plan without applying.                                      │
+│ --yes        -y             Skip the y/N confirmation prompt.                                    │
+│ --json                      Emit JSON (plan with --dry-run, results otherwise). `raw` holds the  │
+│                             server response's top-level values; `--full` gives the whole body.   │
+│ --full                      With --json, keep the whole server response in `raw`.                │
+│ --help                      Show this message and exit.                                          │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                                                     
  See `kizen docs show business-apps`                                                                
@@ -5711,10 +5833,22 @@
 ===== business-apps =====
 
 
+===== business-apps assets =====
+
+
+===== business-apps for =====
+
+
+===== business-apps link =====
+
+
 ===== business-apps list =====
 
 
 ===== business-apps steps =====
+
+
+===== business-apps unlink =====
 
 
 ===== business-variables =====

@@ -1,0 +1,20 @@
+[
+  {
+    "id": "5a1e0000-0000-4000-8000-000000000001",
+    "source": "business",
+    "installed_version": "2",
+    "plugin_app": {"api_name": "field_tools_a1b2c3", "name": "Field Tools"}
+  },
+  {
+    "id": "5a1e0000-0000-4000-8000-000000000002",
+    "source": "business",
+    "installed_version": null,
+    "plugin_app": {"api_name": "draft_app_a1b2c3", "name": "Draft App"}
+  },
+  {
+    "id": "5a1e0000-0000-4000-8000-000000000003",
+    "source": "marketplace",
+    "installed_version": "1.2.0",
+    "plugin_app": {"api_name": "example_plugin", "name": "Example Plugin"}
+  }
+]
