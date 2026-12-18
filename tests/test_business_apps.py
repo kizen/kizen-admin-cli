@@ -464,8 +464,21 @@ def test_list_adds_apps_bootstrap_leaves_out(with_hidden):
     assert rows["off_app_a1b2c3"]["status"] == "disabled"
     assert rows["off_app_a1b2c3"]["version"] == "4"
     assert rows["other_app_a1b2c3"]["base_api_name"] == "other_app"
-    # The step count is unknown, so piped JSON drops it rather than say 0.
-    assert "steps" not in rows["hidden_app_a1b2c3"]
+    assert rows["hidden_app_a1b2c3"]["steps"] is None
+    assert rows["field_tools_a1b2c3"]["steps"] == 0
+
+
+def test_list_piped_json_preserves_unknown_and_known_step_counts(
+    with_hidden, monkeypatch
+):
+    monkeypatch.setenv("KIZEN_OUTPUT", "agent")
+    result = _invoke("list", "--json")
+    assert result.exit_code == 0, result.output
+    rows = {r["api_name"]: r for r in json.loads(result.stdout)}
+    assert "base_api_name" not in rows["example_plugin"]
+    assert "status" not in rows["example_plugin"]
+    assert rows["hidden_app_a1b2c3"]["steps"] is None
+    assert rows["hidden_app_a1b2c3"]["version"] == ""
     assert rows["field_tools_a1b2c3"]["steps"] == 0
 
 

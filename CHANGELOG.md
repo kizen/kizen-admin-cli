@@ -24,6 +24,7 @@ called out explicitly under **Changed** or **Removed**.
   `unlink` warns when Kizen may re-create the link as `automatic` because the
   app still uses the asset. `for <type> <asset>` lists the business apps an
   asset is linked to. `kizen docs show business-apps` has the asset types.
+  New `unlink` plans pin deletes to the linked asset's UUID, even when you pass an API name.
 - **`business-apps list --own`** shows only the business's own apps, and the
   list has two new columns: `base_api_name` and `status` (`live`, `preview` or
   `disabled`).
@@ -31,9 +32,9 @@ called out explicitly under **Changed** or **Removed**.
 ### Changed
 
 - **`business-apps list` shows every business app**, including a preview-only
-  app whose preview you don't have in use and a disabled app. Their `steps`
-  count is empty, and `business-apps steps` on one says why its steps aren't
-  available.
+  app whose preview you don't have in use and a disabled app. Every JSON row includes `steps`, even when piped or
+  redirected: unknown counts are `null`, and known counts are integers (including `0`). Unknowns are blank in CSV and
+  tables. Check for an integer before doing arithmetic. `business-apps steps` says why an app's steps aren't available.
 - **An ambiguous role, permission-group or service-account name lists its
   candidates** with their UUIDs, instead of only how many matched.
 

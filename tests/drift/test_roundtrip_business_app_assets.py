@@ -13,6 +13,7 @@ check can't detect a release that was later deleted.
 from __future__ import annotations
 
 import os
+import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -85,20 +86,17 @@ def _links(drift_client, app_id: str) -> list[dict[str, Any]]:
 
 
 def _find(
-    links: list[dict[str, Any]],
-    api_type: str,
-    *,
-    asset_id: str | None = None,
-    api_name: str | None = None,
+    links: list[dict[str, Any]], api_type: str, asset_id: str
 ) -> dict[str, Any] | None:
+    expected_id = uuid.UUID(asset_id)
     for link in links:
         if link.get("asset_type") != api_type:
             continue
-        if asset_id is not None and str(link.get("id")).lower() == asset_id.lower():
-            return link
-        if api_name is not None and str(link.get("api_name") or "").lower() == (
-            api_name.lower()
-        ):
+        try:
+            link_id = uuid.UUID(str(link.get("id")))
+        except ValueError:
+            continue
+        if link_id == expected_id:
             return link
     return None
 
@@ -165,15 +163,16 @@ def test_link_and_unlink_three_asset_types(
     assert fg_result.all_ok and fg_op.server_uuid, fg_op.message
 
     obj_api_name = drift_object["api_name"]
+    obj_id = str(uuid.UUID(drift_object["uuid"]))
     wanted = [
-        ("custom_object", obj_api_name, {"api_name": obj_api_name}),
-        ("toolbar_template", tt_id, {"asset_id": tt_id}),
-        ("filter_group", fg_id, {"asset_id": fg_id}),
+        ("custom_object", obj_id),
+        ("toolbar_template", tt_id),
+        ("filter_group", fg_id),
     ]
 
     # Link cleanups go in before the links, so the ledger (reverse order)
     # unlinks before it deletes the assets.
-    for api_type, asset, match in wanted:
+    for api_type, asset in wanted:
         scratch.track(
             "business app link",
             f"{api_type}:{asset}",
@@ -182,8 +181,8 @@ def test_link_and_unlink_three_asset_types(
                 app_id,
                 api_type,
                 asset,
-                lambda t=api_type, m=match: (
-                    _find(_links(drift_client, app_id), t, **m) is not None
+                lambda t=api_type, a=asset: (
+                    _find(_links(drift_client, app_id), t, a) is not None
                 ),
             ),
         )
@@ -199,18 +198,23 @@ def test_link_and_unlink_three_asset_types(
     assert linked.all_ok, [r.message for r in linked.results]
 
     after_link = _links(drift_client, app_id)
-    for api_type, asset, match in wanted:
-        link = _find(after_link, api_type, **match)
+    for api_type, asset in wanted:
+        link = _find(after_link, api_type, asset)
         assert link is not None, f"{api_type} {asset} is not linked: {after_link}"
         assert link.get("origin") == "manual", link
+        if api_type == "custom_object":
+            assert link.get("api_name") == obj_api_name, link
 
     unlink_plan = plan_app_assets(preview_only_app["api_name"], refs, "unlink")
     assert [op.action for op in unlink_plan.operations] == ["delete"] * 3
+    object_key = f"object:{obj_api_name.lower()}"
+    object_op = next(op for op in unlink_plan.operations if op.key == object_key)
+    assert object_op.payload == {"asset_type": "custom_object", "asset": obj_id}
     unlinked = apply_plan(unlink_plan)
     assert unlinked.all_ok, [r.message for r in unlinked.results]
 
     after_unlink = _links(drift_client, app_id)
-    for api_type, asset, match in wanted:
-        assert _find(after_unlink, api_type, **match) is None, (
+    for api_type, asset in wanted:
+        assert _find(after_unlink, api_type, asset) is None, (
             f"{api_type} {asset} is still linked after unlink: {after_unlink}"
         )

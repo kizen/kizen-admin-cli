@@ -361,12 +361,30 @@ def test_link_plans_a_create():
 
 
 def test_unlink_plans_a_delete():
-    plan = _plan([PROJECTS_LINK], [{"type": "object", "asset": "projects"}], "unlink")
+    link = {**PROJECTS_LINK, "id": OBJ_ID.upper().replace("-", "")}
+    plan = _plan([link], [{"type": "object", "asset": "projects"}], "unlink")
     (op,) = plan.operations
     assert op.action == "delete"
+    assert op.key == "object:projects"
     assert op.existing_uuid == APP_ID
-    assert op.payload == {"asset_type": "custom_object", "asset": "projects"}
+    assert op.payload == {"asset_type": "custom_object", "asset": OBJ_ID}
     assert plan.summary == f"Unlink 1 asset(s) from business app '{APP}'"
+
+
+@pytest.mark.parametrize("asset_id", [None, "not-a-uuid"], ids=["missing", "malformed"])
+def test_invalid_id_on_api_name_match_errors_for_unlink_but_link_skips(asset_id):
+    link = PROJECTS_LINK.copy()
+    if asset_id is None:
+        del link["id"]
+    else:
+        link["id"] = asset_id
+    refs = [{"type": "object", "asset": "projects"}]
+
+    with pytest.raises(PlanError, match="object:projects"):
+        _plan([link], refs, "unlink")
+
+    (op,) = _plan([link], refs, "link").operations
+    assert op.action == "skip"
 
 
 def test_unlink_a_linked_filter_group_by_name_is_a_delete(monkeypatch):
@@ -614,7 +632,7 @@ def test_cli_link_applies_a_post_and_unlink_a_delete_with_the_body():
     assert result.exit_code == 0, result.output
     assert json.loads(delete.calls.last.request.content) == {
         "asset_type": "custom_object",
-        "asset": "projects",
+        "asset": OBJ_ID,
     }
 
 

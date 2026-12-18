@@ -84,14 +84,12 @@ case. Written two ways, such as by api_name and by UUID, it is planned twice.
 | `toolbar-template` | `toolbar_template` | name or UUID |
 | `email-template` | `email_template` | name or UUID |
 
-The CLI resolves a name to a UUID while planning. A name that doesn't resolve
-is a plan error; an ambiguous role or permission-group name lists every match
-with its UUID. An api_name goes to Kizen as given, and Kizen matches it
-without regard to case: `for object PETS` finds `pets` (confirmed live
-2026-12-17 on the reverse lookup; not confirmed live on POST or DELETE). The
-plan doesn't check that an api_name exists: on `link`, Kizen refuses an
-unknown one at apply with a 400, `asset: Custom Object '<x>' not found.`,
-and the other assets in the plan still apply (confirmed live 2026-12-17).
+The CLI resolves a name to a UUID while planning. A name that doesn't resolve is a plan error; an ambiguous role or
+permission-group name lists every match with its UUID. `link` and `for` pass an api_name to Kizen as given. Kizen
+matches it without regard to case on the reverse lookup: `for object PETS` finds `pets` (confirmed live 2026-12-17 on
+the reverse lookup; not confirmed live on POST or DELETE). `link` doesn't check that an api_name exists while planning:
+Kizen refuses an unknown one at apply with a 400, `asset: Custom Object '<x>' not found.`, and the other assets in the
+plan still apply (confirmed live 2026-12-17).
 
 ---
 
@@ -102,13 +100,17 @@ and the other assets in the plan still apply (confirmed live 2026-12-17).
 | `api_name` | The install's api_name. A business app's carries a suffix for the business (`<base_api_name>_<suffix>`). |
 | `kind` | `plugin`, `plugin preview` (an install named `<api_name>_preview_<branch>`) or `business app`. |
 | `version` | The installed version. `preview` for a business app whose steps shown are your own unpublished preview. |
-| `steps` | How many automation steps the install ships. Empty for a business app bootstrap doesn't show this user (see [Wire](#wire)). |
+| `steps` | How many automation steps the install ships. Unknown counts are `null` in JSON and blank in CSV and tables. |
 | `base_api_name` | A business app's api_name without the business suffix. Empty for a plugin. |
 | `status` | A business app's status in the apps list: `live`, `preview` or `disabled`. Empty for a plugin. |
 
 `--own` keeps only the business's own apps. The list includes every business
 app from the apps list, including those bootstrap leaves out; `steps` on one
 of those says why its steps aren't available.
+
+Every JSON row includes `steps`, even when piped or redirected. Known counts are integers, including `0`; check for an
+integer before doing arithmetic. JSON keeps keys with explicitly empty values, such as a `version` of `""`, but does not
+add keys that were never set on a row.
 
 ## What `--dry-run` checks on a `plugin_code_step`
 
@@ -163,10 +165,10 @@ So a link can show `manual` and come back as `automatic` after `unlink`.
 automation, secret, dashboard, homepage or chart group, since those are the
 types Kizen links on its own. Run `assets` after an unlink to see what stayed.
 
-`unlink` plans an asset that isn't linked as a `skip` with status
-`not linked`. The plan matches an api_name against the app's links without
-asking Kizen whether the asset exists, so a mistyped api_name also plans as
-`not linked` rather than as an error.
+`unlink` matches an api_name against the app's links without asking Kizen whether the asset exists. An asset that isn't
+linked (including a mistyped api_name) plans as a `skip` with status `not linked`. When a link matches, the plan uses
+the matched link's asset UUID, not the original api_name. A missing or malformed UUID on the matched link is a plan
+error that names the asset.
 
 ## Wire
 
@@ -181,7 +183,7 @@ asking Kizen whether the asset exists, so a mistyped api_name also plans as
   live 2026-12-03). The CLI never prints `script`.
 - Bootstrap leaves out a preview-only business app for a user who doesn't
   have that preview in use (confirmed live 2026-12-16). `list` still shows the
-  app from the apps list, with an empty `steps`, and `steps` on it says its
+  app from the apps list, with `steps: null` in JSON and a blank count in CSV and tables. `steps` on it says its
   preview isn't in use for this user (confirmed live 2026-12-17).
 - `GET /api/external-integrations/plugin-apps/{business_id}/apps` — the
   business's own apps: `api_name` (the bootstrap key), `base_api_name`,
@@ -212,8 +214,9 @@ asking Kizen whether the asset exists, so a mistyped api_name also plans as
 - `POST /api/external-integrations/business-plugin-apps/{id}/assets` with
   `{"asset_type": "<API type>", "asset": "<api_name or UUID>"}` links one
   asset and returns its `RelatedAsset`, `origin` `manual`.
-- `DELETE /api/external-integrations/business-plugin-apps/{id}/assets` with
-  the same JSON body as the POST unlinks one asset and returns no body.
+- `DELETE /api/external-integrations/business-plugin-apps/{id}/assets` unlinks one asset and returns no body. Its
+  request body has the same shape as the POST, but an `unlink` plan sets `asset` to the canonical UUID from the matched
+  `RelatedAsset.id`, regardless of how the asset was specified.
 - The reverse lookup:
   `GET /api/external-integrations/assets?asset_type=<API type>&asset=<api_name or UUID>&related_type=business_plugin_app`
   returns `{"related": [<RelatedAsset>, ...]}`. For a business app,

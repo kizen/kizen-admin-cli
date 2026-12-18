@@ -1553,7 +1553,8 @@
  `api_name` is what a plugin_code_step's plugin_app_api_name takes; `kizen                          
  business-apps steps <api_name>` lists its steps. A business app this user                          
  can't see in use (another developer's preview, or a disabled app) is                               
- listed with an empty steps count.                                                                  
+ listed with an unknown step count: null in JSON, blank in CSV and tables.                          
+ Check that a JSON count is an integer before doing arithmetic.                                     
                                                                                                     
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --with-steps                 Only installs that ship automation steps.                           │

@@ -49,7 +49,8 @@ def business_apps_list(
     `api_name` is what a plugin_code_step's plugin_app_api_name takes; `kizen
     business-apps steps <api_name>` lists its steps. A business app this user
     can't see in use (another developer's preview, or a disabled app) is
-    listed with an empty steps count.
+    listed with an unknown step count: null in JSON, blank in CSV and tables.
+    Check that a JSON count is an integer before doing arithmetic.
     """
     fmt = out.resolve_format(output, json_out)
     with cli_errors():
@@ -85,7 +86,14 @@ def business_apps_list(
             )
         console.print(t)
 
-    out.render(fmt, json_data=rows, table=table, csv_rows=rows, csv_columns=columns)
+    out.render(
+        fmt,
+        json_data=rows,
+        table=table,
+        csv_rows=rows,
+        csv_columns=columns,
+        prune=False,
+    )
 
 
 def _names(params: list[dict[str, Any]]) -> str:

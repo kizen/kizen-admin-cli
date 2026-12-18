@@ -98,6 +98,10 @@ def _ops(
             preview["status"] = "not linked"
         else:
             op_action = "delete"
+            try:
+                value = str(uuid.UUID(str(link.get("id"))))
+            except ValueError as e:
+                raise PlanError(f"linked asset '{key}' has no valid UUID") from e
             warning = _unlink_warning(ref.type, link.get("origin"))
             if warning:
                 preview["warning"] = warning
@@ -119,8 +123,8 @@ def plan_app_assets(app_ref: str, refs: Any, action: Literal["link", "unlink"]) 
     """Plan linking (``action="link"``) or unlinking ``refs`` on one app.
 
     ``refs`` is a list of ``{type, asset, object?}``. A malformed list raises
-    pydantic's ``ValidationError``; an app or name that doesn't resolve
-    raises ``PlanError``.
+    pydantic's ``ValidationError``. An unresolved app or name, or a matched
+    unlink asset without a valid UUID, raises ``PlanError``.
     """
     specs = _SPEC.validate_python(refs)
     if not specs:

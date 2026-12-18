@@ -119,6 +119,9 @@ field, read it with `KIZEN_OUTPUT=terminal`. Everything else keeps every key:
 step history, `code test`, and every other result. `KIZEN_OUTPUT=terminal`
 gives every key on any command.
 
+[`business-apps list`](specs/business-apps.md#list-columns) is an exception: its JSON rows keep every key present on the
+row, including empty values.
+
 ### Everything mutating is plan → preview → confirm
 
 Not an API property, a tool one, and the reason most of these quirks surface as
