@@ -7,6 +7,7 @@ import json
 
 import pytest
 import respx
+from rich.text import Text
 from typer.testing import CliRunner
 
 import kizen_builder.cli as cli
@@ -998,7 +999,7 @@ def test_for_sends_a_uuid_without_resolving_it(related):
 def test_for_filter_group_by_name_needs_object(related):
     result = _invoke("for", "filter-group", "Friendly Pets")
     assert result.exit_code == 2
-    assert "--object" in result.output
+    assert "--object" in Text.from_ansi(result.output).plain
     assert related.calls.call_count == 0
 
 
