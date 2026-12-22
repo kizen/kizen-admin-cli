@@ -2476,7 +2476,10 @@ class FakeConnector:
     fresh uuid, a live load step left out of ``flow.loads`` is deleted, a reused
     exposed-variable name, a repeated load ``order`` or a rule pointing at a
     uuid that doesn't exist 400s, a 400 writes nothing, and recreating a
-    variable drops every stored rule that pointed at its old uuid.
+    variable drops every stored rule that pointed at its old uuid. Confirmed
+    live 2026-12-16: an execution variable whose ``data_source`` isn't an output
+    column 400s even when sent by id, and so does a ``display_order`` repeated
+    within one body.
 
     ``fail_on`` / ``timeout_on`` / ``down_on`` pick the nth PATCH: it 400s, it
     lands but the response never arrives, or it 503s and every later GET 500s.
@@ -2524,6 +2527,9 @@ class FakeConnector:
             return httpx.Response(503, json={"detail": "unavailable"})
         state = copy.deepcopy(self.state)
         if "execution_variables" in body:
+            error = self._check_variables(body["execution_variables"])
+            if error:
+                return httpx.Response(400, json={"execution_variables": error})
             state["execution_variables"] = [
                 {**row, "id": row.get("id") or self._uuid("v")}
                 for row in body["execution_variables"]
@@ -2546,6 +2552,30 @@ class FakeConnector:
         if self.timeout_on == len(self.bodies):
             raise httpx.ReadTimeout("timed out", request=request)
         return httpx.Response(200, json=state)
+
+    def _check_variables(self, rows):
+        columns = {
+            scope: [c["name"] for c in cols]
+            for scope, cols in self.state["headers"].items()
+        }
+        errors = [{} for _ in rows]
+        used = set()
+        for row, error in zip(rows, errors, strict=True):
+            available = columns.get(row.get("scope"), [])
+            source = row.get("data_source")
+            if source and source not in available:
+                error["data_source"] = [
+                    f"Invalid column name {source}, available columns: "
+                    + ", ".join(available)
+                ]
+            order = row.get("display_order")
+            if order is not None and order in used:
+                error["display_order"] = [
+                    f"Display order must be unique, the value '{order}' is "
+                    f"already in use."
+                ]
+            used.add(order)
+        return errors if any(errors) else None
 
     @staticmethod
     def _alive(state):
@@ -2770,6 +2800,111 @@ def test_apply_configure_flow_orders_writes_so_no_rule_is_lost():
     assert result["loads_deleted"] == 1
     assert [load["id"] for load in fake.loads()] == ["load-1", "load-2"]
     assert [len(load["field_mapping_rules"]) for load in fake.loads()] == [1, 2]
+
+
+def _live_legacy(*, in_headers):
+    """LIVE_TWO_LINES with real variable rows; ``legacy_column`` (read by
+    load-2) is either still an output column or one the SQL no longer outputs."""
+    live = copy.deepcopy(LIVE_TWO_LINES)
+    for order, var in enumerate(live["execution_variables"], start=1):
+        var.update(type="data_source", data_source=var["name"], display_order=order)
+    if in_headers:
+        live["headers"]["orders"].append({"name": "legacy_column", "index": "C"})
+    return live
+
+
+@respx.mock
+def test_configure_flow_drops_a_variable_whose_column_is_gone_in_the_first_write():
+    _mock_object_lookups()
+    fake = FakeConnector(_live_legacy(in_headers=False))
+    plan = sct.plan_configure_flow(MULTI_SPEC)
+    assert plan["dropped_variables"] == ["legacy_column"]
+    assert plan["dropped_with_first_write"] == ["legacy_column"]
+    assert plan["dropped_variable_rows"] == []
+
+    result = sct.apply_configure_flow(plan)
+    variables, round_1, round_2 = fake.bodies  # no final variables write
+    assert [v["name"] for v in variables["execution_variables"]] == [
+        "order_number",
+        "sku",
+    ]
+    for body in (round_1, round_2):
+        for load in body["flow"]["loads"]:
+            refs = [r["variable"] for r in load["matching_rules"]]
+            refs += [v for r in load["field_mapping_rules"] for v in r["variables"]]
+            assert "v-old" not in refs, load
+    assert result["loads_deleted"] == 1
+    assert {v["name"] for v in fake.state["execution_variables"]} == {
+        "order_number",
+        "sku",
+    }
+
+
+@respx.mock
+def test_configure_flow_new_variable_takes_a_dropped_variables_display_order():
+    _mock_object_lookups()
+    fake = FakeConnector(_live_legacy(in_headers=True))
+    # sku is new at position 2, which is legacy_column's live display_order.
+    plan = sct.plan_configure_flow(MULTI_SPEC)
+    assert plan["dropped_with_first_write"] == []
+    assert [(r["name"], r["display_order"]) for r in plan["dropped_variable_rows"]] == [
+        ("legacy_column", 3)
+    ]
+
+    sct.apply_configure_flow(plan)
+    variables, *_, drop = fake.bodies
+    assert [
+        (v["name"], v["display_order"]) for v in variables["execution_variables"]
+    ] == [("order_number", 1), ("sku", 2), ("legacy_column", 3)]
+    assert [v["name"] for v in drop["execution_variables"]] == ["order_number", "sku"]
+
+
+@respx.mock
+def test_configure_flow_mixed_drop_splits_between_first_and_final_write():
+    _mock_object_lookups()
+    live = _live_legacy(in_headers=True)
+    live["execution_variables"].append(
+        {
+            "id": "v-gone",
+            "name": "gone_col",
+            "scope": "orders",
+            "type": "data_source",
+            "data_source": "gone_col",
+            "display_order": 3,
+        }
+    )
+    fake = FakeConnector(live)
+    plan = sct.plan_configure_flow(MULTI_SPEC)
+    assert plan["dropped_variables"] == ["legacy_column", "gone_col"]
+    assert plan["dropped_with_first_write"] == ["gone_col"]
+    assert [(r["name"], r["display_order"]) for r in plan["dropped_variable_rows"]] == [
+        ("legacy_column", 3)
+    ]
+
+    sct.apply_configure_flow(plan)
+    variables, *_, drop = fake.bodies
+    assert [
+        (v["name"], v["display_order"]) for v in variables["execution_variables"]
+    ] == [("order_number", 1), ("sku", 2), ("legacy_column", 3)]
+    assert [v["name"] for v in drop["execution_variables"]] == ["order_number", "sku"]
+    assert [v["name"] for v in fake.state["execution_variables"]] == [
+        "order_number",
+        "sku",
+    ]
+
+
+@respx.mock
+def test_plan_configure_flow_refuses_a_repeated_display_order():
+    _mock_object_lookups()
+    FakeConnector(LIVE_TWO_LINES)
+    spec = copy.deepcopy(MULTI_SPEC)
+    spec["execution_variables"][1]["display_order"] = 1
+    with pytest.raises(PlanError) as err:
+        sct.plan_configure_flow(spec)
+    assert str(err.value) == (
+        "execution variables 'order_number' and 'sku' both have display_order 1 "
+        "— Kizen requires each to be unique"
+    )
 
 
 @respx.mock
