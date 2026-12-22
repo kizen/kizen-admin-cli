@@ -103,7 +103,7 @@ can't work.
 | Key | Type | Notes |
 |-----|------|-------|
 | `connector` | string | Connector api_name or UUID. Optional — the CLI argument wins when both are given. |
-| `execution_variables` | `ExecutionVariable[]` | Optional. **Saving replaces the connector's existing set.** A re-declared variable is updated in place: the CLI sends it by id, so its uuid and every rule that references it survive. Anything live but not re-declared is dropped (the plan lists them), and a spec rule can't reference it. The drop is the save's **last** write, and the rules still pointing at a dropped variable are removed with it. Omit the key entirely to leave the live set alone and only write load steps. Confirmed live 2026-09-25. |
+| `execution_variables` | `ExecutionVariable[]` | Optional. **Saving replaces the connector's existing set.** A re-declared variable is updated in place: the CLI sends it by id, so its uuid and every rule that references it survive. Anything live but not re-declared is dropped (the plan lists them), and a spec rule can't reference it. The drop is the save's **last** write, and the rules still pointing at a dropped variable are removed with it. A dropped variable whose column the published SQL no longer outputs can't be sent back (Kizen checks every variable it receives against the output columns, even by id), so it and its rules go in the first write instead; confirmed live 2026-12-16. Omit the key entirely to leave the live set alone and only write load steps. Confirmed live 2026-09-25. |
 | `loads` | `LoadStep[]` | **Required**, at least one. One entry per object written to. The spec is the whole flow: each entry updates the live step with the same `custom_object` and `scope` in place (by id, several with one key pair in `order` order), an entry with no live counterpart is created, and **a live step the spec no longer lists is deleted** along with its rules. The plan lists all three. An updated step keeps the automations picked for it in the UI (new-record and other-match lists). Confirmed live 2026-09-25. |
 
 ## `ExecutionVariable`
@@ -120,7 +120,7 @@ can't work.
 | `output_format` | string | How to hand the value to Kizen (e.g. `no_comma` for numbers). |
 | `required` | bool | Fail the row when the column is empty. |
 | `value` | string | A literal, for a variable with no `data_source`. |
-| `display_order` | int | Defaults to the order listed here. |
+| `display_order` | int | Defaults to the order listed here. Must be unique across the declared variables. |
 
 Run `kizen smart-connectors metadata` for the authoritative list of each data
 type's legal `input_format` / `output_format` values.

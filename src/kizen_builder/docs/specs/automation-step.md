@@ -8,7 +8,7 @@ operation.
 
 **Consumed by:**
 - `kizen automations steps edit <api> <key> --spec-file <f>` — a **patch**.
-- `kizen automations steps add <api> (--parent <key>|--root) [--branch yes|no] [--leaf] --spec-file <f>` — a **new step**.
+- `kizen automations steps add <api> (--parent <key>|--root) [--branch yes|no] [--adopt-branch yes|no] [--leaf] --spec-file <f>` — a **new step**.
 
 Step blocks are the same as in a whole automation: `kizen automations
 step-types show <type>` prints one, and `kizen docs show automation` has the
@@ -50,7 +50,10 @@ welcome). `kizen automations step-types show <type> --variant <name>` prints
 one to start from. **Placement comes from the flags, not the spec:**
 
 - `--parent <key>` — attach under that step (or `--root` to become the new first step).
-- `--branch yes|no` — required when the parent is a `condition`/`goal`.
+- `--branch yes|no` — required when the parent is a `condition`/`goal` (refused without it).
+- `--adopt-branch yes|no` — when the new step is a `condition`/`goal`, the branch
+  its adopted children continue on; required unless `--leaf` or there is nothing
+  to adopt.
 - `--leaf` — append as a leaf; **without it, the parent's existing children move
   under the new step** (the default "insert into the chain" behavior).
 
@@ -80,7 +83,7 @@ report the before/after semantic diff as evidence.
 kizen automations show <name>                # step tree with synthesized keys (the handles)
 kizen automations steps get <name> <key>     # one step's wire JSON — the starting point for an edit
 kizen automations steps edit <name> <key> [--spec-file|stdin]
-kizen automations steps add <name> --parent <key> [--branch yes|no] [--leaf] [--root]
+kizen automations steps add <name> --parent <key> [--branch yes|no] [--adopt-branch yes|no] [--leaf] [--root]
 kizen automations steps remove <name> <key> [--cascade]
 kizen automations roundtrip <name> [--execute]   # translator fidelity check
 ```
@@ -102,7 +105,8 @@ Consequences worth knowing:
   a condition/goal branch, `--root` puts the new step first. A
   `next_or_finish` or `merge_branches` child is never adopted, so `--parent
   <loop>` puts the new step at the head of the loop body, and `--parent
-  <next_or_finish>` puts it right after the loop.
+  <next_or_finish>` puts it right after the loop. A new condition or goal needs
+  `--adopt-branch yes|no` to say which of its branches the adopted steps go on.
 - **`add` of a `loop` adds its `next_or_finish` and its item variable too**, as
   Kizen's builder does. The spec is `{"step_type": "loop", "step_loop":
   {"array_variable": "<array>"}}`, and the array must already be declared by
