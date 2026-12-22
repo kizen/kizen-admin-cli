@@ -2476,7 +2476,10 @@ class FakeConnector:
     fresh uuid, a live load step left out of ``flow.loads`` is deleted, a reused
     exposed-variable name, a repeated load ``order`` or a rule pointing at a
     uuid that doesn't exist 400s, a 400 writes nothing, and recreating a
-    variable drops every stored rule that pointed at its old uuid.
+    variable drops every stored rule that pointed at its old uuid. Confirmed
+    live 2026-12-16: an execution variable whose ``data_source`` isn't an output
+    column 400s even when sent by id, and so does a ``display_order`` repeated
+    within one body.
 
     ``fail_on`` / ``timeout_on`` / ``down_on`` pick the nth PATCH: it 400s, it
     lands but the response never arrives, or it 503s and every later GET 500s.
@@ -2524,6 +2527,9 @@ class FakeConnector:
             return httpx.Response(503, json={"detail": "unavailable"})
         state = copy.deepcopy(self.state)
         if "execution_variables" in body:
+            error = self._check_variables(body["execution_variables"])
+            if error:
+                return httpx.Response(400, json={"execution_variables": error})
             state["execution_variables"] = [
                 {**row, "id": row.get("id") or self._uuid("v")}
                 for row in body["execution_variables"]
@@ -2546,6 +2552,30 @@ class FakeConnector:
         if self.timeout_on == len(self.bodies):
             raise httpx.ReadTimeout("timed out", request=request)
         return httpx.Response(200, json=state)
+
+    def _check_variables(self, rows):
+        columns = {
+            scope: [c["name"] for c in cols]
+            for scope, cols in self.state["headers"].items()
+        }
+        errors = [{} for _ in rows]
+        used = set()
+        for row, error in zip(rows, errors, strict=True):
+            available = columns.get(row.get("scope"), [])
+            source = row.get("data_source")
+            if source and source not in available:
+                error["data_source"] = [
+                    f"Invalid column name {source}, available columns: "
+                    + ", ".join(available)
+                ]
+            order = row.get("display_order")
+            if order is not None and order in used:
+                error["display_order"] = [
+                    f"Display order must be unique, the value '{order}' is "
+                    f"already in use."
+                ]
+            used.add(order)
+        return errors if any(errors) else None
 
     @staticmethod
     def _alive(state):
@@ -2770,6 +2800,111 @@ def test_apply_configure_flow_orders_writes_so_no_rule_is_lost():
     assert result["loads_deleted"] == 1
     assert [load["id"] for load in fake.loads()] == ["load-1", "load-2"]
     assert [len(load["field_mapping_rules"]) for load in fake.loads()] == [1, 2]
+
+
+def _live_legacy(*, in_headers):
+    """LIVE_TWO_LINES with real variable rows; ``legacy_column`` (read by
+    load-2) is either still an output column or one the SQL no longer outputs."""
+    live = copy.deepcopy(LIVE_TWO_LINES)
+    for order, var in enumerate(live["execution_variables"], start=1):
+        var.update(type="data_source", data_source=var["name"], display_order=order)
+    if in_headers:
+        live["headers"]["orders"].append({"name": "legacy_column", "index": "C"})
+    return live
+
+
+@respx.mock
+def test_configure_flow_drops_a_variable_whose_column_is_gone_in_the_first_write():
+    _mock_object_lookups()
+    fake = FakeConnector(_live_legacy(in_headers=False))
+    plan = sct.plan_configure_flow(MULTI_SPEC)
+    assert plan["dropped_variables"] == ["legacy_column"]
+    assert plan["dropped_with_first_write"] == ["legacy_column"]
+    assert plan["dropped_variable_rows"] == []
+
+    result = sct.apply_configure_flow(plan)
+    variables, round_1, round_2 = fake.bodies  # no final variables write
+    assert [v["name"] for v in variables["execution_variables"]] == [
+        "order_number",
+        "sku",
+    ]
+    for body in (round_1, round_2):
+        for load in body["flow"]["loads"]:
+            refs = [r["variable"] for r in load["matching_rules"]]
+            refs += [v for r in load["field_mapping_rules"] for v in r["variables"]]
+            assert "v-old" not in refs, load
+    assert result["loads_deleted"] == 1
+    assert {v["name"] for v in fake.state["execution_variables"]} == {
+        "order_number",
+        "sku",
+    }
+
+
+@respx.mock
+def test_configure_flow_new_variable_takes_a_dropped_variables_display_order():
+    _mock_object_lookups()
+    fake = FakeConnector(_live_legacy(in_headers=True))
+    # sku is new at position 2, which is legacy_column's live display_order.
+    plan = sct.plan_configure_flow(MULTI_SPEC)
+    assert plan["dropped_with_first_write"] == []
+    assert [(r["name"], r["display_order"]) for r in plan["dropped_variable_rows"]] == [
+        ("legacy_column", 3)
+    ]
+
+    sct.apply_configure_flow(plan)
+    variables, *_, drop = fake.bodies
+    assert [
+        (v["name"], v["display_order"]) for v in variables["execution_variables"]
+    ] == [("order_number", 1), ("sku", 2), ("legacy_column", 3)]
+    assert [v["name"] for v in drop["execution_variables"]] == ["order_number", "sku"]
+
+
+@respx.mock
+def test_configure_flow_mixed_drop_splits_between_first_and_final_write():
+    _mock_object_lookups()
+    live = _live_legacy(in_headers=True)
+    live["execution_variables"].append(
+        {
+            "id": "v-gone",
+            "name": "gone_col",
+            "scope": "orders",
+            "type": "data_source",
+            "data_source": "gone_col",
+            "display_order": 3,
+        }
+    )
+    fake = FakeConnector(live)
+    plan = sct.plan_configure_flow(MULTI_SPEC)
+    assert plan["dropped_variables"] == ["legacy_column", "gone_col"]
+    assert plan["dropped_with_first_write"] == ["gone_col"]
+    assert [(r["name"], r["display_order"]) for r in plan["dropped_variable_rows"]] == [
+        ("legacy_column", 3)
+    ]
+
+    sct.apply_configure_flow(plan)
+    variables, *_, drop = fake.bodies
+    assert [
+        (v["name"], v["display_order"]) for v in variables["execution_variables"]
+    ] == [("order_number", 1), ("sku", 2), ("legacy_column", 3)]
+    assert [v["name"] for v in drop["execution_variables"]] == ["order_number", "sku"]
+    assert [v["name"] for v in fake.state["execution_variables"]] == [
+        "order_number",
+        "sku",
+    ]
+
+
+@respx.mock
+def test_plan_configure_flow_refuses_a_repeated_display_order():
+    _mock_object_lookups()
+    FakeConnector(LIVE_TWO_LINES)
+    spec = copy.deepcopy(MULTI_SPEC)
+    spec["execution_variables"][1]["display_order"] = 1
+    with pytest.raises(PlanError) as err:
+        sct.plan_configure_flow(spec)
+    assert str(err.value) == (
+        "execution variables 'order_number' and 'sku' both have display_order 1 "
+        "— Kizen requires each to be unique"
+    )
 
 
 @respx.mock
@@ -3242,12 +3377,38 @@ FILTER_GROUPS = [
     }
 ]
 
+
+def _saved_field(field_id: str, name: str, field_type: str = "text") -> dict:
+    """A seed's saved field as the connector read returns it under `fields`."""
+    return {
+        "id": field_id,
+        "name": name,
+        "display_name": name.title(),
+        "deleted": False,
+        "field_type": field_type,
+        "options": [],
+        "relation": None,
+        "rating": None,
+    }
+
+
+# Seed rows as the connector read returns them: the saved fields come back as
+# `fields`, never as `fields_ids`.
 SEED_ROW = {
     "id": "seed-1",
     "custom_object_id": "obj-lines",
     "group_id": "grp-1",
     "group": {"id": "grp-1", "name": "Active Only"},
     "custom_object": {"id": "obj-lines", "name": "order_lines"},
+    "fields": [_saved_field("f-lines-sku", "sku")],
+}
+SEED_ROW_ORDERS = {
+    "id": "seed-2",
+    "custom_object_id": "obj-orders",
+    "group_id": None,
+    "group": None,
+    "custom_object": {"id": "obj-orders", "name": "orders"},
+    "fields": [_saved_field("f-orders-number", "order_number")],
 }
 
 SEED_TABLE = {
@@ -3289,7 +3450,7 @@ def _mock_filter_groups(object_id: str = "obj-lines") -> None:
 
 def _mock_seed_tables(*tables):
     """Serve the draft script whose `config_metadata` carries these seed tables."""
-    respx.get(f"{BASE}/order_import/sql-scripts/draft-1").mock(
+    return respx.get(f"{BASE}/order_import/sql-scripts/draft-1").mock(
         return_value=httpx.Response(
             200,
             json={"id": "draft-1", "config_metadata": {"seed_tables": list(tables)}},
@@ -3404,13 +3565,12 @@ def test_plan_add_seed_replaces_the_existing_seed_for_the_same_object():
             200, json={**DETAIL, "kizen_data_seeds": [SEED_ROW]}
         )
     )
-    _mock_seed_tables(SEED_TABLE)
     plan = sct.plan_add_seed(
         "order_import", custom_object="order_lines", group="Active Only"
     )
     assert plan["replacing"] is True
     # Same row id, so the seed is updated rather than swapped out from under the
-    # script; without --field it keeps the columns its table exposes now.
+    # script; without --field it keeps the fields it's saved with.
     assert plan["payload"] == [
         {
             "custom_object_id": "obj-lines",
@@ -3428,12 +3588,13 @@ def test_plan_add_seed_replaces_the_existing_seed_for_the_same_object():
 def test_plan_add_seed_replace_with_fields_sends_exactly_those_and_names_the_rest():
     _mock_object_lookups()
     respx.get(f"{BASE}/metadata").mock(return_value=httpx.Response(200, json=METADATA))
+    saved = {
+        **SEED_ROW,
+        "fields": [_saved_field("f-lines-name", "name"), *SEED_ROW["fields"]],
+    }
     respx.get(f"{BASE}/order_import").mock(
-        return_value=httpx.Response(
-            200, json={**DETAIL, "kizen_data_seeds": [SEED_ROW]}
-        )
+        return_value=httpx.Response(200, json={**DETAIL, "kizen_data_seeds": [saved]})
     )
-    _mock_seed_tables(_lines_table("kizen_id", "name", "sku"))
 
     plan = sct.plan_add_seed(
         "order_import", custom_object="order_lines", fields=["sku"]
@@ -3446,16 +3607,13 @@ def test_plan_add_seed_replace_with_fields_sends_exactly_those_and_names_the_res
 
 
 @respx.mock
-def test_plan_add_seed_replace_without_a_seed_table_says_it_cant_keep_fields():
-    """A seed saved with --no-regenerate has no table to rebuild its fields
-    from, so the replace goes out as kizen_id only — and says so."""
+def test_plan_add_seed_replace_of_a_seed_with_no_fields_stays_kizen_id_only():
     _mock_object_lookups()
     respx.get(f"{BASE}/order_import").mock(
         return_value=httpx.Response(
-            200, json={**DETAIL, "kizen_data_seeds": [SEED_ROW]}
+            200, json={**DETAIL, "kizen_data_seeds": [{**SEED_ROW, "fields": []}]}
         )
     )
-    _mock_seed_tables()
 
     plan = sct.plan_add_seed("order_import", custom_object="order_lines")
 
@@ -3464,33 +3622,14 @@ def test_plan_add_seed_replace_without_a_seed_table_says_it_cant_keep_fields():
     ]
     assert plan["fields"] is None
     assert plan["fields_kept"] is False
-    assert plan["dropped_columns"] == {"order_lines": None}
+    assert plan["dropped_columns"] == {}
 
 
 @respx.mock
-def test_plan_add_seed_names_columns_that_no_longer_map_to_a_field():
-    _mock_object_lookups()
-    respx.get(f"{BASE}/order_import").mock(
-        return_value=httpx.Response(
-            200, json={**DETAIL, "kizen_data_seeds": [SEED_ROW]}
-        )
-    )
-    _mock_seed_tables(_lines_table("kizen_id", "sku", "retired_col"))
-
-    plan = sct.plan_add_seed("order_import", custom_object="order_lines")
-
-    assert plan["payload"][0]["fields_ids"] == ["f-lines-sku"]
-    assert plan["dropped_columns"] == {"order_lines": ["retired_col"]}
-
-
-@respx.mock
-def test_plan_add_seed_preserves_another_seeds_field_restriction():
-    """Regression: `fields_ids` is write-only and never comes back on a GET,
-    so naively re-wiring the seeds we're *not* touching from read data drops
-    any field restriction they had. The generated seed table's
-    `columns_mapping` is the one place that restriction survives — it must be
-    reconstructed from there, or a connector with 2+ seeded objects loses the
-    field list on every seed but the one being added/replaced."""
+def test_plan_add_seed_keeps_another_seeds_fields_without_a_seed_table():
+    """Regression: a seed saved with --no-regenerate has no seed table, and the
+    next seed change used to rebuild its fields from that table, re-saving it as
+    kizen_id only. Its fields come from the connector read instead."""
     _mock_object_lookups()
     _mock_filter_groups("obj-orders")
     respx.get(f"{BASE}/order_import").mock(
@@ -3498,12 +3637,7 @@ def test_plan_add_seed_preserves_another_seeds_field_restriction():
             200, json={**DETAIL, "kizen_data_seeds": [SEED_ROW]}
         )
     )
-    respx.get(f"{BASE}/order_import/sql-scripts/draft-1").mock(
-        return_value=httpx.Response(
-            200,
-            json={"id": "draft-1", "config_metadata": {"seed_tables": [SEED_TABLE]}},
-        )
-    )
+    tables = _mock_seed_tables()
 
     plan = sct.plan_add_seed(
         "order_import", custom_object="orders", group="Active Only"
@@ -3512,32 +3646,20 @@ def test_plan_add_seed_preserves_another_seeds_field_restriction():
     kept = next(p for p in plan["payload"] if p["custom_object_id"] == "obj-lines")
     assert kept["id"] == "seed-1"
     assert kept["fields_ids"] == ["f-lines-sku"]
+    assert plan["dropped_columns"] == {}
+    assert not tables.called
 
 
 @respx.mock
-def test_plan_remove_seed_preserves_another_seeds_field_restriction():
-    """Same regression as above, for `seeds remove`: dropping one seeded
-    object must not also strip the field restriction off the seeds left
-    behind."""
+def test_plan_remove_seed_keeps_another_seeds_fields_without_a_seed_table():
+    """Same regression as above, for `seeds remove`."""
     _mock_object_lookups()
-    SEED_ROW_2 = {
-        "id": "seed-2",
-        "custom_object_id": "obj-orders",
-        "group_id": "grp-1",
-        "group": {"id": "grp-1", "name": "Active Only"},
-        "custom_object": {"id": "obj-orders", "name": "orders"},
-    }
     respx.get(f"{BASE}/order_import").mock(
         return_value=httpx.Response(
-            200, json={**DETAIL, "kizen_data_seeds": [SEED_ROW, SEED_ROW_2]}
+            200, json={**DETAIL, "kizen_data_seeds": [SEED_ROW, SEED_ROW_ORDERS]}
         )
     )
-    respx.get(f"{BASE}/order_import/sql-scripts/draft-1").mock(
-        return_value=httpx.Response(
-            200,
-            json={"id": "draft-1", "config_metadata": {"seed_tables": [SEED_TABLE]}},
-        )
-    )
+    tables = _mock_seed_tables()
 
     plan = sct.plan_remove_seed("order_import", "orders")
 
@@ -3549,49 +3671,52 @@ def test_plan_remove_seed_preserves_another_seeds_field_restriction():
             "fields_ids": ["f-lines-sku"],
         }
     ]
+    assert "dropped_columns" not in plan
+    assert not tables.called
 
 
-SEED_ROW_ORDERS = {
-    "id": "seed-2",
-    "custom_object_id": "obj-orders",
-    "group_id": None,
-    "group": None,
-    "custom_object": {"id": "obj-orders", "name": "orders"},
+# Saved in an order unlike the stale table's (which still has only sku), so the
+# payload has to follow the read.
+LAGGING_LINES_ROW = {
+    **SEED_ROW,
+    "fields": [
+        _saved_field("f-lines-sku", "sku"),
+        _saved_field("f-lines-rel", "order_rel", "relationship"),
+        _saved_field("f-lines-name", "name"),
+    ],
 }
-# Every live order_lines field, in an order unlike LINE_FIELDS', so the
-# payload has to follow the table's column order.
-FULL_LINES_TABLE = _lines_table("kizen_id", "sku", "order_rel", "name")
-FULL_LINES_IDS = ["f-lines-sku", "f-lines-rel", "f-lines-name"]
+LAGGING_LINES_IDS = ["f-lines-sku", "f-lines-rel", "f-lines-name"]
 
 
 @respx.mock
-def test_plan_add_seed_keeps_every_field_of_a_fully_exposed_seed():
-    """Regression: a kept seed exposing every field used to be re-sent without
-    `fields_ids`, which the server reads as kizen_id only."""
+def test_plan_add_seed_keeps_a_seed_whose_table_lags_behind_its_fields():
+    """Regression: a seed re-added with new fields under --no-regenerate kept
+    its old table, and the next change re-saved it with the old columns."""
     _mock_object_lookups()
     respx.get(f"{BASE}/order_import").mock(
         return_value=httpx.Response(
-            200, json={**DETAIL, "kizen_data_seeds": [SEED_ROW]}
+            200, json={**DETAIL, "kizen_data_seeds": [LAGGING_LINES_ROW]}
         )
     )
-    _mock_seed_tables(FULL_LINES_TABLE)
+    _mock_seed_tables(SEED_TABLE)
 
     plan = sct.plan_add_seed("order_import", custom_object="orders")
 
     kept = next(p for p in plan["payload"] if p["custom_object_id"] == "obj-lines")
-    assert kept["fields_ids"] == FULL_LINES_IDS
+    assert kept["fields_ids"] == LAGGING_LINES_IDS
     assert plan["dropped_columns"] == {}
 
 
 @respx.mock
-def test_plan_remove_seed_keeps_every_field_of_a_fully_exposed_seed():
+def test_plan_remove_seed_keeps_a_seed_whose_table_lags_behind_its_fields():
     _mock_object_lookups()
     respx.get(f"{BASE}/order_import").mock(
         return_value=httpx.Response(
-            200, json={**DETAIL, "kizen_data_seeds": [SEED_ROW, SEED_ROW_ORDERS]}
+            200,
+            json={**DETAIL, "kizen_data_seeds": [LAGGING_LINES_ROW, SEED_ROW_ORDERS]},
         )
     )
-    _mock_seed_tables(FULL_LINES_TABLE)
+    _mock_seed_tables(SEED_TABLE)
 
     plan = sct.plan_remove_seed("order_import", "orders")
 
@@ -3600,29 +3725,29 @@ def test_plan_remove_seed_keeps_every_field_of_a_fully_exposed_seed():
             "custom_object_id": "obj-lines",
             "group_id": "grp-1",
             "id": "seed-1",
-            "fields_ids": FULL_LINES_IDS,
+            "fields_ids": LAGGING_LINES_IDS,
         }
     ]
-    assert plan["dropped_columns"] == {}
 
 
 @respx.mock
-def test_plan_remove_seed_warns_about_a_kept_seed_with_no_table():
+def test_plan_remove_seed_resends_a_kept_seed_with_no_fields_without_fields_ids():
     _mock_object_lookups()
     respx.get(f"{BASE}/order_import").mock(
         return_value=httpx.Response(
-            200, json={**DETAIL, "kizen_data_seeds": [SEED_ROW, SEED_ROW_ORDERS]}
+            200,
+            json={
+                **DETAIL,
+                "kizen_data_seeds": [SEED_ROW, {**SEED_ROW_ORDERS, "fields": []}],
+            },
         )
     )
-    _mock_seed_tables(_lines_table("kizen_id"))
 
     plan = sct.plan_remove_seed("order_import", "order_lines")
 
-    # orders has no table to rebuild from; a kizen_id-only table needs no warning.
     assert plan["payload"] == [
         {"custom_object_id": "obj-orders", "group_id": None, "id": "seed-2"}
     ]
-    assert plan["dropped_columns"] == {"orders": None}
 
 
 @respx.mock
@@ -3650,6 +3775,8 @@ def test_list_seeds_flags_a_seed_the_script_doesnt_know_about_yet():
     rows = sct.list_seeds("order_import")
     # A saved seed is inert until a template regeneration adds the view.
     assert rows[0]["in_script"] is False
+    assert rows[0]["stale"] is False
+    assert rows[0]["fields"] == ["sku"]
     assert rows[0]["view"] == "kizen.order_lines"
 
     respx.get(f"{BASE}/order_import/sql-scripts/draft-1").mock(
@@ -3660,7 +3787,72 @@ def test_list_seeds_flags_a_seed_the_script_doesnt_know_about_yet():
     )
     rows = sct.list_seeds("order_import")
     assert rows[0]["in_script"] is True
+    assert rows[0]["stale"] is False
     assert rows[0]["columns"] == ["kizen_id", "sku"]
+
+
+@respx.mock
+def test_list_seeds_marks_a_seed_whose_view_lags_behind_its_fields():
+    respx.get(f"{BASE}/order_import").mock(
+        return_value=httpx.Response(
+            200, json={**DETAIL, "kizen_data_seeds": [LAGGING_LINES_ROW]}
+        )
+    )
+    _mock_seed_tables(SEED_TABLE)
+
+    rows = sct.list_seeds("order_import")
+
+    assert rows[0]["fields"] == ["sku", "order_rel", "name"]
+    assert rows[0]["columns"] == ["kizen_id", "sku"]
+    assert rows[0]["in_script"] is True
+    assert rows[0]["stale"] is True
+
+
+def test_seeds_list_table_shows_saved_fields_and_an_out_of_date_seed(monkeypatch):
+    from typer.testing import CliRunner
+
+    import kizen_builder.cli as cli
+
+    rows = [
+        {
+            "custom_object": "order_lines",
+            "filter_group": "all records",
+            "group_id": None,
+            "view": "kizen.order_lines",
+            "fields": ["sku", "name"],
+            "columns": ["kizen_id", "sku"],
+            "in_script": True,
+            "stale": True,
+        },
+        {
+            "custom_object": "orders",
+            "filter_group": "all records",
+            "group_id": None,
+            "view": "kizen.orders",
+            "fields": [],
+            "columns": [],
+            "in_script": False,
+            "stale": False,
+        },
+    ]
+    monkeypatch.setattr(sct, "list_seeds", lambda connector: rows)
+    runner = CliRunner()
+
+    result = runner.invoke(
+        cli.app, ["smart-connectors", "seeds", "list", "order_import"]
+    )
+    assert result.exit_code == 0
+    assert "sku, name" in result.stdout
+    assert "out of date" in result.stdout
+    assert "kizen_id only" in result.stdout
+
+    result = runner.invoke(
+        cli.app, ["smart-connectors", "seeds", "list", "order_import", "-o", "csv"]
+    )
+    assert result.exit_code == 0
+    lines = result.stdout.splitlines()
+    assert lines[0] == "custom_object,filter_group,group_id,view,fields,in_script,stale"
+    assert lines[1] == "order_lines,all records,,kizen.order_lines,sku; name,true,true"
 
 
 @respx.mock
@@ -3745,7 +3937,6 @@ def test_plan_add_seed_without_a_group_seeds_every_record():
         )
     )
 
-    _mock_seed_tables(SEED_TABLE)
     plan = sct.plan_add_seed(
         "order_import", custom_object="order_lines", fields=["sku"]
     )
@@ -3907,12 +4098,11 @@ def test_seeds_add_preview_names_the_columns_a_resave_drops(monkeypatch):
     plan = _seed_add_plan(
         replacing=True,
         fields=["sku"],
-        dropped_columns={"order_lines": ["name", "qty"], "orders": None},
+        dropped_columns={"order_lines": ["name", "qty"]},
     )
     result, _ = _seeds_add(monkeypatch, plan, "--dry-run")
     assert result.exit_code == 0
     assert "re-saving the order_lines seed drops name, qty" in result.stdout
-    assert "the orders seed isn't in the script yet" in result.stdout
 
     # --json keeps the warning on stderr with the rest of the preview.
     result, _ = _seeds_add(monkeypatch, plan, "--dry-run", "--json")
@@ -3922,25 +4112,6 @@ def test_seeds_add_preview_names_the_columns_a_resave_drops(monkeypatch):
         "name",
         "qty",
     ]
-
-
-def test_seeds_remove_preview_names_the_columns_a_resave_drops(monkeypatch):
-    from typer.testing import CliRunner
-
-    import kizen_builder.cli as cli
-
-    plan = {
-        **_seed_add_plan(payload=[{"custom_object_id": "obj-orders"}]),
-        "dropped_columns": {"orders": ["retired_col"]},
-    }
-    monkeypatch.setattr(sct, "plan_remove_seed", lambda *a, **k: plan)
-    result = CliRunner().invoke(
-        cli.app,
-        ["smart-connectors", "seeds", "remove", "order_import", "-o", "order_lines"]
-        + ["--dry-run"],
-    )
-    assert result.exit_code == 0
-    assert "re-saving the orders seed drops retired_col" in result.stdout
 
 
 @respx.mock

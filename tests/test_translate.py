@@ -1481,6 +1481,29 @@ def test_validator_flags_skipped_goal_without_branch(kitchen: dict) -> None:
     ]
 
 
+@pytest.mark.parametrize("parent_type", ["condition", "goal"])
+def test_validator_flags_a_branchless_child_of_a_condition_or_goal(
+    kitchen: dict, parent_type: str
+) -> None:
+    payload = copy.deepcopy(kitchen)
+    parent = _steps_by_type(payload, parent_type)[0]["key"]
+    child = next(s for s in payload["steps"] if s.get("parent_key") == parent)
+    child["parent_yes_no"] = child["parent_condition"] = ""
+    assert validate_payload(payload) == [
+        f"step '{child['key']}' sits under {parent_type} '{parent}' with no "
+        "branch; give it 'yes' or 'no' (parent_branch in a spec)"
+    ]
+
+
+def test_validator_lets_merge_branches_sit_under_its_condition() -> None:
+    payload = live_to_payload(
+        load_fixture("automations/condition_variable_rhs_pipeline.raw.json")
+    )
+    merge = _step(payload, "s05_merge_branches")
+    assert (merge["parent_key"], merge["parent_yes_no"]) == ("s02_condition", "")
+    assert validate_payload(payload) == []
+
+
 def test_call_llm_tool_settings_translate_to_ids() -> None:
     """Reads expand mcp_server/run_tools_as; the wire takes bare UUIDs. A
     step with no server sends an explicit null pair: a PUT that omits both

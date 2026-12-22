@@ -8,8 +8,8 @@ already in Kizen. Three things about the wire format are easy to get wrong:
   from GET /api/custom-objects/{object}/filter-groups, or `null` for every
   record of the object. A field *category* id 400s with a misleading "object
   does not exist".
-* `fields_ids` is write-only — it doesn't come back on a read, so the CLI shows
-  what the generated seed table actually carries instead.
+* `fields_ids` is write-only by name, but the read returns the saved list as
+  `fields`.
 * Saving a seed does nothing on its own. The `kizen.<table>` view only appears
   in a script's `config_metadata.seed_tables` when a template is regenerated
   afterwards; PATCHing seeds does not retroactively update an existing script.
@@ -34,21 +34,6 @@ from kizen_builder.tools.smart_connectors.authoring._helpers import (
     _resolved,
 )
 
-# A seed exposes rows from another Kizen object to the SQL script as a
-# `kizen.<table>` view, so a connector can join incoming data against what's
-# already in Kizen. Three things about the wire format are easy to get wrong:
-#
-# * `group_id` is a **saved filter group** (segment) id on the seeded object,
-#   from GET /api/custom-objects/{object}/filter-groups, or `null` for every
-#   record of the object. A field *category* id 400s with a misleading "object
-#   does not exist".
-# * `fields_ids` is write-only — it doesn't come back on a read, so the CLI shows
-#   what the generated seed table actually carries instead.
-# * Saving a seed does nothing on its own. The `kizen.<table>` view only appears
-#   in a script's `config_metadata.seed_tables` when a template is regenerated
-#   afterwards; PATCHing seeds does not retroactively update an existing script.
-#   That's why these commands refresh the config by default.
-
 # How a null-group seed is labelled wherever a filter group name would appear.
 ALL_RECORDS = "all records"
 
@@ -70,101 +55,40 @@ def _seed_tables_by_object_name(
     return {t.get("table_name"): t for t in tables}
 
 
-def _seed_columns(
-    client: KizenClient,
-    seed: dict[str, Any],
-    seed_tables: dict[str, dict[str, Any]],
-) -> list[tuple[str, str | None]] | None:
-    """A seed's current columns, in table order, each with its live field id.
+def _saved_fields(seed: dict[str, Any]) -> list[dict[str, Any]]:
+    """The fields a seed is saved with, as the read returns them (`kizen_id`,
+    always included, is never among them)."""
+    return [f for f in seed.get("fields") or [] if f.get("id")]
 
-    `fields_ids` is write-only on the API and never comes back on a GET, so
-    re-saving a seed from read data alone silently narrows it to `kizen_id`.
-    The generated seed table's `columns_mapping` is the one place the field
-    list survives (same source `list_seeds` uses to show it). `kizen_id` is
-    left out, since it's always included and never part of `fields_ids`; a
-    column that no longer maps to a live field gets None. Returns None when
-    the seed was never regenerated into a table, so there's nothing to
-    rebuild from.
-    """
-    object_name = (seed.get("custom_object") or {}).get("name")
-    table = seed_tables.get(object_name) if isinstance(object_name, str) else None
-    if not table:
-        return None
-    cols = [
-        c["col"]
-        for c in (table.get("columns_mapping") or [])
-        if c.get("col") and c["col"] != "kizen_id"
+
+def _kept_seeds(seeds: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Wire bodies for the seeds a change re-saves untouched, each with the
+    fields it's saved with."""
+    return [
+        _seed_wire(seed, fields_ids=[f["id"] for f in _saved_fields(seed)])
+        for seed in seeds
     ]
-    if not cols:
-        return []
-    object_id = seed.get("custom_object_id")
-    if not isinstance(object_id, str):
-        return None
-    live = {
-        f["name"]: f["id"]
-        for f in co_api.list_fields(client, object_id)
-        if f.get("name") and f.get("id") and not f.get("deleted")
-    }
-    return [(c, live.get(c)) for c in cols]
-
-
-def _kept_seed_fields_ids(
-    columns: list[tuple[str, str | None]] | None,
-) -> list[str] | None:
-    """The `fields_ids` that re-save a seed's current columns (from
-    `_seed_columns`), or None when it exposes only `kizen_id`, or no table."""
-    ids = [fid for _, fid in columns or [] if fid]
-    return ids or None
-
-
-def _lost_columns(columns: list[tuple[str, str | None]] | None) -> list[str] | None:
-    """The columns re-saving a seed as-is drops: those no longer mapping to a
-    live field, or None when it has no table to rebuild them from."""
-    return None if columns is None else [c for c, fid in columns if not fid]
-
-
-def _kept_seeds(
-    client: KizenClient,
-    seeds: list[dict[str, Any]],
-    seed_tables: dict[str, dict[str, Any]],
-) -> tuple[list[dict[str, Any]], dict[str, list[str] | None]]:
-    """Wire bodies for the seeds a change re-saves untouched, plus, per seeded
-    object, what re-saving it drops (see `_lost_columns`)."""
-    wire: list[dict[str, Any]] = []
-    dropped: dict[str, list[str] | None] = {}
-    for seed in seeds:
-        columns = _seed_columns(client, seed, seed_tables)
-        wire.append(_seed_wire(seed, fields_ids=_kept_seed_fields_ids(columns)))
-        lost = _lost_columns(columns)
-        if lost is None or lost:
-            name = (seed.get("custom_object") or {}).get("name")
-            dropped[str(name or seed.get("custom_object_id"))] = lost
-    return wire, dropped
 
 
 def _seed_wire(
     seed: dict[str, Any], *, fields_ids: list[str] | None = None
 ) -> dict[str, Any]:
-    """Reduce a read seed to the keys a write accepts, preserving its id.
-
-    Pass `fields_ids` (from `_kept_seed_fields_ids`) for a seed being kept
-    rather than actively set, since the seed's own (read) `fields_ids` is
-    always empty — see `_seed_columns`.
-    """
+    """Reduce a read seed to the keys a write accepts, preserving its id."""
     body = {
         "custom_object_id": seed.get("custom_object_id"),
         "group_id": seed.get("group_id"),
     }
     if seed.get("id"):
         body["id"] = seed["id"]
-    ids = seed.get("fields_ids") or fields_ids
-    if ids:
-        body["fields_ids"] = list(ids)
+    if fields_ids:
+        body["fields_ids"] = list(fields_ids)
     return body
 
 
 def list_seeds(connector: str) -> list[dict[str, Any]]:
-    """The connector's configured seeds, with the columns each one exposes."""
+    """The connector's configured seeds: the fields each is saved with, and the
+    columns its script view exposes. A seed whose view lags behind its saved
+    fields is `stale` until the next refresh."""
     config = load_env_config()
     with KizenClient(config) as client:
         detail = sc_api.get_smart_connector(client, connector)
@@ -175,6 +99,8 @@ def list_seeds(connector: str) -> list[dict[str, Any]]:
         obj = seed.get("custom_object") or {}
         name = obj.get("name")
         table = (by_table.get(name) if isinstance(name, str) else None) or {}
+        columns = [c.get("col") for c in (table.get("columns_mapping") or [])]
+        fields = [f.get("name") for f in _saved_fields(seed)]
         out.append(
             {
                 "id": seed.get("id"),
@@ -185,11 +111,11 @@ def list_seeds(connector: str) -> list[dict[str, Any]]:
                     else ALL_RECORDS
                 ),
                 "group_id": seed.get("group_id"),
-                # What the script can actually select — the authoritative answer,
-                # since fields_ids is write-only.
                 "view": f"kizen.{name}" if name else None,
-                "columns": [c.get("col") for c in (table.get("columns_mapping") or [])],
+                "fields": fields,
+                "columns": columns,
                 "in_script": bool(table),
+                "stale": bool(table) and set(columns) - {"kizen_id"} != set(fields),
             }
         )
     return out
@@ -287,24 +213,19 @@ def plan_add_seed(
         replacing = next(
             (s for s in existing if s.get("custom_object_id") == object_id), None
         )
-        keeping = [s for s in existing if s is not replacing]
-        seed_tables = (
-            _seed_tables_by_object_name(client, connector, detail) if existing else {}
-        )
-        keep, dropped = _kept_seeds(client, keeping, seed_tables)
+        keep = _kept_seeds([s for s in existing if s is not replacing])
+        dropped: dict[str, list[str]] = {}
         fields_kept = False
         if replacing:
-            current = _seed_columns(client, replacing, seed_tables)
-            lost: list[str] | None
+            saved = _saved_fields(replacing)
             if field_ids:
-                lost = [c for c, _ in current or [] if c not in field_names]
+                lost = [f["name"] for f in saved if f["id"] not in field_ids]
+                if lost:
+                    dropped[object_name] = lost
             else:
-                field_ids = _kept_seed_fields_ids(current) or []
-                field_names = [c for c, fid in current or [] if fid]
+                field_ids = [f["id"] for f in saved]
+                field_names = [f["name"] for f in saved]
                 fields_kept = bool(field_ids)
-                lost = _lost_columns(current)
-            if lost is None or lost:
-                dropped[object_name] = lost
         new_seed: dict[str, Any] = {
             "custom_object_id": object_id,
             "group_id": filter_group["id"] if filter_group else None,
@@ -365,11 +286,7 @@ def plan_remove_seed(
                 f"'{detail.get('api_name')}' doesn't seed '{object_name}'. Seeded: "
                 f"{[(s.get('custom_object') or {}).get('name') for s in existing]}"
             )
-        keeping = [s for s in existing if s is not target]
-        seed_tables = (
-            _seed_tables_by_object_name(client, connector, detail) if keeping else {}
-        )
-        keep, dropped = _kept_seeds(client, keeping, seed_tables)
+        keep = _kept_seeds([s for s in existing if s is not target])
 
     draft = detail.get("last_draft_script") or {}
     return {
@@ -379,7 +296,6 @@ def plan_remove_seed(
         "custom_object": object_name,
         "view": f"kizen.{object_name}",
         "payload": keep,
-        "dropped_columns": dropped,
         "regenerate": regenerate,
         "script_id": draft.get("id"),
         "source_file_id": (detail.get("source_file") or {}).get("id"),

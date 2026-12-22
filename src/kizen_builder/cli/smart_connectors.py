@@ -666,6 +666,13 @@ def smart_connectors_configure_flow(
                 f"{', '.join(plan['dropped_variables'])} are live but not in the "
                 "spec, and saving replaces the set"
             )
+        if plan["dropped_with_first_write"]:
+            target.print(
+                "[yellow]dropped now:[/yellow] "
+                f"{', '.join(plan['dropped_with_first_write'])} read column(s) the "
+                "published SQL no longer outputs, so they and the load-step rules "
+                "that read them are removed in the first write"
+            )
         for msg in plan.get("date_format_warnings") or []:
             target.print(f"[yellow]warning:[/yellow] {msg}")
         for load in plan["loads"]:

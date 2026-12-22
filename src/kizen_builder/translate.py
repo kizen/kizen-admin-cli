@@ -417,6 +417,17 @@ def validate_payload(payload: dict[str, Any]) -> list[str]:
                     f"step '{s.get('key')}' sets parent_yes_no='{branch}' but its "
                     f"parent '{pk}' is a '{parent.get('type')}', not condition/goal"
                 )
+        elif pk:
+            parent = by_key.get(pk)
+            if (
+                parent is not None
+                and parent.get("type") in ("condition", "goal")
+                and s.get("type") != "merge_branches"
+            ):
+                problems.append(
+                    f"step '{s.get('key')}' sits under {parent.get('type')} '{pk}' "
+                    "with no branch; give it 'yes' or 'no' (parent_branch in a spec)"
+                )
         goto = s.get("action_go_to_automation_step")
         if goto and goto.get("step_key"):
             target = by_key.get(goto["step_key"])

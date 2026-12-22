@@ -36,7 +36,7 @@ This page holds the graph and what an update keeps.
 | `name` | string | **Required.** |
 | `api_name` | string | `^[A-Za-z0-9_]+$`. Left out, it defaults to `name` slugified (`Follow Up` → `follow_up`). |
 | `type` | enum | `record_based` (default) or `global`. |
-| `target_object` | api_name | **Required for `record_based`.** |
+| `target_object` | api_name | **Required for `record_based`.** api_name of the object, as Kizen stores it (may contain `-`). |
 | `active` | bool \| null | Left out on create, `false`: author inactive, then `automations activate`. Left out on update, the live value stays. |
 | `folder` | string | Folder name or UUID (`kizen automations folders list`). Left out on update, the current folder stays. |
 | `trigger_throttle_seconds` | number | 0–172800 seconds; `0` is off. Create default `0.5`. |
