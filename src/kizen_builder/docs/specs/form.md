@@ -235,9 +235,17 @@ base path differs. Everything below applies to both.
 
 ```
 GET/POST              {base_path}
-GET/PUT/PATCH/DELETE  {base_path}/{id_or_api_name}       # path accepts either
+GET/PUT/PATCH/DELETE  {base_path}/{id_or_api_name}       # GET 404s on an api_name (confirmed live 2026-10-14)
 POST                  {base_path}/{id}/duplicate
+GET                   /api/references/{forms|surveys}/{id}   # where-used; UUID only, no trailing slash
 ```
+
+`kizen forms where-used` and `kizen surveys where-used` read the last one: the
+automations (down to the step, trigger, condition or variable), forms, surveys,
+dashboards, homepages, chart groups, broadcasts, filter groups and messages
+that use the form. An api_name in the path gets an HTML 404 (confirmed live
+2026-12-22). `delete` shows the same as `used_by` in its preview and still
+deletes.
 
 `/duplicate` ignores `name`; the CLI renames the copy with a PATCH. Confirmed
 live 2026-10-06.

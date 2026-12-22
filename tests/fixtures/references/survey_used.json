@@ -1,0 +1,28 @@
+{
+  "automations": [
+    {
+      "id": "66d6a9c8-adc4-415b-8da1-50b2262f9012",
+      "display_name": "Route new submissions",
+      "can_view": true,
+      "use_types": [],
+      "triggers": [
+        {
+          "id": "6b1f7977-b992-4901-a33c-f1353e4bac13",
+          "display_name": "survey_submitted - 8",
+          "type": "survey_submitted"
+        }
+      ],
+      "variables": [],
+      "steps": [],
+      "conditions": []
+    }
+  ],
+  "forms": [],
+  "surveys": [],
+  "dashboards": [],
+  "homepages": [],
+  "chart_groups": [],
+  "broadcasts": [],
+  "filter_groups": [],
+  "messages": []
+}

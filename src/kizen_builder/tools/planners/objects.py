@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from kizen_builder.api import references as ref_api
 from kizen_builder.config import load_env_config
 from kizen_builder.models.spec import FieldCategory, ObjectDef, PipelineStageSpec
+from kizen_builder.tools import references as ref_tools
 from kizen_builder.tools.objects import get_object, get_object_detail, list_objects
 from kizen_builder.tools.planners.records import archive_operations
 from kizen_builder.tools.plans import Plan, PlanError, PlanOperation
@@ -168,7 +170,15 @@ def plan_delete_object(object_api_name: str) -> Plan:
         action="delete",
         kind="object",
         key=object_api_name,
-        preview={"env": env, "api_name": object_api_name, "warning": warning},
+        preview={
+            "env": env,
+            "api_name": object_api_name,
+            "used_by": ref_tools.preview_used_by(
+                lambda c: ref_api.object_references(c, obj["id"]),
+                f"kizen objects where-used {object_api_name}",
+            ),
+            "warning": warning,
+        },
         payload={"wait_for_archive_seconds": ARCHIVE_SETTLE_TIMEOUT} if ids else {},
         existing_uuid=obj["id"],
     )

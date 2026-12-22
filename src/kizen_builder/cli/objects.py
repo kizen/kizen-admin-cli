@@ -20,7 +20,9 @@ from kizen_builder.cli._shared import (
     console,
     err_console,
 )
+from kizen_builder.cli._where_used import render_where_used
 from kizen_builder.tools import objects as obj_tools
+from kizen_builder.tools import references as ref_tools
 from kizen_builder.tools.planners import objects as object_planners
 from kizen_builder.tools.plans import Plan
 
@@ -330,6 +332,28 @@ def objects_update(
         json_out=json_out,
         full=full,
     )
+
+
+@objects_app.command(
+    "where-used",
+    epilog="Where-used endpoint and what it reports: see `kizen docs show objects`",
+)
+def objects_where_used(
+    object_api_name: str = typer.Argument(
+        ..., help="Object api_name (e.g. `client_client` for Contacts) or UUID."
+    ),
+    output: str = OUTPUT_OPTION,
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """List what uses an object: automations, forms, other objects and more.
+
+    `objects delete` shows the same in its preview as `used_by`, and still
+    deletes.
+    """
+    fmt = out.resolve_format(output, json_out)
+    with cli_errors(LookupError, ref_tools.WhereUsedRefused):
+        result = ref_tools.object_where_used(object_api_name)
+    render_where_used(result, fmt, f"object '{result['target']['object']}'")
 
 
 @objects_app.command("delete")

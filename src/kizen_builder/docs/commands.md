@@ -245,6 +245,7 @@ kizen columns share <object> <uuid|name> [--private/--public] [--all <level>] [-
 kizen columns apply-to-roles/apply-to-users/apply-to-permission-groups <object> <uuid|name> --role/--user/--group <name|uuid> [...]
 
 # delete — objects, categories, records, fields (and field options)
+kizen objects where-used <object>                              # what uses an object, Contacts included; objects delete previews the same as used_by
 kizen objects delete <api_name>                                # archives its active records (no email), then the object
 kizen categories delete <object_api_name> <category_name>
 kizen filter-groups delete <object> <uuid|name>
@@ -278,6 +279,7 @@ kizen forms update <form> [--spec-file f | < stdin]                    # FormDef
 kizen forms set-ui <form> [--spec-file f | < stdin]                    # form_ui page layout (required to render)
 kizen forms fields create <form> [--spec-file f | < stdin]             # FormFieldDef list
 kizen forms fields create <form> --name X --custom-object-field <field>   # an answer tied to the record's field
+kizen forms where-used <form>                                          # what uses a form (or survey); delete previews the same as used_by
 kizen forms delete <form> ; kizen forms duplicate <form> [--name X]
 # a form needs BOTH fields and a form_ui layout to render/submit, and every field
 # must be on a page before `update` or `set-ui`, or Kizen deletes it.

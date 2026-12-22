@@ -39,7 +39,7 @@ from kizen_builder.tools.planners.forms import (
     plan_update_form_field,
 )
 from kizen_builder.tools.plans import PlanError
-from tests.conftest import FAKE_BASE_URL
+from tests.conftest import FAKE_BASE_URL, load_fixture
 
 FORM_ID = "00000000-0000-4000-8000-000000000f01"
 FIELD_ID = "00000000-0000-4000-8000-000000000f02"
@@ -413,12 +413,31 @@ def test_plan_update_form_not_found_raises_plan_error():
 @respx.mock
 def test_plan_delete_form(base_path, kind):
     _mock_detail(base_path)
+    respx.get(f"{FAKE_BASE_URL}/api/references/{kind}s/{FORM_ID}").respond(
+        json=load_fixture(f"references/{kind}_used.json")
+    )
     plan = plan_delete_form("contact_us", base_path=base_path, kind=kind)
     (op,) = plan.operations
     assert op.action == "delete"
     assert op.kind == kind
     assert op.existing_uuid == FORM_ID
     assert op.preview["n_submissions"] == 4
+    assert op.preview["used_by"] == (
+        "automations: 1 (Route new submissions)"
+        f" — run `kizen {kind}s where-used contact_us` for the list"
+    )
+
+
+@pytest.mark.parametrize(("base_path", "kind"), BOTH_KINDS)
+@respx.mock
+def test_plan_delete_form_still_plans_when_the_lookup_fails(base_path, kind):
+    _mock_detail(base_path)
+    respx.get(f"{FAKE_BASE_URL}/api/references/{kind}s/{FORM_ID}").respond(
+        500, json={"detail": "boom"}
+    )
+    (op,) = plan_delete_form("contact_us", base_path=base_path, kind=kind).operations
+    assert op.preview["used_by"] == "unknown (HTTP 500: boom)"
+    assert (op.action, op.existing_uuid) == ("delete", FORM_ID)
 
 
 @respx.mock

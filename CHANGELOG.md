@@ -14,6 +14,15 @@ called out explicitly under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- **`kizen objects where-used`**, **`kizen forms where-used`** and **`kizen
+  surveys where-used`** list what uses an object (Contacts and other built-ins
+  included), a form or a survey: automations down to the step or trigger,
+  dashboards, homepages, filter groups, messages, broadcasts and more.
+  `objects delete`, `forms delete` and `surveys delete` show the same as a
+  `used_by` line in their preview and still delete.
+
 ### Fixed
 
 - **`kizen code test --input` keeps a value that contains a colon.**
@@ -22,6 +31,9 @@ called out explicitly under **Changed** or **Removed**.
   name or short code; otherwise the whole text is the value, so a mistyped type
   now reaches the script. `C:d` still reads as a date; add `:string` to keep
   such a value whole.
+- **A form or survey named by api_name is never mistaken for another one whose
+  display name is the same text.** The api_name now wins, wherever a spec or
+  command takes either.
 
 ## [0.9.1] — 2026-12-14
 
