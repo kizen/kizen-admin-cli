@@ -49,6 +49,9 @@ later doesn't move it. `confirmed live 2026-10-14`.
 - If a live object already holds the derived slug, Kizen adds a random
   8-character suffix (`control_things_AHpZedMd`). The plan warns,
   and the result line shows the api_name Kizen actually stored.
+- Objects built in the UI can hold api_names the derivation never produces,
+  with hyphens and an entity suffix (`example-pipeline_project`, confirmed
+  live 2026-12-15). Spec fields that reference an object accept them.
 
 ## Pipeline stages
 

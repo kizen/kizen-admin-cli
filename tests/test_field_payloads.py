@@ -139,6 +139,63 @@ def test_relationship_resolves_target_object_and_category(patch_live_lookups):
     assert relation["related_name"] == "Patient"
 
 
+HYPHENATED = "example-pipeline_project"
+RELATED_RECORDS_CAT = "00000000-0000-4000-8000-0000000000b7"
+
+
+@pytest.fixture
+def hyphenated_target(patch_live_lookups, monkeypatch):
+    """A relation target built in the UI: hyphenated api_name, a spaced category."""
+    import kizen_builder.tools.planners.fields as mf
+
+    obj = patch_live_lookups("tax_lot")
+    obj["api_name"] = HYPHENATED
+    obj["categories"].append(
+        {"id": RELATED_RECORDS_CAT, "name": "Related Records", "order": 1}
+    )
+    monkeypatch.setattr(
+        mf,
+        "get_object",
+        lambda api_name: (
+            obj if api_name == HYPHENATED else patch_live_lookups(api_name)
+        ),
+    )
+    return obj
+
+
+def _relation_to_hyphenated(**relation):
+    return plan_create_field(
+        PATIENTS,
+        {
+            "name": "Projects",
+            "api_name": "projects",
+            "field_type": "relationship",
+            "relation": {"target_object": HYPHENATED, **relation},
+        },
+        category=PATIENT_INFO_CAT,
+    ).operations[0]
+
+
+def test_relationship_to_a_hyphenated_object_plans(hyphenated_target):
+    relation = _relation_to_hyphenated().payload["relation"]
+    assert relation["related_object"] == hyphenated_target["id"]
+    assert relation["related_category"] == hyphenated_target["categories"][0]["id"]
+
+
+@pytest.mark.parametrize("ref", ["Related Records", RELATED_RECORDS_CAT])
+def test_relationship_target_category_takes_a_display_name_or_uuid(
+    hyphenated_target, ref
+):
+    relation = _relation_to_hyphenated(target_category=ref).payload["relation"]
+    assert relation["related_category"] == RELATED_RECORDS_CAT
+
+
+def test_relationship_unknown_target_category_lists_available(hyphenated_target):
+    with pytest.raises(PlanError, match="target_category 'Nope' not found") as exc:
+        _relation_to_hyphenated(target_category="Nope")
+    assert "Available: ['Tax Lot Info', 'Related Records']" in str(exc.value)
+
+
 def test_relationship_related_name_is_overridable(patch_live_lookups):
     plan = plan_create_field(
         PATIENTS,
@@ -222,6 +279,16 @@ def test_create_rejects_unknown_category(patch_live_lookups):
             category="No Such Category",
         )
     assert "Available:" in str(exc.value)  # error must list valid choices
+
+
+def test_create_takes_a_category_uuid(patch_live_lookups):
+    cat_id = _cat_id(PATIENTS, "Demographics")
+    plan = plan_create_field(
+        PATIENTS,
+        {"name": "X", "api_name": "x_field", "field_type": "text"},
+        category=cat_id,
+    )
+    assert plan.operations[0].payload["category"] == cat_id
 
 
 def test_create_requires_category(patch_live_lookups):
@@ -354,6 +421,19 @@ def test_update_maps_each_change_to_its_wire_key(
     (op,) = plan_update_field(PATIENTS, "mrn", changes, category=category).operations
     assert op.action == "update"
     assert op.payload == expected
+
+
+def test_update_moves_to_a_category_given_by_uuid(patch_live_lookups):
+    cat_id = _cat_id(PATIENTS, "Demographics")
+    (op,) = plan_update_field(PATIENTS, "mrn", {}, category=cat_id).operations
+    assert op.payload == {"category": cat_id}
+    assert op.preview["diff"]["category"] == "Identifiers → Demographics"
+
+
+def test_update_to_the_current_category_uuid_is_skip(patch_live_lookups):
+    cat_id = _cat_id(PATIENTS, "Identifiers")
+    (op,) = plan_update_field(PATIENTS, "mrn", {}, category=cat_id).operations
+    assert op.action == "skip"
 
 
 @pytest.mark.xfail(
