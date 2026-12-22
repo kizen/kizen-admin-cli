@@ -404,7 +404,8 @@ contacts) become `{"id": <record_uuid>}`, and checkbox/number
 strings are coerced by field type. A value that starts with `[` or `{` is
 parsed as JSON (for multi-select lists or explicit refs). For full wire
 control, a JSON spec record may carry a raw `"fields": [{name/id, value}, …]`
-list, which is passed through untouched. Bulk input is CSV (header row =
+list, which is passed through untouched alongside any plain keys (the raw
+entry wins when both set the same field). Bulk input is CSV (header row =
 field api_names; an `id` column targets updates; blank cells are skipped) or a
 JSON list of objects (`""` is skipped too). `--field api_name=` or JSON `null`
 clears a field. Useful for standing up test/reference data. Contacts use

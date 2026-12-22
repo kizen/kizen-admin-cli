@@ -151,8 +151,8 @@ def records_create(
     Field values are resolved against the live object schema: dropdown/status
     option labels become option ids, relationship values (a UUID, or the
     related record's name, email for contacts) become record refs, and
-    booleans/numbers are coerced. Provide a full wire `fields` list per
-    record in a JSON spec if you need exact control.
+    booleans/numbers are coerced. Add a raw wire `fields` list to a record
+    in a JSON spec where you need exact control.
     """
     from_stdin = False
     if field and spec_file:

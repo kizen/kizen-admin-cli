@@ -66,6 +66,8 @@ Cell/JSON values are resolved against the live object schema:
 - A value starting with `[` or `{` is parsed as **JSON** (multi-select lists, explicit refs).
 - **Full wire control** (JSON spec only): a row may carry a raw
   `"fields": [{ "name"|"id": ..., "value": ... }, ...]` list, passed through untouched.
+  It can sit beside plain keys: both are sent, and the raw entry wins when both
+  set the same field.
 
 ---
 
@@ -210,7 +212,7 @@ From a code step, see `kizen docs show code-steps`.
   a multi-value field.
 
 The CLI resolves labels and ids from live schema for you; pass a raw `fields`
-list in a JSON spec to bypass that entirely.
+list in a JSON spec to bypass that for the fields it names.
 
 ## Search body
 
