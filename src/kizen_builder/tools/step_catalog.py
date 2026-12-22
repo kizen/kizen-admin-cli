@@ -1410,6 +1410,22 @@ _CODE_STEP = Guide(
             },
         ),
         Variant(
+            "record_variable_field_in",
+            "Read a field on the record a single-record variable holds.",
+            {
+                "script": "outputs.copy = inputs.found_name",
+                "inputs": [
+                    {
+                        "name": "found_name",
+                        "input_type": "entity_variable_field",
+                        "variable_name": "<record variable>",
+                        "field_ref": "<that variable's object>.<field>",
+                    }
+                ],
+                "outputs": [{"name": "copy", "field_ref": "<object>.<field>"}],
+            },
+        ),
+        Variant(
             "to_many_ids",
             "The ids of the records on a to-many relationship.",
             {
@@ -1432,7 +1448,17 @@ _CODE_STEP = Guide(
             },
         ),
     ),
-    selectors=(_input_types(), _OUTPUT_TYPES, _CODE_OUTPUT_RESOLUTION),
+    selectors=(
+        _input_types(
+            Option(
+                "entity_variable_field",
+                ("variable_name", "field_ref"),
+                "a field on the record a single-record variable holds",
+            )
+        ),
+        _OUTPUT_TYPES,
+        _CODE_OUTPUT_RESOLUTION,
+    ),
     lookups=(
         Lookup("inputs[].field_ref", "kizen objects get <object>", "<object>.<field>"),
         Lookup("outputs[].field_ref", "kizen objects get <object>", "<object>.<field>"),
@@ -1485,7 +1511,9 @@ _PLUGIN_CODE_STEP = Guide(
     ),
     notes=(
         "Inputs and outputs are code_step's: `kizen automations step-types "
-        "show code_step`. Kizen checks them against the plugin's manifest.",
+        "show code_step`, except that Kizen refuses an `entity_variable_field` "
+        "input here (confirmed live 2026-12-22). Kizen checks them against the "
+        "plugin's manifest.",
         _numbered(
             "The install and its manifest:",
             "`plugin_app_api_name` is the **installed** plugin's api_name, as "

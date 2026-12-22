@@ -1,0 +1,234 @@
+{
+  "id": "700c6f40-5ca6-4f1c-99ac-a815a83f1c1e",
+  "name": "Code Step Record Variable Field",
+  "api_name": "code_step_record_variable_field",
+  "ai_description": null,
+  "active": false,
+  "type": "record_based",
+  "custom_object": {
+    "id": "8c3f0149-6915-4370-940f-2e61848d6842",
+    "name": "example_object",
+    "description": null,
+    "entity_name": "Example Object",
+    "object_name": "Example Object",
+    "object_class": "custom_objects",
+    "object_type": "pipeline",
+    "default_on_activities": true,
+    "deleted": false
+  },
+  "user_description": "",
+  "folder": {
+    "id": "44b300c0-ce2c-4c49-a427-44a25f85bfad",
+    "name": "<business_root>"
+  },
+  "triggers": [
+    {
+      "id": "c3466784-6468-48e3-9704-a00b524d0be2",
+      "description": "Manual",
+      "user_description": "",
+      "trigger_type": "manual",
+      "stats": {
+        "number_completed": 0
+      }
+    }
+  ],
+  "steps": [
+    {
+      "id": "16dad2c8-4ca4-48eb-97d7-d302fcb5814a",
+      "step_type": "initialize_variable",
+      "order": 0,
+      "description": "found_record = empty",
+      "user_description": "",
+      "stats": {
+        "number_completed": 0,
+        "number_failed": 0,
+        "number_pending": 0
+      },
+      "parent_step_id": null,
+      "parent_condition": "",
+      "action_initialize_variable": {
+        "sources": [],
+        "variable": {
+          "id": "df2c2586-35ed-43a3-8aea-ab85d70e47c0",
+          "name": "found_record",
+          "data_type": "entity",
+          "data_subtype": {
+            "id": "8c3f0149-6915-4370-940f-2e61848d6842",
+            "name": "example_object",
+            "description": null,
+            "entity_name": "Example Object",
+            "object_name": "Example Object",
+            "object_class": "custom_objects",
+            "object_type": "pipeline",
+            "default_on_activities": true,
+            "deleted": false
+          },
+          "input_format": null,
+          "output_format": null,
+          "created": "2026-12-22T13:24:30.480269Z",
+          "deleted": false,
+          "is_array": false,
+          "is_return_variable": false,
+          "is_array_item_variable": false,
+          "source_array_variable": null
+        },
+        "is_required": false,
+        "array_aggregation_mode": null,
+        "deduplicate_array": false
+      },
+      "action_on_failure": "notify_continue",
+      "should_skip_execution": false,
+      "error_notification_severity_level": "inherit",
+      "is_branch_group_initiator": false
+    },
+    {
+      "id": "77017c81-8ec7-49d0-b08b-d8de4ae0a4d8",
+      "step_type": "initialize_variable",
+      "order": 1,
+      "description": "result = empty",
+      "user_description": "",
+      "stats": {
+        "number_completed": 0,
+        "number_failed": 0,
+        "number_pending": 0
+      },
+      "parent_step_id": "16dad2c8-4ca4-48eb-97d7-d302fcb5814a",
+      "parent_condition": "",
+      "action_initialize_variable": {
+        "sources": [],
+        "variable": {
+          "id": "5ef6a43b-e499-490b-b521-59e47d400020",
+          "name": "result",
+          "data_type": "string",
+          "data_subtype": null,
+          "input_format": null,
+          "output_format": null,
+          "created": "2026-12-22T13:24:30.487351Z",
+          "deleted": false,
+          "is_array": false,
+          "is_return_variable": false,
+          "is_array_item_variable": false,
+          "source_array_variable": null
+        },
+        "is_required": false,
+        "array_aggregation_mode": null,
+        "deduplicate_array": false
+      },
+      "action_on_failure": "notify_continue",
+      "should_skip_execution": false,
+      "error_notification_severity_level": "inherit",
+      "is_branch_group_initiator": false
+    },
+    {
+      "id": "8e0644ae-d72b-4435-b9f7-d57151641d83",
+      "step_type": "code_step",
+      "order": 2,
+      "description": "Run Code on (note_text) and set (result)",
+      "user_description": "",
+      "stats": {
+        "number_completed": 0,
+        "number_failed": 0,
+        "number_pending": 0
+      },
+      "parent_step_id": "77017c81-8ec7-49d0-b08b-d8de4ae0a4d8",
+      "parent_condition": "",
+      "action_code_step": {
+        "runtime": "python-3-13",
+        "secrets": [],
+        "inputs": [
+          {
+            "input_type": "entity_variable_field",
+            "name": "note_text",
+            "variable": {
+              "name": "found_record",
+              "deleted": false
+            },
+            "field": {
+              "id": "e7f1ddd1-7861-4328-94b3-1f9008c81f24",
+              "name": "long_text",
+              "display_name": "long text",
+              "deleted": false
+            },
+            "data_type": "string",
+            "is_list": false
+          }
+        ],
+        "outputs": [
+          {
+            "output_type": "variable",
+            "name": "result",
+            "variable": {
+              "name": "result",
+              "deleted": false
+            },
+            "conflict_resolution": "overwrite",
+            "create_missing_option": false,
+            "data_type": "string",
+            "is_list": false
+          }
+        ],
+        "script": "outputs.result = str(inputs.note_text)"
+      },
+      "action_on_failure": "notify_continue",
+      "should_skip_execution": false,
+      "error_notification_severity_level": "inherit",
+      "is_branch_group_initiator": false
+    }
+  ],
+  "variables": [
+    {
+      "id": "df2c2586-35ed-43a3-8aea-ab85d70e47c0",
+      "name": "found_record",
+      "data_type": "entity",
+      "data_subtype": {
+        "id": "8c3f0149-6915-4370-940f-2e61848d6842",
+        "name": "example_object",
+        "description": null,
+        "entity_name": "Example Object",
+        "object_name": "Example Object",
+        "object_class": "custom_objects",
+        "object_type": "pipeline",
+        "default_on_activities": true,
+        "deleted": false
+      },
+      "input_format": null,
+      "output_format": null,
+      "created": "2026-12-22T13:24:30.480269Z",
+      "deleted": false,
+      "is_array": false,
+      "is_return_variable": false,
+      "is_array_item_variable": false,
+      "source_array_variable": null
+    },
+    {
+      "id": "5ef6a43b-e499-490b-b521-59e47d400020",
+      "name": "result",
+      "data_type": "string",
+      "data_subtype": null,
+      "input_format": null,
+      "output_format": null,
+      "created": "2026-12-22T13:24:30.487351Z",
+      "deleted": false,
+      "is_array": false,
+      "is_return_variable": false,
+      "is_array_item_variable": false,
+      "source_array_variable": null
+    }
+  ],
+  "revision": 2,
+  "error_notification_email": "",
+  "skip_non_working_days": false,
+  "number_active": 0,
+  "number_paused": 0,
+  "number_completed": 0,
+  "priority_rank": 10,
+  "trigger_throttle_seconds": 0.5,
+  "created": "2026-12-22T07:24:30.440377-06:00",
+  "updated": "2026-12-22T07:29:38.847316-06:00",
+  "debug_next_n_executions": 0,
+  "error_notification_severity_level": "error",
+  "is_callable": false,
+  "repeated_return_behavior": "skip",
+  "concurrency_limit": "no_limit",
+  "concurrent_execution_behavior": null
+}
