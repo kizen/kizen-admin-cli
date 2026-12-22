@@ -45,11 +45,13 @@ def smart_connectors_seeds_list(
     output: str = OUTPUT_OPTION,
     json_out: bool = JSON_OPTION,
 ) -> None:
-    """List a connector's seeded objects and the columns each one exposes.
+    """List a connector's seeded objects and the fields each one is saved with.
 
     `in_script` is the one to check: a seed that isn't in the script yet is
     inert — the `kizen.<object>` view doesn't exist until the config is
-    refreshed (which `seeds add` does by default).
+    refreshed (which `seeds add` does by default). A seed can also be in the
+    script but out of date (`stale`): its view's columns lag behind its saved
+    fields until the next refresh.
     """
     fmt = out.resolve_format(output, json_out)
     with cli_errors():
@@ -60,15 +62,21 @@ def smart_connectors_seeds_list(
         t.add_column("object")
         t.add_column("filter group")
         t.add_column("SQL view")
-        t.add_column("columns")
+        t.add_column("fields")
         t.add_column("in script")
         for s in results:
+            if not s.get("in_script"):
+                in_script = "[yellow]no[/yellow]"
+            elif s.get("stale"):
+                in_script = "[yellow]out of date[/yellow]"
+            else:
+                in_script = "yes"
             t.add_row(
                 str(s.get("custom_object") or "—"),
                 str(s.get("filter_group") or "—"),
                 str(s.get("view") or "—"),
-                ", ".join(c for c in (s.get("columns") or []) if c) or "—",
-                "yes" if s.get("in_script") else "[yellow]no[/yellow]",
+                ", ".join(f for f in (s.get("fields") or []) if f) or "kizen_id only",
+                in_script,
             )
         console.print(t)
         if not results:
@@ -84,7 +92,15 @@ def smart_connectors_seeds_list(
         csv_rows=results,
         csv_columns=[
             out.Column(k, k)
-            for k in ("custom_object", "filter_group", "group_id", "view", "in_script")
+            for k in (
+                "custom_object",
+                "filter_group",
+                "group_id",
+                "view",
+                "fields",
+                "in_script",
+                "stale",
+            )
         ],
     )
 
@@ -174,7 +190,10 @@ def smart_connectors_seeds_add(
             target.print(
                 "[dim]couldn't count the segment's records to check coverage[/dim]"
             )
-        _print_dropped_columns(target, plan)
+        for name, lost in (plan.get("dropped_columns") or {}).items():
+            target.print(
+                f"[yellow]![/yellow] re-saving the {name} seed drops {', '.join(lost)}"
+            )
         if not plan["regenerate"]:
             target.print(
                 "[yellow]![/yellow] without a refresh the view won't exist for the "
@@ -228,7 +247,6 @@ def smart_connectors_seeds_remove(
             f"[bold]{plan['custom_object']}[/bold] — {plan['view']} will no longer "
             f"be available to the SQL ({len(plan['payload'])} seed(s) left)"
         )
-        _print_dropped_columns(target, plan)
 
     if not _preview_and_confirm(
         plan,
@@ -240,20 +258,6 @@ def smart_connectors_seeds_remove(
     ):
         return
     _apply_seed_change(plan, json_out=json_out)
-
-
-def _print_dropped_columns(target: Console, plan: dict[str, Any]) -> None:
-    """One yellow line per seed whose re-save loses columns."""
-    for name, lost in (plan.get("dropped_columns") or {}).items():
-        if lost is None:
-            target.print(
-                f"[yellow]![/yellow] the {name} seed isn't in the script yet, so "
-                "its fields can't be rebuilt — it's re-saved as kizen_id only"
-            )
-        else:
-            target.print(
-                f"[yellow]![/yellow] re-saving the {name} seed drops {', '.join(lost)}"
-            )
 
 
 def _apply_seed_change(plan: dict[str, Any], *, json_out: bool) -> None:

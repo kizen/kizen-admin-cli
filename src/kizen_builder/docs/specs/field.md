@@ -48,8 +48,8 @@ kizen fields create accounts --spec-file fields.json --yes       # apply (after 
 **Category precedence** (most specific wins): a field's own `"category"` key >
 the spec-level `"category"` > the `--category` flag. The category must already
 exist (`kizen categories create <object> ...` first) — fields don't create
-categories. **Match a category by its display name** (e.g. `Details`), *not* its
-api_name — `kizen objects get <object>` lists the category display names.
+categories. **Match a category by its display name** (e.g. `Details`) or UUID,
+*not* its api_name — `kizen objects get <object>` lists both.
 
 ---
 
@@ -60,7 +60,7 @@ api_name — `kizen objects get <object>` lists the category display names.
 | `name` | string (1–200) | **Required.** Human display name shown in the UI. |
 | `api_name` | string | **Required.** `^[A-Za-z0-9_]+$`, unique within the object. See reserved-names gotcha. |
 | `field_type` | enum | **Required.** One of the 21 types below. |
-| `category` | string | Optional per-field override (bulk spec only; **the category's display name**; stripped before validation). |
+| `category` | string | Optional per-field override (bulk spec only; **the category's display name or UUID**; stripped before validation). |
 | `description` | string (≤500) | Optional. |
 | `required` | bool | Default `false`. |
 | `read_only` | bool | Default `false`. |
@@ -122,7 +122,9 @@ legacy `choices` and `selector` (Kizen converted them to `dropdown` and
   field wizard preselects (confirmed in source 2026-11-11).
 - `related_name`: label for the inverse field on the target (defaults to this
   object's name).
-- `target_category`: where the inverse field lands on the target (optional).
+- `target_category`: display name (e.g. `Related Records`) or UUID of the
+  category on the target where the inverse field lands (optional; the
+  target's first category when omitted).
 
 **`status_options` (`StatusOption[]`)** — for `status` (a standalone status
 field; pipeline *stage* status is managed via `objects stages`, not here):

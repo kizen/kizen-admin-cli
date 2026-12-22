@@ -1308,7 +1308,9 @@
 │         by default the parent's existing children move under the new step, except                │
 │         a next_or_finish or merge_branches, which stays on its loop or group. A                  │
 │         loop comes with its next_or_finish and a new `<array>_item` variable, and                │
-│         the parent's children follow the next_or_finish.                                         │
+│         the parent's children follow the next_or_finish. A new condition or goal                 │
+│         that adopts children needs --adopt-branch yes|no for the branch they                     │
+│         continue on.                                                                             │
 │ remove  Splice one step out of the graph (children adopt its parent, go_to                       │
 │         references retarget). A condition or goal with children, or a loop with a                │
 │         body, needs --cascade. A loop with an empty body goes with its                           │
@@ -1321,22 +1323,25 @@
  welcome); placement comes from the flags, and by default the parent's existing children move under 
  the new step, except a next_or_finish or merge_branches, which stays on its loop or group. A loop  
  comes with its next_or_finish and a new `<array>_item` variable, and the parent's children follow  
- the next_or_finish.                                                                                
+ the next_or_finish. A new condition or goal that adopts children needs --adopt-branch yes|no for   
+ the branch they continue on.                                                                       
                                                                                                     
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    api_name      <str>  Automation api_name. [required]                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --parent             <str>  Step key to attach under. Omit with --root.                          │
-│ --root                      Insert as the new first step (old root becomes its child).           │
-│ --branch             <str>  'yes' or 'no' — required branch when parent is a condition/goal.     │
-│ --leaf                      Append as a leaf instead of inserting into the chain (parent's       │
-│                             existing children stay put).                                         │
-│ --spec-file          <str>  JSON step spec file. Default: read from stdin.                       │
-│ --dry-run                   Preview without applying.                                            │
-│ --yes        -y             Skip the y/N confirmation.                                           │
-│ --json                      Emit JSON.                                                           │
-│ --help                      Show this message and exit.                                          │
+│ --parent                <str>  Step key to attach under. Omit with --root.                       │
+│ --root                         Insert as the new first step (old root becomes its child).        │
+│ --branch                <str>  'yes' or 'no' — required branch when parent is a condition/goal.  │
+│ --leaf                         Append as a leaf instead of inserting into the chain (parent's    │
+│                                existing children stay put).                                      │
+│ --adopt-branch          <str>  'yes' or 'no' — the branch the parent's existing children         │
+│                                continue on when the new step is a condition or goal.             │
+│ --spec-file             <str>  JSON step spec file. Default: read from stdin.                    │
+│ --dry-run                      Preview without applying.                                         │
+│ --yes           -y             Skip the y/N confirmation.                                        │
+│ --json                         Emit JSON.                                                        │
+│ --help                         Show this message and exit.                                       │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                                                     
  Step spec shape (one AutomationDef step): see `kizen docs show automation-step`. A step to start   
@@ -1601,7 +1606,7 @@
                                                                                                     
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    object_api_name      <str>  Parent object api_name. [required]                              │
-│ *    category_name        <str>  Display name of the category to delete. [required]              │
+│ *    category_name        <str>  Display name or UUID of the category to delete. [required]      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --dry-run            Show the plan without applying.                                             │
@@ -1618,7 +1623,7 @@
                                                                                                     
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    object_api_name      <str>  Parent object api_name. [required]                              │
-│ *    category_name        <str>  Current display name of the category. [required]                │
+│ *    category_name        <str>  Current display name or UUID of the category. [required]        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ *  --name             <str>  New display name. [required]                                        │
@@ -2156,7 +2161,7 @@
 │ --api-name                       <str>  New field api_name (single-field mode).                  │
 │ --name                           <str>  Human display name (single-field mode).                  │
 │ --type                           <str>  Field type (text, dropdown, rating, etc.).               │
-│ --category                       <str>  Display name of the target category.                     │
+│ --category                       <str>  Display name or UUID of the target category.             │
 │ --spec-file                      <str>  Bulk mode: path to a JSON list of field objects (or an   │
 │                                         object with a "fields" list). Omit with stdin to read    │
 │                                         the spec from stdin. One plan/confirm/apply for the      │
@@ -2275,7 +2280,7 @@
 │ --name                          <str>  New display name (optional).                              │
 │ --description                   <str>  New description (use empty string to clear).              │
 │ --hidden           --visible           Set hidden flag.                                          │
-│ --category                      <str>  Move to a different category (display name).              │
+│ --category                      <str>  Move to a different category (display name or UUID).      │
 │ --dry-run                              Show the plan without applying.                           │
 │ --yes          -y                      Skip the y/N confirmation prompt.                         │
 │ --json                                 Emit JSON (plan with --dry-run, results otherwise). `raw` │
@@ -3830,15 +3835,17 @@
  Create one record (via --field) or many (via CSV/JSON spec).                                       
                                                                                                     
  Field values are resolved against the live object schema: dropdown/status                          
- option labels become option ids, relationship values become record refs,                           
- and booleans/numbers are coerced. Provide a full wire `fields` list per                            
- record in a JSON spec if you need exact control.                                                   
+ option labels become option ids, relationship values (a UUID, or the                               
+ related record's name, email for contacts) become record refs, and                                 
+ booleans/numbers are coerced. Add a raw wire `fields` list to a record                             
+ in a JSON spec where you need exact control.                                                       
                                                                                                     
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    object_api_name      <str>  Object api_name (e.g. client_client). [required]                │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --field      -f      <str>  Set a field: --field api_name=value (repeatable). One record.        │
+│ --field      -f      <str>  Set a field: --field api_name=value (repeatable). One record. An     │
+│                             empty value (api_name=) clears the field.                            │
 │ --spec-file          <str>  Path to a CSV or JSON file of records for a bulk create (or pipe to  │
 │                             stdin).                                                              │
 │ --dry-run                   Show the plan without applying.                                      │
@@ -4011,7 +4018,8 @@
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --field       -f      <str>  The field to set: --field api_name=value (exactly one; value        │
-│                              coerced as in `records update`).                                    │
+│                              coerced as in `records update`). An empty value (api_name=) clears  │
+│                              the field.                                                          │
 │ --resolution          <str>  overwrite | add_only | remove_only | update_if_blank |              │
 │                              overwrite_except_null (add_only/remove_only apply to multi-select   │
 │                              fields).                                                            │
@@ -4056,7 +4064,8 @@
 │      record_id            <str>  Record UUID (single update). Omit for a bulk spec.              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --field      -f      <str>  Set a field: --field api_name=value (repeatable).                    │
+│ --field      -f      <str>  Set a field: --field api_name=value (repeatable). An empty value     │
+│                             (api_name=) clears the field.                                        │
 │ --spec-file          <str>  Path to a CSV or JSON file of records (each with an 'id') for a bulk │
 │                             update (or stdin).                                                   │
 │ --dry-run                   Show the plan without applying.                                      │
@@ -4086,7 +4095,7 @@
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --field               -f      <str>  Set a field: --field api_name=value (repeatable). One       │
-│                                      record.                                                     │
+│                                      record. An empty value (api_name=) clears the field.        │
 │ --spec-file                   <str>  Path to a CSV or JSON file of records (each with a          │
 │                                      'lookup_value') for a bulk upsert (or stdin).               │
 │ --oncreate-unarchive          <str>  On create, if an archived record matches:                   │
@@ -4765,7 +4774,7 @@
 │ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ list    List a connector's seeded objects and the columns each one exposes.                      │
+│ list    List a connector's seeded objects and the fields each one is saved with.                 │
 │ add     Seed a connector from another Kizen object's records.                                    │
 │ remove  Stop seeding a connector from an object.                                                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -4800,11 +4809,13 @@
                                                                                                     
  Usage: smart-connectors seeds list [OPTIONS] {connector}                                           
                                                                                                     
- List a connector's seeded objects and the columns each one exposes.                                
+ List a connector's seeded objects and the fields each one is saved with.                           
                                                                                                     
  `in_script` is the one to check: a seed that isn't in the script yet is                            
  inert — the `kizen.<object>` view doesn't exist until the config is                                
- refreshed (which `seeds add` does by default).                                                     
+ refreshed (which `seeds add` does by default). A seed can also be in the                           
+ script but out of date (`stale`): its view's columns lag behind its saved                          
+ fields until the next refresh.                                                                     
                                                                                                     
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    connector      <str>  Connector UUID or api_name. [required]                                │
