@@ -327,6 +327,54 @@ def test_raw_fields_passthrough(patch_live_lookups):
     assert op.payload["fields"] == raw
 
 
+@pytest.mark.parametrize(
+    "plan_records, key",
+    [
+        (plan_create_records, {}),
+        (plan_update_records, {"id": UUID}),
+        (plan_upsert_records, {"lookup_value": "Ada"}),
+    ],
+)
+def test_raw_fields_are_sent_with_plain_keys(patch_live_lookups, plan_records, key):
+    raw = [{"id": _gender_field_id(), "value": {"id": "explicit"}}]
+    plan = plan_records(PATIENTS, [{**key, "pain_level": "3", "fields": raw}])
+    (op,) = plan.operations
+    assert op.payload["fields"] == [{"name": "pain_level", "value": 3}, *raw]
+    assert op.preview["fields"] == 2
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        {"name": "gender"},
+        {"id": _gender_field_id()},
+        {"id": _gender_field_id().upper()},
+    ],
+)
+def test_raw_entry_wins_over_plain_key_for_the_same_field(patch_live_lookups, ref):
+    raw = [{**ref, "value": {"id": "explicit"}}]
+    plan = plan_create_records(
+        PATIENTS, [{"name": "Ada", "gender": "Female", "fields": raw}]
+    )
+    (op,) = plan.operations
+    assert op.payload["fields"] == [{"name": "name", "value": "Ada"}, *raw]
+    assert op.preview["fields"] == 2
+
+
+@pytest.mark.parametrize("ref", [{"name": ["gender"]}, {"id": {"x": 1}}])
+def test_raw_entry_with_a_malformed_ref_is_passed_through(patch_live_lookups, ref):
+    raw = [{**ref, "value": "x"}]
+    plan = plan_create_records(PATIENTS, [{"name": "Ada", "fields": raw}])
+    (op,) = plan.operations
+    assert op.payload["fields"] == [{"name": "name", "value": "Ada"}, *raw]
+
+
+def test_unknown_plain_key_beside_raw_fields_errors(patch_live_lookups):
+    raw = [{"name": "gender", "value": {"id": "explicit"}}]
+    with pytest.raises(PlanError, match="not_a_field"):
+        plan_create_records(PATIENTS, [{"not_a_field": "x", "fields": raw}])
+
+
 def test_update_requires_id(patch_live_lookups):
     with pytest.raises(PlanError, match="no 'id'"):
         plan_update_records(PATIENTS, [{"gender": "Male"}])

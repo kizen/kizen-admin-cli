@@ -10,9 +10,10 @@ object schema: option labels become option UUIDs, relationship values become
 ``{"id": uuid}`` (a value that isn't a UUID is looked up by the related
 record's name, or email for contacts, one search per distinct value per plan),
 booleans/numbers are coerced from their string forms. ``None`` or an empty
-string sends ``null``, which clears the field. A record may instead carry a
-raw ``"fields"`` list (the wire shape accepted by the records API) as an
-escape hatch for values the resolver doesn't cover.
+string sends ``null``, which clears the field. A record may also carry a raw
+``"fields"`` list (the wire shape accepted by the records API) as an escape
+hatch for values the resolver doesn't cover. It is sent along with the plain
+keys, and its entry wins when both set the same field.
 """
 
 from __future__ import annotations
@@ -160,17 +161,20 @@ def _resolve_fields(
 ) -> list[dict[str, Any]]:
     """Turn an ``{api_name: value}`` mapping into wire ``fields`` entries.
 
-    A ``"fields"`` key holding a list is treated as a pre-built wire payload
-    and passed through as-is (the raw escape hatch). ``"id"`` is reserved for
-    the target record and never sent as a field.
+    Entries of a ``"fields"`` list (the raw escape hatch) are passed through
+    as-is after the resolved keys. A key whose field a raw entry also sets, by
+    ``name`` or by ``id``, is left out. ``"id"`` is reserved for the target
+    record and never sent as a field.
     """
-    if isinstance(mapping.get("fields"), list):
-        return mapping["fields"]
+    raw = mapping["fields"] if isinstance(mapping.get("fields"), list) else None
+    entries = [entry for entry in raw or [] if isinstance(entry, dict)]
+    raw_names = [entry.get("name") for entry in entries]
+    raw_ids = [str(entry.get("id")).lower() for entry in entries]
 
     index = _field_index(obj)
     wire: list[dict[str, Any]] = []
     for api_name, value in mapping.items():
-        if api_name == "id":
+        if api_name == "id" or (api_name == "fields" and raw is not None):
             continue
         field = index.get(api_name)
         if field is None:
@@ -179,8 +183,10 @@ def _resolve_fields(
                 f"field '{api_name}' not found on '{obj['api_name']}'. "
                 f"Available: {available}"
             )
+        if api_name in raw_names or field["id"].lower() in raw_ids:
+            continue
         wire.append({"name": api_name, "value": _resolve_value(field, value, cache)})
-    return wire
+    return wire + (raw or [])
 
 
 def _record_label(mapping: dict[str, Any]) -> str:
