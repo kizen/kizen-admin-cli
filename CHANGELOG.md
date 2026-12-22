@@ -24,6 +24,11 @@ called out explicitly under **Changed** or **Removed**.
 
 ### Fixed
 
+- **`automations steps add` of a condition or goal no longer leaves the steps
+  it adopts with no branch:** pass `--adopt-branch yes|no` (or `--leaf`).
+  `--parent <condition>` without `--branch` is refused, and the dry run of any
+  write now flags a step under a condition or goal with no branch instead of
+  reporting it valid.
 - **Relationship values given by name now resolve to the related record** (by
   email for contacts) in `records create|update|upsert|set-field`, and an empty
   `--field api_name=` clears a field instead of failing with a 400. A name
