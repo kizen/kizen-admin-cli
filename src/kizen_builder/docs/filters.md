@@ -23,7 +23,7 @@ re-run through the DSL.
 |---|---|---|
 | `records list --filter` | search body `query` | `kizen docs show records` |
 | Filter groups (segments) | `config` | `kizen docs show saved-views` |
-| Automation `condition` step | `step_condition.filter_config` | `kizen automations step-types show condition` |
+| Automation `condition` step | `step_condition.filter_config` | fields resolve against the automation's `target_object`; on a `global` automation only `variable_value` and `record_variable` clauses work — `kizen automations step-types show condition` |
 | Automation `search_records` step | `filter_config` | resolved against the step's **own** `custom_object`, not the automation's `target_object` |
 | Automation `find_single_record` step | `filter_config` | resolved against the step's own `custom_object`, as `search_records` |
 | Dashlets (`dashboards dashlet-config --filter`, or a dashboard spec) | `config.filters.custom_filters` | a spec in `config.filters` compiles against the dashlet's object; an empty filter is a specific literal, not `{}` — `kizen docs show dashboard` |
@@ -140,9 +140,9 @@ Kizen may accept both spellings for `fields_v2`. It is not what the modern UI
 or this CLI produce; treat `is_not_blank` on a *record field* as
 legacy/unconfirmed and use `is_blank` + `false`.
 
-Do not confuse that with the genuinely distinct `is_not_blank` token used by
-**variable** conditions, below — a different clause type with a different
-token set.
+A blank check on a **variable** sends the same `is_blank` + boolean; the
+editor writes `is_not_blank` there only as the layout's token (Boolean and
+blank variables, below; confirmed live 2026-12-16).
 
 #### Pipeline stage conditions
 
@@ -230,19 +230,22 @@ the record in a record variable, as `"<variable>.<field>"`):
 ] }
 ```
 
-- In a condition, `search_records` or `find_single_record` step only. The
-  variable must be declared (as for `variable`, below), and the record
-  variable must hold one record: a single entity variable.
-- The variable is a string, number, date or date-time. Ops, with the
-  `view_model` token Kizen's layout writer gives each (confirmed live
-  2026-12-08):
+- In a condition, `search_records` or `find_single_record` step only. This
+  includes a condition step on a global automation. The variable must be
+  declared (as for `variable`, below), and the record variable must hold one
+  record: a single entity variable.
+- The variable is a string, number, date, date-time or boolean. Ops, with
+  the `view_model` token Kizen's layout writer gives each (confirmed live
+  2026-12-08; boolean and blank 2026-12-16):
 
 | kind | ops (token) |
 |---|---|
-| any | `=` (`equals`), `!=` (`does_not_equal`) |
+| string, number, date, date-time | `=` (`equals`), `!=` (`does_not_equal`) |
 | string | `contains`, `not_contains` (wire `!contains`, `does_not_contain`), `starts_with`, `ends_with` |
 | number | `<` (`less_than`), `<=` (`less_than_or_equal_to`), `>` (`more_than`), `>=` (`more_than_or_equal_to`) |
 | date, date-time | `<` (`earlier_than`), `<=` (`earlier_than_or_on`), `>` (`later_than`), `>=` (`later_than_or_on`) |
+| boolean | `=` with `true` or `false` (`is_yes` / `is_no`) |
+| any | `is_blank`, `not_blank` (`is_blank` / `is_not_blank`) |
 
 A date or date-time variable also takes the relative date ops, with `days`
 or `hours` as on a field (Relative dates, above). `hours` needs a date-time
@@ -287,7 +290,10 @@ A read shows the static rule like this:
 }
 ```
 
-`rhs_value` is always a string. Compared to a record variable's field,
+A global automation's rule has no `custom_object_id` or `object_type` in its
+`filter_type` vars (confirmed live 2026-12-16).
+
+`rhs_value` is always a string, except a boolean's. Compared to a record variable's field,
 `rhs_value` is the record variable's name, `rhs_value_type` and `value_type`
 are `entity_variable_field`, and `entity_variable_field` is the field's
 UUID.
@@ -308,15 +314,32 @@ and none when false, and a date variable `<` a record variable's date
 matched none when false; in `find_single_record`, a string variable `=` a
 record variable's name found a record (confirmed live 2026-12-08).
 
-Two forms stay raw:
+### Boolean and blank variables
 
-- A boolean variable: `=` with `rhs_value` `true` (`is_yes`) or `false`
-  (`is_no`), from UI-built clauses. Its `view_model` stops after its
-  `condition` entry, with no `value_type` or `value`.
-- A blank check **on a variable**: `condition` is `is_blank` or
-  `is_not_blank`, a distinct pair from the record-field `is_blank`+boolean
-  form, confirmed from captured GET responses. The `view_model` uses the same
-  string.
+```json
+{ "all": [
+    { "variable_value": "is_vip", "op": "=", "value": true },
+    { "variable_value": "source", "op": "not_blank" }
+] }
+```
+
+- A boolean variable takes `=` with a JSON `true` or `false`, nothing else.
+  The wire is `"condition": "="`, `"rhs_value": true` (a JSON bool) and
+  `"rhs_value_type": "static"`. Kizen also saves and runs `!=` and a string
+  `"true"`, but writes no layout for them and the editor never saves them,
+  so the CLI refuses them.
+- `is_blank` and `not_blank` work on a variable of any kind, arrays and
+  record variables included, and take no `value`. The wire is
+  `"condition": "is_blank"` with `"value": true` (blank) or `false` (has a
+  value), and no `rhs_value`. The editor writes `is_not_blank` only as the
+  layout's token. As a `condition` with no `value` the write is refused
+  with `'value': ['This field is required.']`; with a bool `value` it
+  saves, and what it then matches is unchecked (2026-12-16).
+- Kizen writes the editor's layout for both, ending at its `condition`
+  entry (`is_yes`, `is_no`, `is_blank`, `is_not_blank`), so the CLI sends
+  none. A boolean variable `= true` ran true when set true and false when
+  set false; an unset variable is blank, and one set to `"x"` or `3` isn't
+  (confirmed live 2026-12-16).
 
 ## Comparing a field to a variable (condition, search_records and find_single_record steps)
 
@@ -406,6 +429,7 @@ In the DSL, add `record_variable` to a field condition:
   op that field type takes works, with option names resolved as usual. The
   value is a `value`, a `variable` or a `record_variable_field`, with the
   same rules as on a field (above). The stage field and its ops are refused.
+- It works in a global automation's condition step.
 - The record variable must be declared in the automation and hold one
   record. If it's empty when the rule runs, the step fails with "Entity
   variable '<name>' has no value." and the run pauses (confirmed live

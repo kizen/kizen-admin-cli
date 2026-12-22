@@ -14,6 +14,13 @@ called out explicitly under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- **Boolean and blank checks on an automation variable in the filter DSL.**
+  `{"variable_value": "<flag>", "op": "=", "value": true}` and `"op":
+  "is_blank"` / `"not_blank"` on any variable, in condition, search and
+  find-single-record steps. Both used to need the raw wire form.
+
 ### Changed
 
 - **A JSON record spec's `""` values are now skipped**, like blank CSV cells,
@@ -24,6 +31,13 @@ called out explicitly under **Changed** or **Removed**.
 
 ### Fixed
 
+- **A global automation's condition step can use the filter DSL for variable
+  rules.** `variable_value` clauses and `record_variable` field rules compile
+  on an automation with no target object; a clause that tests the
+  automation's own record is refused with the clause named. Before, any DSL
+  `filter_config` there was refused and only the raw wire form worked. A
+  `search_records` or `find_single_record` step whose `custom_object` is a
+  UUID now compiles a filter spec too; it used to be refused.
 - **Specs can reference objects whose api_name has a hyphen.** Automation
   `target_object`, relationship `target_object` and `create_related_entity`
   refused api_names like `example-pipeline_project`, which Kizen gives some

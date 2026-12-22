@@ -14,6 +14,7 @@ from kizen_builder.filtering import (
     field_type_ops,
     filter_context,
     from_spec,
+    get_cx_obj_id,
     normalize_filter_config,
     render_search_filters,
 )
@@ -1727,8 +1728,8 @@ def test_record_variable_field_spec_errors(spec, message):
         ),
         (
             {"variable_value": "flag", "op": "=", "value": "x"},
-            "variable 'flag' (boolean) can't be compared to a value. Types that "
-            "can: date, datetime, number, string",
+            'variable \'flag\' is a boolean; test it with "op": "=" and "value": '
+            "true or false",
         ),
         (
             {"variable_value": "names", "op": "=", "value": "x"},
@@ -2180,3 +2181,179 @@ def test_record_variable_and_relative_variable_spec_errors(spec, message):
         _compile_rules([spec])
     assert not isinstance(e.value, VariableReferenceError)
     assert str(e.value) == message
+
+
+# ---------------------------------------------------------------------------
+# No object: a global automation's condition step. Kizen and the editor save
+# its layouts with no custom_object_id or object_type in the filter_type vars
+# (confirmed live 2026-12-16).
+# ---------------------------------------------------------------------------
+
+_TAGS = "f6a89dd0-7e37-42fb-92f6-eef59ddade10"
+
+
+class _CountedSchema(_RecordVariableSchema):
+    def __init__(self):
+        self.objects = []
+
+    def custom_object(self, ref):
+        self.objects.append(ref)
+        return super().custom_object(ref)
+
+
+def test_filter_context_with_no_object_sets_none():
+    schema = _CountedSchema()
+    with filter_context(None, client=schema):
+        assert get_cx_obj_id() is None
+    assert schema.objects == []
+
+
+_LAID_OUT_VARIABLE_RULES = [
+    {"variable_value": "d_var", "op": "within_past", "days": 7},
+    {"variable_value": "got_msg", "op": "=", "record_variable_field": "rec_var.name"},
+    {"record_variable": "rec_var", "field": "due", "op": "within_past", "days": 7},
+]
+
+
+def _compiled_on(obj):
+    with filter_context(obj, client=_RecordVariableSchema()):
+        spec = from_spec({"all": _LAID_OUT_VARIABLE_RULES}, _RECORD_VARIABLES)
+        return as_filter_config(spec)["query"][0]["filters"]
+
+
+def test_layouts_with_no_object_name_none_and_are_otherwise_unchanged():
+    on_object, global_ = _compiled_on(_PIPELINE), _compiled_on(None)
+    for laid_out, rule, kind in zip(
+        on_object,
+        global_,
+        ["variable", "variable", "entity_variable_field"],
+        strict=True,
+    ):
+        assert rule["view_model"][0] == [
+            "filter_type",
+            {
+                "vars": [
+                    ["fields_settings_search", True],
+                    ["client_tag_field_id", _TAGS],
+                ],
+                "filter_type": kind,
+            },
+        ]
+        assert {**rule, "view_model": rule["view_model"][1:]} == {
+            **laid_out,
+            "view_model": laid_out["view_model"][1:],
+        }
+
+
+def test_a_record_field_with_no_object_is_refused():
+    with filter_context(None, client=_RecordVariableSchema()):
+        spec = from_spec({"all": [{"field": "name", "op": "=", "value": "x"}]})
+        with pytest.raises(ValueError, match="^field 'name' has no object"):
+            as_filter_config(spec)
+
+
+# ---------------------------------------------------------------------------
+# Boolean and blank variable rules. Kizen writes the editor's layout for
+# both: is_yes / is_no, is_blank / is_not_blank (confirmed live 2026-12-16).
+# ---------------------------------------------------------------------------
+
+_VARIABLE_RULE = {"type": "variable", "subtype": "automation_variable"}
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_boolean_variable_rule(value):
+    clause = _compile_rv({"variable_value": "flag", "op": "=", "value": value})
+    assert clause == {
+        **_VARIABLE_RULE,
+        "lhs_variable_name": "flag",
+        "condition": "=",
+        "rhs_value": value,
+        "rhs_value_type": "static",
+    }
+
+
+@pytest.mark.parametrize("variable", ["got_msg", "recs", "names", "flag", "d_var"])
+@pytest.mark.parametrize(("op", "value"), [("is_blank", True), ("not_blank", False)])
+def test_blank_variable_rule(variable, op, value):
+    assert _compile_rv({"variable_value": variable, "op": op}) == {
+        **_VARIABLE_RULE,
+        "lhs_variable_name": variable,
+        "condition": "is_blank",
+        "value": value,
+    }
+
+
+_NOT_A_BOOLEAN = (
+    'variable \'flag\' is a boolean; test it with "op": "=" and "value": true or false'
+)
+_BOOLEAN_OPS = "Use one of: =, is_blank, not_blank"
+
+
+@pytest.mark.parametrize(
+    ("spec", "message"),
+    [
+        ({"variable_value": "flag", "op": "=", "value": "true"}, _NOT_A_BOOLEAN),
+        ({"variable_value": "flag", "op": "=", "value": 1}, _NOT_A_BOOLEAN),
+        ({"variable_value": "flag", "op": "="}, _NOT_A_BOOLEAN),
+        (
+            {
+                "variable_value": "flag",
+                "op": "=",
+                "record_variable_field": "rec_var.name",
+            },
+            _NOT_A_BOOLEAN,
+        ),
+        (
+            {"variable_value": "flag", "op": "!=", "value": True},
+            f"op '!=' can't test boolean variable 'flag'. {_BOOLEAN_OPS}",
+        ),
+        (
+            {
+                "variable_value": "flag",
+                "op": ">",
+                "record_variable_field": "rec_var.name",
+            },
+            f"op '>' can't test boolean variable 'flag'. {_BOOLEAN_OPS}",
+        ),
+        (
+            {"variable_value": "flag", "op": "within_past", "days": 2},
+            f"op 'within_past' can't test boolean variable 'flag'. {_BOOLEAN_OPS}",
+        ),
+        (
+            {"variable_value": "got_msg", "op": "=", "value": True},
+            "variable 'got_msg' (string) takes a string or number \"value\"; true "
+            "and false are only for a boolean variable",
+        ),
+        (
+            {"variable_value": "n_var", "op": "!=", "value": False},
+            "variable 'n_var' (number) takes a string or number \"value\"; true "
+            "and false are only for a boolean variable",
+        ),
+    ],
+)
+def test_boolean_refusals(spec, message):
+    with pytest.raises(VariableReferenceError) as e:
+        _compile_rv(spec)
+    assert str(e.value) == message
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"variable_value": "got_msg", "op": "is_blank", "value": "x"},
+        {"variable_value": "flag", "op": "is_blank", "value": True},
+        {
+            "variable_value": "got_msg",
+            "op": "is_blank",
+            "record_variable_field": "rec_var.name",
+        },
+        {"variable_value": "d_var", "op": "is_blank", "days": 2},
+        {"variable_value": "dt_var", "op": "is_blank", "hours": 2},
+    ],
+)
+@pytest.mark.parametrize("op", ["is_blank", "not_blank"])
+def test_blank_takes_no_value(spec, op):
+    with pytest.raises(ValueError) as e:
+        _compile_rv({**spec, "op": op})
+    assert not isinstance(e.value, VariableReferenceError)
+    assert str(e.value) == f'op "{op}" takes no "value"'
