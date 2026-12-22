@@ -155,7 +155,7 @@ code-step namespace (`inputs.<name>` to read, `outputs.<name> = …` to write,
 `kizen.api` works inside with auth auto-injected (paths relative to `/api`,
 e.g. `/custom-objects`).
 Inputs/outputs are typed by a data_type **name** (`number`, `datetime`, …) or
-its short code (`n`, `dt`, …) — both work, unknown defaults to `string`; it is
+its short code (`n`, `dt`, …) — both work, no type means `string`; it is
 NOT a raw `field_type` (`integer` maps to `number` for you). Scalar values are
 sent as strings and the server coerces by type. Read the script from `--script
 <file>` or stdin; use `--inputs-file`/`--outputs-file` (JSON) for many

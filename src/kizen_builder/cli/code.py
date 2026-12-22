@@ -43,19 +43,21 @@ def _parse_input_spec(spec: str) -> dict[str, Any]:
     """Parse a `--input name=value:type` spec into {name, value, code}.
 
     `type` is a friendly data_type name (`number`) or a short code (`n`);
-    it's the suffix after the LAST ':' (types carry no colon), so values may
-    contain ':'. The name is everything before the first '='. A missing
-    ':type' defaults to string. The token is resolved to a short code by the
-    tool layer (`to_kizen_type`), so it's carried through as-is here.
+    it's the suffix after the LAST ':', and only when that suffix is a known
+    type. Otherwise the whole remainder is the value and the type is string,
+    so `https://example.com` survives. A value that itself ends in ':' and a
+    type name or short code (`C:d`) needs an explicit ':string'. The name is
+    everything before the first '='. The token is resolved to a short code by
+    the tool layer (`to_kizen_type`), so it's carried through as-is here.
     """
     name, sep, rest = spec.partition("=")
     if not sep or not name.strip():
         raise typer.BadParameter(f"--input must be name=value[:type] (got {spec!r}).")
     value, colon, code = rest.rpartition(":")
-    if not colon:
+    if not colon or code_tools.known_type_code(code) is None:
         # No type given — the whole remainder is the value; default string.
         value, code = rest, "s"
-    return {"name": name.strip(), "value": value, "code": code.strip() or "s"}
+    return {"name": name.strip(), "value": value, "code": code.strip()}
 
 
 def _parse_output_spec(spec: str) -> dict[str, Any]:
@@ -331,8 +333,12 @@ def code_test(
         help="An input: name=value:type (repeatable). type is a data_type name "
         "or its short code — string/s, number/n, boolean/b, phone/p, uuid/u "
         "(bare id), list/l ([{t,v},…] JSON), date/d (YYYY-MM-DD), datetime/dt "
-        "(ISO 8601), file/f (uuid); defaults to string. e.g. --input n=21:number "
-        "--input who=world:string. Overrides same-named entries in --inputs-file.",
+        "(ISO 8601), file/f (uuid). A step's email, phone_number, employee and "
+        "entity are sent as string. Text after the last ':' is a type only if "
+        "it's a known name or short code; otherwise the whole text is the value, "
+        "as a string. C:d reads as a date; C:d:string keeps it whole. "
+        "e.g. --input n=21:number --input who=world:string. Overrides "
+        "same-named entries in --inputs-file.",
     ),
     outputs: list[str] = typer.Option(
         [],
@@ -390,10 +396,10 @@ def code_test(
     `/custom-objects`, not `/api/custom-objects`).
 
     Inputs and outputs are typed by a data_type **name** (`number`,
-    `datetime`, …) or its short code (`n`, `dt`, …) — both work, and
-    anything unrecognized defaults to `string` (it is NOT a raw
-    `field_type`: `integer` maps to number for you). See `--input` for
-    the full code table. For many inputs, use `--inputs-file` /
+    `datetime`, …) or its short code (`n`, `dt`, …), not a raw
+    `field_type` (`integer` maps to number for you). With no type it's a
+    `string`. See `--input` for the full code table and how a value
+    containing ':' is read. For many inputs, use `--inputs-file` /
     `--outputs-file` (JSON); `--input`/`--declare-output` flags override
     same-named file entries. Add `--http-detail` / `-v` to see each
     `kizen.api` call's request and response bodies when debugging.

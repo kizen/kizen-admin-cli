@@ -1660,10 +1660,10 @@
  `/custom-objects`, not `/api/custom-objects`).                                                     
                                                                                                     
  Inputs and outputs are typed by a data_type **name** (`number`,                                    
- `datetime`, …) or its short code (`n`, `dt`, …) — both work, and                                   
- anything unrecognized defaults to `string` (it is NOT a raw                                        
- `field_type`: `integer` maps to number for you). See `--input` for                                 
- the full code table. For many inputs, use `--inputs-file` /                                        
+ `datetime`, …) or its short code (`n`, `dt`, …), not a raw                                         
+ `field_type` (`integer` maps to number for you). With no type it's a                               
+ `string`. See `--input` for the full code table and how a value                                    
+ containing ':' is read. For many inputs, use `--inputs-file` /                                     
  `--outputs-file` (JSON); `--input`/`--declare-output` flags override                               
  same-named file entries. Add `--http-detail` / `-v` to see each                                    
  `kizen.api` call's request and response bodies when debugging.                                     
@@ -1678,9 +1678,13 @@
 │ --input                   <str>  An input: name=value:type (repeatable). type is a data_type     │
 │                                  name or its short code — string/s, number/n, boolean/b,         │
 │                                  phone/p, uuid/u (bare id), list/l ([{t,v},…] JSON), date/d      │
-│                                  (YYYY-MM-DD), datetime/dt (ISO 8601), file/f (uuid); defaults   │
-│                                  to string. e.g. --input n=21:number --input who=world:string.   │
-│                                  Overrides same-named entries in --inputs-file.                  │
+│                                  (YYYY-MM-DD), datetime/dt (ISO 8601), file/f (uuid). A step's   │
+│                                  email, phone_number, employee and entity are sent as string.    │
+│                                  Text after the last ':' is a type only if it's a known name or  │
+│                                  short code; otherwise the whole text is the value, as a string. │
+│                                  C:d reads as a date; C:d:string keeps it whole. e.g. --input    │
+│                                  n=21:number --input who=world:string. Overrides same-named      │
+│                                  entries in --inputs-file.                                       │
 │ --declare-output          <str>  An output: name:type (repeatable). Declares the expected output │
 │                                  type (same names/codes as --input). e.g. --declare-output       │
 │                                  doubled:number --declare-output greeting:string. Overrides      │

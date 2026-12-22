@@ -31,6 +31,12 @@ called out explicitly under **Changed** or **Removed**.
 
 ### Fixed
 
+- **`kizen code test --input` keeps a value that contains a colon.**
+  `--input host=https://example.com` gave the script `https`; now it gets the
+  whole URL. Text after the last colon counts as a type only if it's a known
+  name or short code; otherwise the whole text is the value, so a mistyped type
+  now reaches the script. `C:d` still reads as a date; add `:string` to keep
+  such a value whole.
 - **A global automation's condition step can use the filter DSL for variable
   rules.** `variable_value` clauses and `record_variable` field rules compile
   on an automation with no target object; a clause that tests the
