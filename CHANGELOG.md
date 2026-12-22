@@ -22,6 +22,10 @@ called out explicitly under **Changed** or **Removed**.
   dashboards, homepages, filter groups, messages, broadcasts and more.
   `objects delete`, `forms delete` and `surveys delete` show the same as a
   `used_by` line in their preview and still delete.
+- **Code steps can read a field on a record variable.** A `code_step` input
+  takes `input_type: entity_variable_field` with `variable_name` and
+  `field_ref`, the editor's Field on Record Variable. `kizen automations
+  step-types show code_step` has an example.
 
 ### Fixed
 
@@ -34,6 +38,11 @@ called out explicitly under **Changed** or **Removed**.
 - **A form or survey named by api_name is never mistaken for another one whose
   display name is the same text.** The api_name now wins, wherever a spec or
   command takes either.
+- **Workflows whose code step uses Field on Record Variable can be edited
+  again.** The CLI dropped the input's variable and field when it read the
+  workflow, so Kizen refused every save, including edits to other steps. A
+  code or plugin step input or output type the CLI doesn't know now stops
+  with an error naming it and the step.
 
 ## [0.9.1] — 2026-12-14
 

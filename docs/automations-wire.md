@@ -60,6 +60,8 @@ Why a translator is mandatory rather than nice-to-have:
   the automation, the step or trigger and the key, before any PUT.
   Only a non-empty value counts, and the same limits apply: keys inside
   nested items aren't checked, and neither are the forwarding types above.
+  A code or plugin step input or output whose type the CLI doesn't know
+  stops them too.
   Derived read-only keys are expected and never sent: `yes_steps`/`no_steps`
   on a condition, and the message fields (`subject`, `content`, `name`, …) a
   `notify_member_via_email`/`_text` read flattens into the block (confirmed
@@ -248,6 +250,10 @@ half of each is on its card, `kizen automations step-types show <type>`.
 - **Webhook triggers on `update`.** The live trigger is matched by trigger
   `id`, else by webhook `name`; a renamed trigger without its `id` is a new
   trigger and gets `kizen_api` (`diff` shows it).
+- **`code_step` input `entity_variable_field`.** The write takes `{variable:
+  {name}, field: {id}}`; the read expands both. A `plugin_code_step` input
+  of this type is a 400, `"entity_variable_field" is not a valid choice.`
+  Confirmed live 2026-12-22.
 - **`plugin_code_step`.** `secrets` go out as `[{name}]` (`_secret_names`). A
   `business_plugin_config` input is `{name, input_type, data_type?,
   is_list?}` on the wire, with no source key. A UI-built step reads back in

@@ -3517,6 +3517,176 @@ def test_code_step_errors_keep_their_prefix(patch_live_lookups):
 
 
 # ---------------------------------------------------------------------------
+# code_step input from a record variable's field
+# ---------------------------------------------------------------------------
+
+_PATIENT_MRN = "db489b3e-a880-41f7-90b9-312b8cfdd02b"
+
+
+def _record_field_input(**overrides: object) -> dict:
+    return {
+        "name": "mrn",
+        "input_type": "entity_variable_field",
+        "variable_name": "patient",
+        "field_ref": "patients.mrn",
+        **overrides,
+    }
+
+
+def _record_field_spec(inp: dict, **variable: object) -> dict:
+    declared = {
+        "name": "patient",
+        "data_type": "entity",
+        "data_subtype": "patients",
+        **variable,
+    }
+    return {
+        "api_name": "record_field_input",
+        "name": "Record Field Input",
+        "type": "record_based",
+        "target_object": "encounters",
+        "steps": [
+            {
+                "key": "init",
+                "step_type": "initialize_variable",
+                "order": 0,
+                "parent_key": None,
+                "action_initialize_variable": {"variable": declared, "sources": []},
+            },
+            {
+                "key": "run",
+                "step_type": "code_step",
+                "order": 1,
+                "parent_key": "init",
+                "action_code_step": {"script": "pass", "inputs": [inp]},
+            },
+        ],
+    }
+
+
+@pytest.mark.parametrize("ref", ["patients.mrn", "mrn", _PATIENT_MRN])
+def test_code_step_reads_a_record_variable_field(patch_live_lookups, ref):
+    """Kizen saves this shape (confirmed live 2026-12-22). A bare name is a
+    field of the variable's object, not of the automation's."""
+    payload = _build(_record_field_spec(_record_field_input(field_ref=ref)))
+    assert payload["steps"][1]["action_code_step"]["inputs"] == [
+        {
+            "name": "mrn",
+            "input_type": "entity_variable_field",
+            "variable": {"name": "patient"},
+            "field": {"id": _PATIENT_MRN},
+        }
+    ]
+
+
+@pytest.mark.parametrize("ref", ["patients.mrn", _PATIENT_MRN], ids=["ref", "uuid"])
+@pytest.mark.parametrize(
+    "variable, problem",
+    [
+        (
+            {"name": "other"},
+            "variable 'patient' isn't declared by an initialize_variable step",
+        ),
+        (
+            {"data_type": "string", "data_subtype": None},
+            "variable 'patient' must hold one record; it is declared as string",
+        ),
+        (
+            {"is_array": True},
+            "variable 'patient' must hold one record; it is declared as entity array",
+        ),
+    ],
+    ids=["undeclared", "not-a-record", "array"],
+)
+def test_record_variable_field_input_needs_a_single_record_variable(
+    patch_live_lookups, ref, variable, problem
+):
+    spec = _record_field_spec(_record_field_input(field_ref=ref), **variable)
+    with pytest.raises(PlanError) as e:
+        _build(spec)
+    assert str(e.value) == f"step 'run': code_step input 'mrn': {problem}"
+
+
+def test_record_variable_field_input_refuses_another_objects_field(patch_live_lookups):
+    spec = _record_field_spec(
+        _record_field_input(field_ref="encounters.encounter_priority")
+    )
+    with pytest.raises(PlanError, match="isn't on the object variable 'patient' holds"):
+        _build(spec)
+
+
+@pytest.mark.parametrize("missing", ["variable_name", "field_ref"])
+def test_record_variable_field_input_needs_both_keys(patch_live_lookups, missing):
+    with pytest.raises(PlanError, match="needs both variable_name and field_ref"):
+        _build(_record_field_spec(_record_field_input(**{missing: None})))
+
+
+_RECORD_FIELD_RAW = "automations/code_step_record_variable_field.raw.json"
+
+
+def test_record_variable_field_input_survives_a_live_read():
+    from kizen_builder.translate import live_to_payload
+
+    step = live_to_payload(load_fixture(_RECORD_FIELD_RAW))["steps"][-1]
+    assert step["action_code_step"]["inputs"] == [
+        {
+            "name": "note_text",
+            "input_type": "entity_variable_field",
+            "variable": {"name": "found_record"},
+            "field": {"id": "e7f1ddd1-7861-4328-94b3-1f9008c81f24"},
+            "data_type": "string",
+            "is_list": False,
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "side, key, value, message",
+    [
+        (
+            "inputs",
+            "input_type",
+            "added_later",
+            "code_step input 'note_text' has input_type 'added_later'",
+        ),
+        (
+            "outputs",
+            "output_type",
+            "entity_variable_field",
+            "code_step output 'result' has output_type 'entity_variable_field'",
+        ),
+    ],
+    ids=["input", "output"],
+)
+def test_an_unknown_live_binding_type_stops_the_read(side, key, value, message):
+    from kizen_builder.translate import live_to_payload
+
+    raw = load_fixture(_RECORD_FIELD_RAW)
+    raw["steps"][-1]["action_code_step"][side][0][key] = value
+    with pytest.raises(PlanError) as e:
+        live_to_payload(raw)
+    assert "step '" in str(e.value)
+    assert message in str(e.value)
+
+
+@pytest.mark.parametrize(
+    "ref, variable, message",
+    [
+        ("nope", {}, "field 'nope' not found on 'patients'"),
+        ("mrn", {"data_subtype": None}, "variable 'patient' has no object"),
+    ],
+    ids=["no-field", "no-object"],
+)
+def test_record_variable_field_lookup_errors_name_the_input(
+    patch_live_lookups, ref, variable, message
+):
+    spec = _record_field_spec(_record_field_input(field_ref=ref), **variable)
+    with pytest.raises(PlanError) as e:
+        _build(spec)
+    assert str(e.value).startswith(f"step 'run': code_step input 'mrn': {message}")
+
+
+# ---------------------------------------------------------------------------
 # plugin_code_step
 # ---------------------------------------------------------------------------
 

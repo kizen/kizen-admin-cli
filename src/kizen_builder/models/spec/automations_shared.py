@@ -373,6 +373,18 @@ class CodeStaticValueInput(_CodeBinding):
     )
 
 
+# Kizen refuses it on a plugin step (confirmed live 2026-12-22).
+class CodeRecordVariableFieldInput(_VariableSource, _FieldSource):
+    """A field on the record a single-record variable holds, for code steps
+    only."""
+
+    input_type: Literal["entity_variable_field"]
+    field_ref: str | None = Field(
+        default=None,
+        description="'<that variable's object>.<field>', resolved at apply time.",
+    )
+
+
 class PluginConfigInput(_CodeBinding):
     """The plugin's install config, for plugin steps only. No source key."""
 
@@ -421,11 +433,13 @@ class CodeRelatedFieldOutput(_FieldSource, _Written):
 
 
 # An entry whose type no member takes lands on one of these, so the finding
-# lists the types. `entity_variable_field` is the server's too, but the
-# planner drops its source, so it isn't offered.
+# lists the types. `entity_variable_field` is the server's for a code step's
+# output too, but Kizen's editor has no such destination, so it isn't offered.
 class _UnknownCodeInput(BaseModel):
     model_config = ConfigDict(extra="allow")
-    input_type: Literal["field", "variable", "related_field", "static_value"]
+    input_type: Literal[
+        "field", "variable", "related_field", "static_value", "entity_variable_field"
+    ]
 
 
 class _UnknownPluginInput(BaseModel):
@@ -467,11 +481,15 @@ def _tagged(key: str, members: dict[str, type[BaseModel]], unknown: type) -> Any
     ]
 
 
-_CODE_INPUTS: dict[str, type[BaseModel]] = {
+_SHARED_INPUTS: dict[str, type[BaseModel]] = {
     "field": CodeFieldInput,
     "variable": CodeVariableInput,
     "related_field": CodeRelatedFieldInput,
     "static_value": CodeStaticValueInput,
+}
+_CODE_INPUTS: dict[str, type[BaseModel]] = {
+    **_SHARED_INPUTS,
+    "entity_variable_field": CodeRecordVariableFieldInput,
 }
 _CODE_OUTPUTS: dict[str, type[BaseModel]] = {
     "field": CodeFieldOutput,
@@ -483,11 +501,11 @@ CodeStepInputConfig = _tagged("input_type", _CODE_INPUTS, _UnknownCodeInput)
 """A code step input (CodeStepInputRequest), keyed on `input_type`."""
 PluginCodeStepInputConfig = _tagged(
     "input_type",
-    {**_CODE_INPUTS, "business_plugin_config": PluginConfigInput},
+    {**_SHARED_INPUTS, "business_plugin_config": PluginConfigInput},
     _UnknownPluginInput,
 )
-"""A plugin step input (PluginCodeStepInputRequest): a code step input, or
-`business_plugin_config`."""
+"""A plugin step input (PluginCodeStepInputRequest): a code step input other
+than `entity_variable_field`, or `business_plugin_config`."""
 CodeStepOutputConfig = _tagged("output_type", _CODE_OUTPUTS, _UnknownOutput)
 """A code or plugin step output (CodeStepOutputRequest), keyed on
 `output_type`."""

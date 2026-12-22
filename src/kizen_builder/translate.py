@@ -257,7 +257,10 @@ def _live_step_to_wire(
     if builder is not None:
         _reject_unhonoured_keys(builder, block, where, live=True)
         _reject_unhonoured_goal_trigger_keys(step_type, block, step_where, live=True)
-        p[cfg_key] = builder(block, _SHIM_AUTO, _SHIM_CTX)
+        try:
+            p[cfg_key] = builder(block, _SHIM_AUTO, _SHIM_CTX)
+        except PlanError as e:
+            raise PlanError(f"{step_where}: {e}") from e
     else:
         p[cfg_key] = _generic_block(block)
     return p

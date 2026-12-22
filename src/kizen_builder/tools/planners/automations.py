@@ -2926,6 +2926,12 @@ def _built_block_problem(
         findings = _to_many_related_field_findings(step_type, key, block, auto, ctx)
         if findings:
             raise SpecProblems(findings)
+        for inp in block.get("inputs") or []:
+            if inp["input_type"] != "entity_variable_field":
+                continue
+            problem = _record_variable_problem(inp["variable"]["name"], auto)
+            if problem:
+                return f"step '{key}': {step_type} input '{inp['name']}': {problem}"
     if step_type == "plugin_code_step" and ctx.refuse_unsaveable_steps:
         return _plugin_step_problem(key, block, ctx)
     if step_type == "schedule_activity":
@@ -5328,6 +5334,10 @@ def _code_input(
             out["static_value"] = {"value": sv, "entity_record": None, "employee": None}
     elif it == "related_field":
         out |= _related_field_binding(inp, f"{where} input", auto, ctx)
+    elif it == "entity_variable_field":
+        out |= _record_variable_binding(inp, f"{where} input", auto, ctx)
+    elif it != "business_plugin_config":
+        raise _unread_binding(f"{where} input", inp["name"], "input_type", it)
     if inp.get("data_type"):
         out["data_type"] = inp["data_type"]
     if inp.get("is_list") is not None:
@@ -5375,6 +5385,8 @@ def _code_output(
         out["variable"] = {"name": name}
     elif ot == "related_field":
         out |= _related_field_binding(o, f"{where} output", auto, ctx)
+    else:
+        raise _unread_binding(f"{where} output", o["name"], "output_type", ot)
     if o.get("conflict_resolution"):
         out["conflict_resolution"] = o["conflict_resolution"]
     if o.get("create_missing_option") is not None:
@@ -5384,6 +5396,14 @@ def _code_output(
     if o.get("is_list") is not None:
         out["is_list"] = o["is_list"]
     return out
+
+
+def _unread_binding(what: str, name: str, key: str, value: Any) -> PlanError:
+    end = "source" if key == "input_type" else "destination"
+    return PlanError(
+        f"{what} '{name}' has {key} '{value}', which the CLI doesn't read, so "
+        f"its {end} would be lost"
+    )
 
 
 def _related_field_binding(
@@ -5423,6 +5443,54 @@ def _related_field_binding(
             "`object.field` or a field UUID"
         )
     return {"field": {"id": fld_id}, "related_field": {"id": rf_id}}
+
+
+def _record_variable_binding(
+    inp: dict[str, Any], what: str, auto: AutomationDef, ctx: LiveContext
+) -> dict[str, Any]:
+    """The wire ``variable`` and ``field`` of an ``entity_variable_field``
+    input. A field name is looked up on the variable's object."""
+    what = f"{what} '{inp['name']}'"
+    name = _unwrap_variable_name(inp.get("variable")) or inp.get("variable_name")
+    ref = inp.get("field_id") or _unwrap_id(inp.get("field")) or inp.get("field_ref")
+    if not name or not ref:
+        raise PlanError(
+            f"{what} is type 'entity_variable_field' and needs both "
+            "variable_name and field_ref"
+        )
+    if not is_uuid(ref):
+        problem = _record_variable_problem(name, auto)
+        if problem:
+            raise PlanError(f"{what}: {problem}")
+        subtype = _declared_variables(auto.steps)[name]["data_subtype"]
+        if not subtype:
+            raise PlanError(
+                f"{what}: variable '{name}' has no object; set its data_subtype"
+            )
+        obj, _, field = ref.rpartition(".")
+        if obj and _resolve_object(obj, ctx) != _resolve_object(subtype, ctx):
+            raise PlanError(
+                f"{what}: field_ref '{ref}' isn't on the object variable '{name}' holds"
+            )
+        if not obj:
+            obj = ctx.object_data(subtype).get("api_name") or subtype
+        try:
+            ref = ctx.field_uuid(obj, field)
+        except PlanError as e:
+            raise PlanError(f"{what}: {e}") from e
+    return {"variable": {"name": name}, "field": {"id": ref}}
+
+
+def _record_variable_problem(name: str, auto: AutomationDef) -> str | None:
+    """Why variable ``name`` has no fields to read, or None. Kizen 400s each
+    (confirmed live 2026-12-22)."""
+    declared = _declared_variables(auto.steps).get(name)
+    if declared is None:
+        return f"variable '{name}' isn't declared by an initialize_variable step"
+    if declared["data_type"] != "entity" or declared["is_array"]:
+        kind = f"{declared['data_type']}{' array' if declared['is_array'] else ''}"
+        return f"variable '{name}' must hold one record; it is declared as {kind}"
+    return None
 
 
 def _date_field_finding(
