@@ -14,7 +14,7 @@ from pydantic import (
     model_validator,
 )
 
-from kizen_builder.models.spec._base import ApiName
+from kizen_builder.models.spec._base import ObjectApiName
 from kizen_builder.models.spec.automations_shared import (
     AutomationVariableConfig,
     FilterConfig,
@@ -220,7 +220,7 @@ class ActionCreateRelatedEntityConfig(BaseModel):
             "client_client: a Contact is created in a code step."
         ),
     )
-    target_object: ApiName | None = Field(
+    target_object: ObjectApiName | None = Field(
         default=None,
         description=(
             "Alias for `target_custom_object`, which wins when both are given."

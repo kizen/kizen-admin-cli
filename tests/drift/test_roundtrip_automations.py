@@ -1286,6 +1286,7 @@ def drift_control_flow(
             "step_type": "condition",
             "order": 8,
             "parent_key": "goal",
+            "parent_branch": "yes",
             "step_condition": {
                 "type": "custom_filter",
                 "filter_config": {"all": [{"field": "name", "op": "not_blank"}]},

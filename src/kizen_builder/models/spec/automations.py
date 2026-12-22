@@ -6,7 +6,7 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
 
-from kizen_builder.models.spec._base import ApiName
+from kizen_builder.models.spec._base import ApiName, ObjectApiName
 from kizen_builder.models.spec.automations_actions_code import (
     ActionAudioTranscriptionConfig,
     ActionCodeStepConfig,
@@ -293,7 +293,7 @@ class AutomationDef(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     api_name: ApiName
     type: Literal["record_based", "global"] = "record_based"
-    target_object: ApiName | None = Field(
+    target_object: ObjectApiName | None = Field(
         default=None,
         description=(
             "api_name of the custom object this automation runs against. "

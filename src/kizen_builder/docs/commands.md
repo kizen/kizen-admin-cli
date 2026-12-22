@@ -359,7 +359,7 @@ kizen business-variables delete <api_name>
 
 # patch one automation step (GET → translate → mutate node → validate → atomic PUT)
 kizen automations steps edit <api> <key> [--spec-file path | < stdin]
-kizen automations steps add <api> --parent <key> [--branch yes|no] [--leaf] [--spec-file | < stdin]
+kizen automations steps add <api> --parent <key> [--branch yes|no] [--adopt-branch yes|no] [--leaf] [--spec-file | < stdin]
 kizen automations steps remove <api> <key> [--cascade]
 
 # notify_member_via_email step content (a separate resource, not inline — see below)
@@ -401,13 +401,16 @@ they run through the same plan → preview → confirm → apply loop as everyth
 else (so a bulk load is previewed and logged). Values authored as
 `--field api_name=value` or CSV cells are resolved against the live object
 schema: dropdown/status/radio option **labels** become option UUIDs,
-relationship values become `{"id": <record_uuid>}`, and checkbox/number
+relationship values (a UUID, the related record's name, or its email for
+contacts) become `{"id": <record_uuid>}`, and checkbox/number
 strings are coerced by field type. A value that starts with `[` or `{` is
 parsed as JSON (for multi-select lists or explicit refs). For full wire
 control, a JSON spec record may carry a raw `"fields": [{name/id, value}, …]`
-list, which is passed through untouched. Bulk input is CSV (header row =
+list, which is passed through untouched alongside any plain keys (the raw
+entry wins when both set the same field). Bulk input is CSV (header row =
 field api_names; an `id` column targets updates; blank cells are skipped) or a
-JSON list of objects. Useful for standing up test/reference data. Contacts use
+JSON list of objects (`""` is skipped too). `--field api_name=` or JSON `null`
+clears a field. Useful for standing up test/reference data. Contacts use
 `client_client` as the object identifier here too.
 
 **Idempotent loads (`records upsert`).** Re-running a `records create` load

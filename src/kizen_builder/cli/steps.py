@@ -300,6 +300,12 @@ def steps_add(
         help="Append as a leaf instead of inserting into the chain "
         "(parent's existing children stay put).",
     ),
+    adopt_branch: str = typer.Option(
+        "",
+        "--adopt-branch",
+        help="'yes' or 'no' — the branch the parent's existing children "
+        "continue on when the new step is a condition or goal.",
+    ),
     spec_file: str = typer.Option(
         "", "--spec-file", help="JSON step spec file. Default: read from stdin."
     ),
@@ -312,7 +318,9 @@ def steps_add(
     by default the parent's existing children move under the new step, except
     a next_or_finish or merge_branches, which stays on its loop or group. A
     loop comes with its next_or_finish and a new `<array>_item` variable, and
-    the parent's children follow the next_or_finish."""
+    the parent's children follow the next_or_finish. A new condition or goal
+    that adopts children needs --adopt-branch yes|no for the branch they
+    continue on."""
     if bool(parent) == root:
         err_console.print("[red]error:[/red] pass exactly one of --parent or --root")
         raise typer.Exit(code=2)
@@ -330,7 +338,7 @@ def steps_add(
                 spec, payload, target_object
             )
             report = step_tools.insert_loop(
-                payload, loop, closer, item, parent_key, branch, adopt
+                payload, loop, closer, item, parent_key, branch, adopt, adopt_branch
             )
         else:
             wire = auto_tools.build_wire_step(spec, payload, target_object, warnings)
@@ -339,7 +347,9 @@ def steps_add(
             defaults = step_planned_defaults(
                 wire["key"], step_type, spec.get(cfg) or {}, wire.get(cfg) or {}
             )
-            report = step_tools.insert_step(payload, wire, parent_key, branch, adopt)
+            report = step_tools.insert_step(
+                payload, wire, parent_key, branch, adopt, adopt_branch
+            )
         return _with_defaults(report, defaults)
 
     _run_step_patch(
