@@ -151,7 +151,7 @@ def business_apps_steps(
                 "inputs",
                 ("name", "label", "data_type", "required", "is_list", "options"),
             ),
-            ("outputs", ("name", "label", "data_type", "required")),
+            ("outputs", ("name", "label", "data_type", "required", "is_list")),
         ):
             t = Table(title=side)
             for c in cols:
@@ -164,6 +164,10 @@ def business_apps_steps(
                     )
                 )
             console.print(t)
+        if detail.get("secrets"):
+            console.print(
+                Text(f"secrets: {', '.join(str(s) for s in detail['secrets'])}")
+            )
         console.print("action_plugin_code_step:", style="bold")
         console.print(
             out.dumps_json(result["spec_block"]),

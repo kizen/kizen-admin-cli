@@ -118,7 +118,8 @@ def step_row(step: dict[str, Any]) -> dict[str, Any]:
         "action_step_api_name": step.get("action_step_api_name"),
         "name": step.get("name"),
         "inputs": [_param(p, "is_list", "options") for p in step.get("inputs") or []],
-        "outputs": [_param(p) for p in step.get("outputs") or []],
+        "outputs": [_param(p, "is_list") for p in step.get("outputs") or []],
+        "secrets": step.get("secrets") or [],
     }
 
 
@@ -133,6 +134,7 @@ def spec_block(api_name: str, step: dict[str, Any]) -> dict[str, Any]:
                 "name": p["name"],
                 "input_type": "static_value",
                 "static_value": "<value>",
+                **({"is_list": True} if p.get("is_list") else {}),
             }
             for p in step.get("inputs") or []
             if p.get("required")
@@ -142,6 +144,7 @@ def spec_block(api_name: str, step: dict[str, Any]) -> dict[str, Any]:
                 "name": p["name"],
                 "output_type": "variable",
                 "variable_name": "<variable name>",
+                **({"is_list": True} if p.get("is_list") else {}),
             }
             for p in step.get("outputs") or []
             if p.get("required")

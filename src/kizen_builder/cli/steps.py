@@ -230,12 +230,13 @@ def steps_edit(
     """Patch one step: top-level keys in the JSON replace the step's.
 
     A config block (`action_*` / `step_*`) replaces wholesale — start
-    from `steps get` output and modify. The exceptions are a
-    `stop_execution` block, where a key it leaves out keeps the live value and
-    a stop with no action gets `stop_and_complete`, and an AI step's
-    `output_format` and `fallback_model_name`, which stay unless you set them
-    to null. Blocks accept the same authoring shapes as create specs
-    (field_refs resolve against the live env).
+    from `steps get` output and modify. The exceptions: a `stop_execution`
+    block keeps the live value of a key it leaves out, and a stop with no
+    action gets `stop_and_complete`; an AI step keeps its `output_format` and
+    `fallback_model_name` unless you set them to null; a code or plugin step
+    keeps its live `secrets` when the block leaves them out. Blocks accept the
+    same authoring shapes as create specs (field_refs resolve against the live
+    env).
     `key` and `type` are immutable; re-parenting via `parent_key` /
     `parent_yes_no` is allowed and graph-validated.
     """
@@ -257,8 +258,10 @@ def steps_edit(
             dict(patch), key, step["type"], payload, target_object, warnings
         )
         cfg = _block_field_for(step["type"])
+        # An edit keeps live secrets; the other defaults it chooses again.
+        live = step.get(cfg) if step["type"] == "plugin_code_step" else None
         defaults = step_planned_defaults(
-            key, step["type"], patch.get(cfg) or {}, normalized.get(cfg) or {}
+            key, step["type"], patch.get(cfg) or {}, normalized.get(cfg) or {}, live
         )
         report = step_tools.edit_step(payload, key, normalized)
         return _with_defaults(report, defaults)

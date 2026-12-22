@@ -1509,6 +1509,12 @@ _PLUGIN_CODE_STEP = Guide(
             "A non-null `preview_user_id` on a plugin that isn't a business "
             'app is a 400, "Previews are only available for business apps" '
             "(confirmed live 2026-11-11).",
+            "Leave `secrets` out: a new step gets every secret its app declares, "
+            "and `--dry-run` lists them. On update, a step whose id matches "
+            "keeps its live ones; pointed at another step or app, it gets that "
+            "one's instead. A list is sent as given and `[]` clears them "
+            "(confirmed live 2026-12-22). A step from a preview gets none: "
+            "list its secrets (`kizen docs show business-apps`).",
         ),
     ),
     concepts=("field", "variable"),

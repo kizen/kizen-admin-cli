@@ -273,14 +273,22 @@ half of each is on its card, `kizen automations step-types show <type>`.
   {name}, field: {id}}`; the read expands both. A `plugin_code_step` input
   of this type is a 400, `"entity_variable_field" is not a valid choice.`
   Confirmed live 2026-12-22.
-- **`plugin_code_step`.** `secrets` go out as `[{name}]` (`_secret_names`). A
-  `business_plugin_config` input is `{name, input_type, data_type?,
-  is_list?}` on the wire, with no source key. A UI-built step reads back in
-  that shape (seen 2026-10-14), bound to a parameter the manifest declares
-  `static_value`. Kizen's 2026-10-13 release notes say the step receives the
-  install config as a JSON string and that the manifest declares the
-  parameter with `input_source: business_plugin_config`. Neither is
-  **confirmed live**, and neither is writing one from the CLI.
+- **`secrets` on `code_step` and `plugin_code_step`** go out as `[{name}]`
+  (`_secret_names`). A PUT without them clears them. A secret deleted from
+  the business still reads on the step as `{name, deleted: true}`, and naming
+  it is a 400, "Object does not exist.", so every write drops it
+  (`dropped_secret_warnings`). Recreated under the same name, it still reads
+  `deleted: true`, but a write naming it grants the new one, so it's kept
+  (`mark_recreated_secrets`). A plugin step names a declared secret
+  `<install api_name>__<name>`, seen on a marketplace install only; a bare
+  name is the same 400 (`declared_secrets`). Confirmed live 2026-12-22.
+- **`plugin_code_step`.** A `business_plugin_config` input is `{name,
+  input_type, data_type?, is_list?}` on the wire, with no source key. A
+  UI-built step reads back in that shape (seen 2026-10-14), bound to a
+  parameter the manifest declares `static_value`. Kizen's 2026-10-13 release
+  notes say the step receives the install config as a JSON string and that the
+  manifest declares the parameter with `input_source: business_plugin_config`.
+  Neither is **confirmed live**, and neither is writing one from the CLI.
 - **Extraction input.** Both keys, even agreeing, or neither, is a 400: `Only
   one of input_field or input_value_source should be set`. Every read mirrors
   `input_field` into a `context_entity_field` source as well, and nulls
@@ -678,7 +686,7 @@ rule.
 | An `exit_loop` sits in a loop body and targets a loop around it; `loop_to_exit` goes out as the loop's key, a matched step's read-back id is turned back into the key, and an update whose target loop has no spec step by `id` is refused; steps hung under one warn | `exit_loop_problems`, `resolve_exit_loop_targets`, `exit_loop_dead_end_warnings` | 2026-11-11 |
 | `diff` ignores `is_array_item_variable` and `source_array_variable`, which the server adds to an item variable, and reads a null key in a variable definition as absent | `_DERIVED_VARIABLE_KEYS` | 2026-10-27 |
 | `show`, `diff` and `roundtrip` warn, not refuse, about an inactive `start_automation` target, because Kizen also refuses a PUT of an automation whose target was deactivated later. `activate` warns too: its PATCH is accepted, so the automation goes live with the target still off | `inactive_start_targets`, `_inactive_start_targets_in_raw` | 2026-10-30, 2026-12-08 |
-| What an update keeps: `active`, `folder`, `skip_non_working_days` (a PUT without it turns a live `true` off), `repeated_return_behavior`, `trigger_throttle_seconds`, `concurrency_limit` and `concurrent_execution_behavior` (non-null live values, through `_merge_server_state`, which also feeds `diff`'s live side; a spec's `no_limit` drops the carried behaviour), webhook auth; on a step whose `id` matches, `description`, `user_description`, `should_skip_execution`, `continue_with_branch` (with a kept skip), `action_on_failure`, `error_notification_severity_level`; on a trigger, `description`, `user_description`, `should_skip_execution`; per type, `schedule_activity` `target_variable`/`variable_field_resolution`, LLM `merge_field_validation`/`is_advanced`/`output_format` (a condition's `llm_decision.merge_field_validation`), the fallback model of an AI step or `llm_decision` (`_settle_live_fallback`), `call_llm`'s MCP pair, `max_sequential_turns`, `tool_failure_policy`, a stop's `action`/`notify`, `update_variable`'s `value_resolution`, an `exit_loop`'s target, `create_related_entity`'s resolutions (context field, variable, owner, stage) and its existing/archived-record actions, a `return_values` step's `after_return`, and a `field_updated` trigger's match modes, a goal's `activity_logged` `scheduled_activity_variable` (goal triggers pair by `id`, else by a kind unique in the goal) | `_KEPT_STEP_KEYS`, `_KEPT_TRIGGER_KEYS`, `_KEPT_BLOCK_KEYS`, `_carry_omitted_step_keys`, `_kept_trigger_settings`, `_carry_webhook_auth`, `_merge_server_state`, `_update_payload` | 2026-10-30, 2026-12-08, 2026-12-22 |
+| What an update keeps: `active`, `folder`, `skip_non_working_days` (a PUT without it turns a live `true` off), `repeated_return_behavior`, `trigger_throttle_seconds`, `concurrency_limit` and `concurrent_execution_behavior` (non-null live values, through `_merge_server_state`, which also feeds `diff`'s live side; a spec's `no_limit` drops the carried behaviour), webhook auth; on a step whose `id` matches, `description`, `user_description`, `should_skip_execution`, `continue_with_branch` (with a kept skip), `action_on_failure`, `error_notification_severity_level`; on a trigger, `description`, `user_description`, `should_skip_execution`; per type, `schedule_activity` `target_variable`/`variable_field_resolution`, LLM `merge_field_validation`/`is_advanced`/`output_format` (a condition's `llm_decision.merge_field_validation`), the fallback model of an AI step or `llm_decision` (`_settle_live_fallback`), `call_llm`'s MCP pair, `max_sequential_turns`, `tool_failure_policy`, a stop's `action`/`notify`, `update_variable`'s `value_resolution`, an `exit_loop`'s target, `create_related_entity`'s resolutions (context field, variable, owner, stage) and its existing/archived-record actions, a `return_values` step's `after_return`, a code step's `secrets`, a plugin step's `preview_user_id`, and its `secrets` while it runs the same step of the same app and doesn't move from a preview to the published version, and a `field_updated` trigger's match modes, a goal's `activity_logged` `scheduled_activity_variable` (goal triggers pair by `id`, else by a kind unique in the goal) | `_KEPT_STEP_KEYS`, `_KEPT_TRIGGER_KEYS`, `_KEPT_BLOCK_KEYS`, `_carry_omitted_step_keys`, `_kept_trigger_settings`, `_carry_webhook_auth`, `_merge_server_state`, `_update_payload` | 2026-10-30, 2026-12-08, 2026-12-22 |
 | A step or trigger without `id` gets a fresh one, orphaning its run history | `_carry_omitted_step_keys` (kept only by `id`) | 2026-08-10 |
 
 ## Facts the author guide no longer states
