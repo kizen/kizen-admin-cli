@@ -14,6 +14,14 @@ called out explicitly under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Changed
+
+- **A JSON record spec's `""` values are now skipped**, like blank CSV cells,
+  instead of being sent. Use `null` to clear a field.
+- **A record row with a raw `fields` list and an unknown key is now refused**,
+  for example a misplaced `lookup_value` on `records create`. Before, the key
+  was ignored.
+
 ### Fixed
 
 - **Relationship values given by name now resolve to the related record** (by
@@ -24,14 +32,10 @@ called out explicitly under **Changed** or **Removed**.
 - **A JSON record row can mix plain keys with a raw `fields` list.**
   `records create|update|upsert` dropped the plain keys without a warning; now
   both are sent, and the raw entry wins when both set the same field.
-
-### Changed
-
-- **A JSON record spec's `""` values are now skipped**, like blank CSV cells,
-  instead of being sent. Use `null` to clear a field.
-- **A record row with a raw `fields` list and an unknown key is now refused**,
-  for example a misplaced `lookup_value` on `records create`. Before, the key
-  was ignored.
+- **`smart-connectors configure-flow` can drop a variable whose column the
+  published SQL removed.** It used to fail with `Invalid column name` on every
+  run. New variables no longer collide with a dropped variable's
+  `display_order`.
 
 ## [0.9.1] — 2026-12-14
 
