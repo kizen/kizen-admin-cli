@@ -127,7 +127,8 @@ automation steps).
   of Admin's `sharing_settings` entries added, since Sales has none;
   `role_unused.json` is a role nothing names. `group_used.json` is
   `GET /api/references/permission-groups/{id}` for the Admin group (two
-  service accounts, renamed, and the Admin role). `automation_used.json` is
+  service accounts, renamed, and the Admin role, whose `name` key became
+  `display_name` in Kizen's 2026-12-21 release). `automation_used.json` is
   `GET /api/references/automations/{id}` for an automation another one starts
   from two `start_automation` steps, with one null-name
   `conditional_content` message taken from another automation's body;

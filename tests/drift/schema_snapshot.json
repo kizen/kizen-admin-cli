@@ -1,7 +1,7 @@
 {
   "_meta": {
     "base_url": "https://app.go.kizen.com",
-    "captured": "2026-12-08",
+    "captured": "2026-12-22",
     "contracts_tracked": 81,
     "how_to_refresh": "KIZEN_DRIFT_PROFILE=<profile> KIZEN_DRIFT_UPDATE_SNAPSHOT=1 uv run pytest -m drift",
     "info": {
@@ -1067,7 +1067,7 @@
       "present": true,
       "properties": {
         "business_plugin_app_id": "string<uuid>?",
-        "data_type": "MediaContentDataTypeEnum{image,text,doc,audio,video,message}",
+        "data_type": "AudioTranscriptionDataTypeEnum{audio}",
         "destinations": "array[ActionDestinationRequest]",
         "fallback_business_plugin_app_id": "string<uuid>?",
         "fallback_model_name": "string?",
@@ -1077,7 +1077,7 @@
         "is_advanced": "boolean",
         "merge_field_validation": "MergeFieldValidationEnum{error_if_required,default_to_unknown,blank}",
         "model_name": "string",
-        "output_format": "any?",
+        "output_format": "any",
         "prompt": "string?"
       },
       "required": [
@@ -1117,7 +1117,7 @@
         "mcp_server_id": "string<uuid>?",
         "merge_field_validation": "MergeFieldValidationEnum{error_if_required,default_to_unknown,blank}",
         "model_name": "string",
-        "output_format": "any?",
+        "output_format": "any",
         "prompt": "string",
         "run_tools_as_id": "string<uuid>?",
         "tool_failure_policy": "ToolFailurePolicyEnum{never_fail}"
@@ -1206,7 +1206,7 @@
       "present": true,
       "properties": {
         "business_plugin_app_id": "string<uuid>?",
-        "data_type": "MediaContentDataTypeEnum{image,text,doc,audio,video,message}",
+        "data_type": "FileContentExtractionDataTypeEnum{image,audio}",
         "destinations": "array[ActionDestinationRequest]",
         "fallback_business_plugin_app_id": "string<uuid>?",
         "fallback_model_name": "string?",
@@ -1216,7 +1216,7 @@
         "is_advanced": "boolean",
         "merge_field_validation": "MergeFieldValidationEnum{error_if_required,default_to_unknown,blank}",
         "model_name": "string",
-        "output_format": "any?",
+        "output_format": "any",
         "prompt": "string"
       },
       "required": [
@@ -1234,7 +1234,7 @@
         "conflict_resolution": "DestinationVariableResolutionEnum{overwrite,add_only,remove_only,update_if_blank,overwrite_except_null}",
         "custom_object": "_CustomObjectRequest",
         "destination": "WriteValueSourceRequest",
-        "filter_config": "any?",
+        "filter_config": "any",
         "filter_groups": "array[_FilterGroupRequest]?",
         "filter_type": "FilterTypeD9dEnum{in_group,not_in_group,custom_filter,all_records}",
         "sort_direction": "SortDirectionEnum{asc,desc}",
@@ -1407,7 +1407,7 @@
         "custom_object": "_CustomObjectRequest",
         "destination_variable": "_VariableRequest",
         "destination_variable_resolution": "DestinationVariableResolutionEnum{overwrite,add_only,remove_only,update_if_blank,overwrite_except_null}",
-        "filter_config": "any?",
+        "filter_config": "any",
         "filter_groups": "array[_FilterGroupRequest]?",
         "filter_type": "FilterTypeD9dEnum{in_group,not_in_group,custom_filter,all_records}"
       },
@@ -1568,6 +1568,7 @@
         "should_skip_execution": "boolean",
         "skip_non_working_days": "boolean?",
         "trigger_activity_logged": "WriteTriggerActivityLoggedRequest?",
+        "trigger_activity_scheduled": "TriggerActivityScheduledRequest?",
         "trigger_contact_tag_added_removed": "WriteTriggerContactTagAddedRemovedRequest?",
         "trigger_email_delivered": "WriteTriggerEmailDeliveredRequest?",
         "trigger_email_interaction": "WriteTriggerEmailInteractionRequest?",
@@ -1627,9 +1628,9 @@
         "field_id": "string<uuid>",
         "fire_on_create": "boolean",
         "from_match_mode": "FromMatchModeEnum{any_including_blank,any_excluding_blank,blank,specific_value,values_added,values_removed,date_between,contains_any_of,contains_none_of}",
-        "from_value": "any?",
+        "from_value": "any",
         "to_match_mode": "ToMatchModeEnum{any_including_blank,any_excluding_blank,blank,specific_value,values_added,values_removed,date_between,contains_any_of,contains_none_of}",
-        "to_value": "any?"
+        "to_value": "any"
       },
       "required": [
         "field_id"
@@ -1744,12 +1745,13 @@
       "label": "trigger config: webhook",
       "present": true,
       "properties": {
-        "auth_type": "AuthTypeEnum{kizen_api,http_header,basic_auth,none}",
+        "auth_type": "AuthTypeEnum{kizen_api,http_header,basic_auth,hmac_signature,none}",
         "content_type": "ContentTypeEnum{application/javascript,application/xml,application/xhtml+xml,application/json,application/x-www-form-urlencoded,text/plain,text/html,text/xml,text/csv}?",
         "extract_raw_body_content": "boolean",
         "extract_url_query_string": "boolean",
         "extractors": "array[JSONValueExtractorRequest] (writeOnly)",
         "headers": "array[WebhookAuthHeaderRequest] (writeOnly)",
+        "hmac": "object? (writeOnly)",
         "http_method": "HttpMethodEnum{GET,POST}",
         "name": "string",
         "sample_post_body": "string?",

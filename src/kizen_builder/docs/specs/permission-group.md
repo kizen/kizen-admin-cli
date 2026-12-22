@@ -183,14 +183,13 @@ settings that name the role, plus `team`, which is `{count, can_view}` — how
 many team members hold it. `sharing_settings` items carry `asset_type` and
 `asset_id` and no `id`. `kizen permissions group-where-used` reads
 `GET /api/references/permission-groups/{group_pk}`: `filter_groups`,
-`service_accounts`, `roles` (whose items use `name`, not `display_name`) and
-the `team` count. Both take UUIDs only (an unknown one gets a JSON 404); the
-CLI resolves names first. `roles delete` and `permissions group-delete` show
-the same as `used_by` in their preview and still delete. Kizen deletes a group
-that roles still hold without an error: each role is left without it
-(`permission_groups: []` when it was the only one), so its members lose that
-group's access. The `used_by` line is the only warning. Confirmed live
-2026-11-11.
+`service_accounts`, `roles` and the `team` count. Both take UUIDs only (an
+unknown one gets a JSON 404); the CLI resolves names first. `roles delete` and
+`permissions group-delete` show the same as `used_by` in their preview and
+still delete. Kizen deletes a group that roles still hold without an error:
+each role is left without it (`permission_groups: []` when it was the only
+one), so its members lose that group's access. The `used_by` line is the only
+warning. Confirmed live 2026-11-11.
 
 `group-update` applies shaping ops directly — `object`/`field` ops call
 `object-update`, `section` ops call the section PATCH — it never assembles a
