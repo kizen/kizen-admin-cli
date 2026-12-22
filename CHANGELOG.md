@@ -26,6 +26,13 @@ called out explicitly under **Changed** or **Removed**.
   takes `input_type: entity_variable_field` with `variable_name` and
   `field_ref`, the editor's Field on Record Variable. `kizen automations
   step-types show code_step` has an example.
+- **AI steps can return JSON that follows a schema.** `call_llm`,
+  `file_content_extraction` and `audio_transcription` take `output_format`, a
+  JSON Schema object: the workflow editor's JSON (JSON Schema) destination.
+  `steps get`, `automations get --json` and `diff` show the live schema.
+  `update` and `steps edit` keep it when the spec leaves it out, and `null`
+  removes it. `kizen automations step-types show call_llm --variant
+  json_schema` prints a step to start from.
 
 ### Fixed
 

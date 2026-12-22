@@ -693,7 +693,8 @@ def normalize_step_patch(
     (`_render_text_html`, `_resolve_llm_plugin_app`, `_built_block_problem`).
     A `stop_execution` block keeps the live step's `action` and `notify`
     where it leaves them out, and gets `stop_and_complete` when neither has
-    an action. An initialize_variable keeps the live `is_return_variable`
+    an action. An AI step keeps the live `output_format` when the patch leaves
+    it out. An initialize_variable keeps the live `is_return_variable`
     when the patch leaves it out.
     """
     from pydantic import ValidationError
@@ -702,11 +703,13 @@ def normalize_step_patch(
     from kizen_builder.filtering import VariableReferenceError
     from kizen_builder.models.spec import AutomationVariableConfig
     from kizen_builder.tools.planners.automations import (
+        _LLM_STEP_TYPES,
         _STEP_BUILDERS,
         _STOP_EXECUTION_DEFAULT_ACTION,
         LiveContext,
         _block_field_for,
         _built_block_problem,
+        _output_format_problem,
         _reject_unhonoured_keys,
         _render_text_html,
         _resolve_goal_trigger_stages,
@@ -765,6 +768,14 @@ def normalize_step_patch(
             }
             built = {**kept, **built}
             built.setdefault("action", _STOP_EXECUTION_DEFAULT_ACTION)
+        if step_type in _LLM_STEP_TYPES and "output_format" not in built:
+            # Kizen keeps the schema a PUT leaves out, so show it as kept.
+            for step in payload["steps"]:
+                schema = (step.get(cfg_key) or {}).get("output_format")
+                if step["key"] == key and schema is not None:
+                    built["output_format"] = schema
+                    if problem := _output_format_problem(key, built, kept=True):
+                        raise PlanError(problem)
         if keep_return_variable:
             built["variable"] = {**built["variable"], "is_return_variable": True}
         patch[cfg_key] = built

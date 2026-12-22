@@ -92,9 +92,10 @@ Consequences worth knowing:
   keys it leaves (`keys now:`); use those, or re-run `show`, before the next
   step operation.
 - **`edit` is a merge patch, but config blocks replace wholesale.** Send a
-  complete config block, not a partial one. Two exceptions: a
+  complete config block, not a partial one. Three exceptions: a
   `stop_execution` block keeps the live `action` and `notify` it leaves
-  out, and gets `stop_and_complete` when the step has no action; an
+  out, and gets `stop_and_complete` when the step has no action; an AI step
+  keeps its live `output_format`, which `null` removes; an
   `initialize_variable` keeps its variable's live `is_return_variable`
   when the patch leaves it out.
 - **`add` inserts into the chain by default** — the parent's children move under

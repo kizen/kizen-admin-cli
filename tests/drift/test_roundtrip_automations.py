@@ -103,6 +103,12 @@ MESSAGING_STEPS = frozenset(
 )
 
 AI_STEPS = frozenset({"call_llm", "file_content_extraction", "audio_transcription"})
+AI_OUTPUT_FORMAT = {
+    "type": "object",
+    "properties": {"summary": {"type": "string"}},
+    "required": ["summary"],
+    "additionalProperties": False,
+}
 
 ACTIVITY_STEPS = frozenset({"schedule_activity"})
 
@@ -2477,6 +2483,7 @@ def drift_ai_steps(
                 drift_llm_models["call"],
                 prompt="Summarize {{ custom_objects.name }} in one sentence.",
                 destinations=[{"field": summary_id}],
+                output_format=AI_OUTPUT_FORMAT,
             ),
         },
         {
@@ -2526,6 +2533,15 @@ def test_ai_steps_carry_the_catalogs_plugin_app(drift_ai_steps, drift_llm_models
         (step,) = live[step_type]
         stored = step[f"action_{step_type}"]["business_plugin_app"]
         assert stored["id"] == model["business_plugin_app_id"], step_type
+
+
+def test_ai_step_output_format_reads_back_as_sent(drift_ai_steps):
+    """Kizen may reorder the schema's keys; a step without one reads null."""
+    live = _live_steps_by_type(drift_ai_steps)
+    (llm,) = live["call_llm"]
+    assert llm["action_call_llm"]["output_format"] == AI_OUTPUT_FORMAT
+    (extract,) = live["file_content_extraction"]
+    assert extract["action_file_content_extraction"]["output_format"] is None
 
 
 def test_call_llm_block_is_action_call_llm(drift_ai_steps):

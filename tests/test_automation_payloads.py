@@ -30,7 +30,12 @@ from kizen_builder.tools.planners.automations import (
     plan_update_automation,
 )
 from kizen_builder.tools.plans import PlanError
-from kizen_builder.translate import _NoLookupContext, synthesize_step_keys
+from kizen_builder.translate import (
+    _NoLookupContext,
+    live_to_payload,
+    semantic_diff,
+    synthesize_step_keys,
+)
 from tests import builder_keys
 from tests.conftest import FIXTURES, fake_get_automation, load_fixture
 
@@ -1324,6 +1329,188 @@ def test_steps_edit_call_llm_names_the_server_by_api_name(
         10,
         "never_fail",
     )
+
+
+_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "id": {"type": "string"},
+        "deleted": {"anyOf": [{"type": "boolean"}, {"type": "null"}], "default": None},
+    },
+    "required": ["id"],
+    "additionalProperties": False,
+}
+_ONE_DESTINATION = [{"field": "66666666-6666-4666-8666-666666666666"}]
+_TWO_DESTINATIONS = [
+    *_ONE_DESTINATION,
+    {"field": "77777777-7777-4777-8777-777777777777"},
+]
+_AI_STEP_TYPES = ["call_llm", "file_content_extraction", "audio_transcription"]
+
+
+def _schema_spec(step_type: str, **block) -> dict:
+    spec = _llm_spec({})
+    (step,) = spec["steps"]
+    del step["action_call_llm"]
+    step["step_type"] = step_type
+    step[f"action_{step_type}"] = {
+        "model_name": "kizen/pro",
+        "prompt": "Hi",
+        "destinations": _ONE_DESTINATION,
+        **({} if step_type == "call_llm" else {"input_field_id": _KIZEN_AI}),
+        **block,
+    }
+    return spec
+
+
+@pytest.mark.parametrize("step_type", _AI_STEP_TYPES)
+def test_ai_step_output_format_is_sent_as_given(patch_live_lookups, step_type):
+    def block(**kw):
+        payload = _build(_schema_spec(step_type, **kw))
+        return payload["steps"][0][f"action_{step_type}"]
+
+    assert block(output_format=_SCHEMA)["output_format"] == _SCHEMA
+    assert block(output_format=None)["output_format"] is None
+    assert "output_format" not in block()
+
+
+@pytest.mark.parametrize("step_type", _AI_STEP_TYPES)
+@pytest.mark.parametrize(
+    "block, message",
+    [
+        ({"output_format": {}}, "output_format is empty"),
+        ({"output_format": _SCHEMA, "destinations": []}, "this one has 0"),
+        (
+            {
+                "output_format": _SCHEMA,
+                "destinations": _TWO_DESTINATIONS,
+                "is_advanced": True,
+            },
+            "this one has 2",
+        ),
+        (
+            {"output_format": _SCHEMA, "destinations": _TWO_DESTINATIONS},
+            "this one has 2",
+        ),
+    ],
+    ids=["empty", "no-destination", "two-destinations", "two-not-advanced"],
+)
+def test_ai_step_output_format_refusals(patch_live_lookups, step_type, block, message):
+    with pytest.raises(PlanError, match=f"step 'llm0': .*{message}"):
+        _build(_schema_spec(step_type, **block))
+
+
+def test_ai_step_output_format_as_a_string_is_refused(patch_live_lookups):
+    from kizen_builder.tools.automations import normalize_step_patch
+
+    spec = _schema_spec("call_llm", output_format=json.dumps(_SCHEMA))
+    with pytest.raises(PlanError, match="step 'llm0' action_call_llm.output_format"):
+        plan_create_automation(spec)
+    patch = {"action_call_llm": spec["steps"][0]["action_call_llm"]}
+    with pytest.raises(PlanError, match="step 's': output_format must be a JSON"):
+        normalize_step_patch(patch, "s", "call_llm", _LIVE_PAYLOAD, "patients")
+
+
+def _set_live_schema(raw: dict) -> dict:
+    raw["steps"][0]["action_call_llm"]["output_format"] = _SCHEMA
+    return raw
+
+
+def test_live_output_format_is_translated_and_an_unset_one_left_out(
+    live_mcp_automation,
+):
+    steps = live_to_payload(_set_live_schema(live_mcp_automation))["steps"]
+    assert steps[0]["action_call_llm"]["output_format"] == _SCHEMA
+    assert "output_format" not in steps[1]["action_call_llm"]
+
+
+@pytest.mark.parametrize("name", ["id", "created", "stats", "has_error", "step_error"])
+def test_semantic_diff_compares_an_output_format_whole(live_mcp_automation, name):
+    """The walk drops these keys everywhere else as volatile."""
+    before = _set_live_schema(live_mcp_automation)
+    schema = {**_SCHEMA, "properties": {name: {"type": "string"}, "x": {"enum": [1]}}}
+    before["steps"][0]["action_call_llm"]["output_format"] = schema
+    after = copy.deepcopy(before)
+    block = after["steps"][0]["action_call_llm"]
+    block["output_format"] = dict(reversed(schema.items()))
+    assert semantic_diff(before, after) == []
+    block["output_format"]["properties"] = {"x": {"enum": [1]}}
+    ((path, _, gone),) = semantic_diff(before, after)
+    assert path.endswith(f"output_format.properties.{name}")
+    assert gone == "<absent>"
+
+
+def test_update_omitting_output_format_keeps_live(live_mcp_automation):
+    # The tool keys are set, so only the schema can name the step.
+    set_keys = {
+        "mcp_server": None,
+        "max_sequential_turns": 10,
+        "tool_failure_policy": "never_fail",
+        "is_advanced": False,
+        "destinations": _ONE_DESTINATION,
+    }
+    spec = _update_spec(_set_live_schema(live_mcp_automation), set_keys, {})
+    payload, keeps_live = _planned(spec)
+    assert payload["steps"][0]["action_call_llm"]["output_format"] == _SCHEMA
+    assert "output_format" not in payload["steps"][1]["action_call_llm"]
+    assert "llm0" in keeps_live
+    spec["steps"][0]["action_call_llm"]["output_format"] = None
+    payload, keeps_live = _planned(spec)
+    assert payload["steps"][0]["action_call_llm"]["output_format"] is None
+    assert "llm0" not in keeps_live
+
+
+def test_update_checks_a_kept_output_format_against_the_specs_destinations(
+    live_mcp_automation,
+):
+    two = {"destinations": _TWO_DESTINATIONS, "is_advanced": True}
+    spec = _update_spec(_set_live_schema(live_mcp_automation), two, {})
+    with pytest.raises(PlanError, match="step 'llm0': the live step has an output"):
+        plan_update_automation(spec)
+    with pytest.raises(PlanError, match="step 'llm0': the live step has an output"):
+        diff_automation(spec)
+
+
+def test_diff_output_format(live_mcp_automation):
+    def lines(*blocks: dict) -> list[tuple]:
+        blocks = tuple({"destinations": _ONE_DESTINATION, **b} for b in blocks)
+        diff = diff_automation(_update_spec(live_mcp_automation, *blocks))["diff"]
+        return [(d["before"], d["after"]) for d in diff if "output_format" in d["path"]]
+
+    _set_live_schema(live_mcp_automation)
+    reordered = dict(reversed(_SCHEMA.items()))
+    assert lines({"output_format": reordered}, {"output_format": None}) == []
+    assert lines({}, {"output_format": _SCHEMA}) == [(None, _SCHEMA)]
+    assert lines({"output_format": None}, {}) == [(_SCHEMA, None)]
+
+
+def test_steps_edit_keeps_a_left_out_output_format(patch_live_lookups):
+    from kizen_builder.tools.automations import normalize_step_patch
+
+    live = {"destinations": _ONE_DESTINATION, "output_format": _SCHEMA}
+    payload = {
+        **_LIVE_PAYLOAD,
+        "steps": [{"key": "s", "type": "call_llm", "action_call_llm": live}],
+    }
+
+    def edited(**block) -> dict:
+        patch = {
+            "action_call_llm": {
+                "model_name": "kizen/pro",
+                "prompt": "Hi",
+                "destinations": _ONE_DESTINATION,
+                **block,
+            }
+        }
+        out = normalize_step_patch(patch, "s", "call_llm", payload, "patients")
+        return out["action_call_llm"]
+
+    assert edited()["output_format"] == _SCHEMA
+    assert edited(output_format=None)["output_format"] is None
+    with pytest.raises(PlanError, match="step 's': the live step has an output"):
+        edited(destinations=[])
+    with pytest.raises(PlanError, match="step 's': a step with an output_format"):
+        edited(destinations=[], output_format=_SCHEMA)
 
 
 _KIZEN_AI = "145fa07b-ffe0-49cb-89af-8f126a0a2f13"

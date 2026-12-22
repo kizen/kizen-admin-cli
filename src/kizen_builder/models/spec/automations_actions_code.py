@@ -93,8 +93,13 @@ class ActionPluginCodeStepConfig(BaseModel):
 def _check_destinations(block: Any) -> Any:
     """The server 400s more than one destination on a step that isn't
     advanced: "Multiple destinations are not allowed for non-advanced LLM
-    call actions" (confirmed live 2026-11-17 on all three LLM steps)."""
-    if len(block.destinations) > 1 and not block.is_advanced:
+    call actions" (confirmed live 2026-11-17 on all three LLM steps). With an
+    output_format, is_advanced is no fix: the planner asks for one destination."""
+    if (
+        len(block.destinations) > 1
+        and not block.is_advanced
+        and not block.output_format
+    ):
         raise ValueError("more than one destination needs is_advanced: true")
     return block
 
@@ -118,6 +123,14 @@ def _check_data_type(value: str | None, step_type: str, why: str = "") -> str | 
     return value
 
 
+_OUTPUT_FORMAT_DESCRIPTION = (
+    "A JSON Schema object the step's output follows: the UI's 'JSON (JSON "
+    "Schema)' destination. Needs exactly one destination, a string variable or "
+    "a long text field. On update, a step whose id matches keeps its live "
+    "schema when the spec leaves this out; null removes it."
+)
+
+
 class ActionLlmCallConfig(BaseModel):
     """Config for `step_type: call_llm`."""
 
@@ -139,6 +152,9 @@ class ActionLlmCallConfig(BaseModel):
     html_prompt: str | None = Field(default=None, description=_HTML_PROMPT_DESCRIPTION)
     destinations: list[LlmDestinationConfig] = Field(default_factory=list)
     is_advanced: bool = Field(default=False, description=_IS_ADVANCED_DESCRIPTION)
+    output_format: dict[str, Any] | None = Field(
+        default=None, description=_OUTPUT_FORMAT_DESCRIPTION
+    )
     business_plugin_app_id: str | None = Field(
         default=None,
         description=(
@@ -242,6 +258,9 @@ class ActionAudioTranscriptionConfig(BaseModel):
     )
     destinations: list[LlmDestinationConfig] = Field(default_factory=list)
     is_advanced: bool = Field(default=False, description=_IS_ADVANCED_DESCRIPTION)
+    output_format: dict[str, Any] | None = Field(
+        default=None, description=_OUTPUT_FORMAT_DESCRIPTION
+    )
     data_type: str | None = Field(
         default=None,
         description="Leave it out: the CLI sends 'audio', as the builder does.",
@@ -293,6 +312,9 @@ class ActionFileContentExtractionConfig(BaseModel):
     )
     destinations: list[LlmDestinationConfig] = Field(default_factory=list)
     is_advanced: bool = Field(default=False, description=_IS_ADVANCED_DESCRIPTION)
+    output_format: dict[str, Any] | None = Field(
+        default=None, description=_OUTPUT_FORMAT_DESCRIPTION
+    )
     data_type: str | None = Field(
         default=None,
         description=(

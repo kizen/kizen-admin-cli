@@ -253,6 +253,11 @@ def _live_step_to_wire(
     if step_type == "go_to_automation_step":
         block = _rewire_go_to(block, step_keys, trigger_keys, where)
 
+    # Every AI step reads back an output_format, null without a schema. Sent,
+    # a null removes the schema, so an unset one stays out of the payload.
+    if step_type in _LLM_STEP_TYPES and block.get("output_format") is None:
+        block.pop("output_format", None)
+
     builder = _STEP_BUILDERS.get(step_type)
     if builder is not None:
         _reject_unhonoured_keys(builder, block, where, live=True)
@@ -833,7 +838,8 @@ def canonicalize(raw: dict[str, Any]) -> dict[str, Any]:
     position in order-sorted sequence and id-based cross-references become
     ``<step:N>`` markers. Nested object ids are dropped (compared by their
     remaining keys) except singleton ``{id: …}`` dicts, which have nothing
-    else to compare by.
+    else to compare by. An AI step's ``output_format`` is compared whole: its
+    schema can have a property named ``id`` or ``created``.
     """
     steps = _sorted_steps(raw)
     idx = {s["id"]: n for n, s in enumerate(steps)}
@@ -850,7 +856,7 @@ def canonicalize(raw: dict[str, Any]) -> dict[str, Any]:
                     elif len(v) == 1:
                         out[k] = val
                     continue
-                out[k] = walk(val)
+                out[k] = val if k == "output_format" else walk(val)
             return out
         if isinstance(v, list):
             return [walk(x) for x in v]
@@ -1188,6 +1194,9 @@ def _normalize_wire_steps(
             field = _block_field_for(step_type)
             if isinstance(norm.get(field), dict):
                 norm[field] = _diffable_variable_block(step_type, norm[field])
+        field = _block_field_for(item["type"])
+        if item["type"] in _LLM_STEP_TYPES and isinstance(norm.get(field), dict):
+            norm[field] = {"output_format": None, **norm[field]}
         out[_wire_pair_label(pair)] = _with_default_description(norm)
     return out
 

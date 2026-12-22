@@ -65,14 +65,21 @@ Why a translator is mandatory rather than nice-to-have:
   Derived read-only keys are expected and never sent: `yes_steps`/`no_steps`
   on a condition, and the message fields (`subject`, `content`, `name`, …) a
   `notify_member_via_email`/`_text` read flattens into the block (confirmed
-  live 2026-10-16). The AI steps' fallback model and `output_format` are
-  never sent either: Kizen keeps them when a PUT leaves them out
-  (confirmed live 2026-11-25). The AI steps' and `llm_decision`'s
+  live 2026-10-16). The AI steps' fallback model is never sent either: Kizen
+  keeps it when a PUT leaves it out (confirmed live 2026-11-25). The AI steps'
+  and `llm_decision`'s
   `is_model_deprecated` and a plugin step's `automation_action_config` (the
   install's manifest entry for that step) are read-only and never sent; a
   sent `is_model_deprecated` is ignored (confirmed live 2026-12-08). A whole
   non-empty `step_*`/`action_*` block the CLI doesn't read for that step's
   type stops the same verbs, forwarding types included.
+- **An AI step's `output_format` is read and sent as is.** A left-out key
+  keeps the live schema, `null` removes it, and `{}` is stored as `null`.
+  Kizen may reorder a schema's keys. A read shows `null` on a step without
+  one, which `live_to_payload` leaves out. Kizen 400s a schema it doesn't
+  support (`Unsupported output format: …`), a destination other than a string
+  variable or a long text field, and a transcription-only model (confirmed
+  live 2026-12-22).
 - **Throttle and concurrency are top-level keys, read and written alike.**
   `trigger_throttle_seconds` is a float, 0–172800; `-1`, `172801` and `null`
   400. `concurrency_limit` is `no_limit` or `only_one_active_per_record`
@@ -635,6 +642,7 @@ rule.
 | An LLM destination's relationship hop is auto-detected when exactly one exists, else refused; a choice destination's `options` fill from the field | `_resolve_llm_destinations` | 2026-07-27 |
 | LLM `business_plugin_app_id` fills from the catalog; a model the catalog doesn't list is refused without an explicit id; an id of another provider is refused | `_resolve_llm_plugin_app`, `ActionLlmCallConfig` | 2026-10-30 |
 | More than one destination on `call_llm`, `file_content_extraction` or `audio_transcription` needs `is_advanced: true` | `_check_destinations` | 2026-11-17 |
+| An AI step's `output_format` is a non-empty object, with exactly one destination; checked again once an update has kept a live schema | `_output_format_problem` | 2026-12-22 |
 | Each step text's HTML side (`html_prompt`, `value_html`, `html_content`, `new_entity_name_html`, a `schedule_activity` `note`) is rendered from the plain text when left out or stale | `merge_fields.render_html`, `_text_html`, `_render_text_html` | 2026-11-25 |
 | `mcp_server` and `run_tools_as` are set together or not at all | `_llm_tools_pairing_problem` | 2026-10-27 |
 | A `start_automation` target must be active | `inactive_start_targets`, `_built_block_problem` | 2026-10-30 |
@@ -657,7 +665,7 @@ rule.
 | An `exit_loop` sits in a loop body and targets a loop around it; `loop_to_exit` goes out as the loop's key, a matched step's read-back id is turned back into the key, and an update whose target loop has no spec step by `id` is refused; steps hung under one warn | `exit_loop_problems`, `resolve_exit_loop_targets`, `exit_loop_dead_end_warnings` | 2026-11-11 |
 | `diff` ignores `is_array_item_variable` and `source_array_variable`, which the server adds to an item variable, and reads a null key in a variable definition as absent | `_DERIVED_VARIABLE_KEYS` | 2026-10-27 |
 | `show`, `diff` and `roundtrip` warn, not refuse, about an inactive `start_automation` target, because Kizen also refuses a PUT of an automation whose target was deactivated later. `activate` warns too: its PATCH is accepted, so the automation goes live with the target still off | `inactive_start_targets`, `_inactive_start_targets_in_raw` | 2026-10-30, 2026-12-08 |
-| What an update keeps: `active`, `folder`, `skip_non_working_days` (a PUT without it turns a live `true` off), `repeated_return_behavior`, `trigger_throttle_seconds`, `concurrency_limit` and `concurrent_execution_behavior` (non-null live values, through `_merge_server_state`, which also feeds `diff`'s live side; a spec's `no_limit` drops the carried behaviour), webhook auth; on a step whose `id` matches, `description`, `user_description`, `should_skip_execution`, `continue_with_branch` (with a kept skip), `action_on_failure`, `error_notification_severity_level`; on a trigger, `description`, `user_description`, `should_skip_execution`; per type, `schedule_activity` `target_variable`/`variable_field_resolution`, LLM `merge_field_validation`/`is_advanced` (a condition's `llm_decision.merge_field_validation`), `call_llm`'s MCP pair, `max_sequential_turns`, `tool_failure_policy`, a stop's `action`/`notify`, `update_variable`'s `value_resolution`, an `exit_loop`'s target, `create_related_entity`'s resolutions (context field, variable, owner, stage) and its existing/archived-record actions, a `return_values` step's `after_return`, and a `field_updated` trigger's match modes, a goal's `activity_logged` `scheduled_activity_variable` (goal triggers pair by `id`, else by a kind unique in the goal) | `_KEPT_STEP_KEYS`, `_KEPT_TRIGGER_KEYS`, `_KEPT_BLOCK_KEYS`, `_carry_omitted_step_keys`, `_kept_trigger_settings`, `_carry_webhook_auth`, `_merge_server_state`, `_update_payload` | 2026-10-30, 2026-12-08 |
+| What an update keeps: `active`, `folder`, `skip_non_working_days` (a PUT without it turns a live `true` off), `repeated_return_behavior`, `trigger_throttle_seconds`, `concurrency_limit` and `concurrent_execution_behavior` (non-null live values, through `_merge_server_state`, which also feeds `diff`'s live side; a spec's `no_limit` drops the carried behaviour), webhook auth; on a step whose `id` matches, `description`, `user_description`, `should_skip_execution`, `continue_with_branch` (with a kept skip), `action_on_failure`, `error_notification_severity_level`; on a trigger, `description`, `user_description`, `should_skip_execution`; per type, `schedule_activity` `target_variable`/`variable_field_resolution`, LLM `merge_field_validation`/`is_advanced`/`output_format` (a condition's `llm_decision.merge_field_validation`), `call_llm`'s MCP pair, `max_sequential_turns`, `tool_failure_policy`, a stop's `action`/`notify`, `update_variable`'s `value_resolution`, an `exit_loop`'s target, `create_related_entity`'s resolutions (context field, variable, owner, stage) and its existing/archived-record actions, a `return_values` step's `after_return`, and a `field_updated` trigger's match modes, a goal's `activity_logged` `scheduled_activity_variable` (goal triggers pair by `id`, else by a kind unique in the goal) | `_KEPT_STEP_KEYS`, `_KEPT_TRIGGER_KEYS`, `_KEPT_BLOCK_KEYS`, `_carry_omitted_step_keys`, `_kept_trigger_settings`, `_carry_webhook_auth`, `_merge_server_state`, `_update_payload` | 2026-10-30, 2026-12-08, 2026-12-22 |
 | A step or trigger without `id` gets a fresh one, orphaning its run history | `_carry_omitted_step_keys` (kept only by `id`) | 2026-08-10 |
 
 ## Facts the author guide no longer states

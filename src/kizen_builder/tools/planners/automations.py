@@ -656,6 +656,14 @@ def _update_payload(
     if auto.concurrency_limit == "no_limit":
         payload.pop("concurrent_execution_behavior", None)
     payload, kept, unkept = _carry_omitted_step_keys(payload, auto, current)
+    # The build checked each schema the spec sets, so this finds only kept ones.
+    for step in payload["steps"]:
+        if step["type"] in _LLM_STEP_TYPES and (
+            problem := _output_format_problem(
+                step["key"], step[_block_field_for(step["type"])], kept=True
+            )
+        ):
+            raise PlanError(problem)
     from kizen_builder.translate import exit_loop_problems, resolve_exit_loop_targets
 
     resolve_exit_loop_targets(payload["steps"])
@@ -700,13 +708,14 @@ class _KeptBlockKeys:
 _KEPT_LLM_PROMPT_KEYS = (
     _KeptBlockKeys(("merge_field_validation",), default="error_if_required"),
     _KeptBlockKeys(("is_advanced",)),
+    _KeptBlockKeys(("output_format",)),
 )
 
 # Config-block keys a PUT resets the same way, by step type (confirmed live
-# 2026-10-30). The exceptions are a stop's action and an update_variable's
-# value_resolution, which Kizen keeps when left out (confirmed live 2026-10-30
-# and 2026-11-11). They're carried so `diff` doesn't report them as removed,
-# and so a stop's two keys go together.
+# 2026-10-30). The exceptions are a stop's action, an update_variable's
+# value_resolution and an AI step's output_format, which Kizen keeps when left
+# out (confirmed live 2026-10-30, 2026-11-11 and 2026-12-22). They're carried so
+# `diff` doesn't report them as removed, and so a stop's two keys go together.
 _KEPT_BLOCK_KEYS: dict[str, tuple[_KeptBlockKeys, ...]] = {
     "schedule_activity": (
         _KeptBlockKeys(("target_variable",), write=lambda v: _unwrap_variable_name(v)),
@@ -2527,6 +2536,13 @@ def _build_step_payload(
     cfg_field = _block_field_for(step.step_type)
     spec_block = getattr(step, cfg_field, None)
     block_dict: dict[str, Any] = _to_dict(spec_block)
+    # `_to_dict` drops nulls, but this one removes the live schema.
+    if (
+        step.step_type in _LLM_STEP_TYPES
+        and spec_block is not None
+        and "output_format" in spec_block.model_fields_set
+    ):
+        block_dict.setdefault("output_format", None)
     _reject_unhonoured_keys(builder, block_dict, f"step '{step.key}' {cfg_field}")
     _reject_unhonoured_goal_trigger_keys(
         step.step_type, block_dict, f"step '{step.key}'"
@@ -2916,6 +2932,8 @@ def _built_block_problem(
         return _return_values_problem(key, block, auto, ctx)
     if step_type == "assign_team_member":
         return _assign_team_member_problem(key, block, auto, ctx)
+    if step_type in _LLM_STEP_TYPES and (problem := _output_format_problem(key, block)):
+        return problem
     if step_type == "call_llm":
         return _llm_tools_pairing_problem(key, block)
     if step_type == "create_related_entity":
@@ -3094,6 +3112,43 @@ def _llm_tools_pairing_problem(key: str, block: dict[str, Any]) -> str | None:
 
 
 _LLM_STEP_TYPES = ("call_llm", "file_content_extraction", "audio_transcription")
+
+
+def _output_format_problem(
+    key: str, block: dict[str, Any], *, kept: bool = False
+) -> str | None:
+    """Why a built AI step's ``output_format`` is wrong, or None. Kizen checks
+    the schema itself and the destination's type, with messages that name the
+    problem; `{}` it stores as no schema (confirmed live 2026-12-22). ``kept``
+    says the schema is the live one, which the author left out."""
+    schema = block.get("output_format")
+    if schema is None:
+        return None
+    if not isinstance(schema, dict):
+        return (
+            f"step '{key}': output_format must be a JSON Schema object, not a "
+            f"{type(schema).__name__}"
+        )
+    if not schema:
+        return (
+            f"step '{key}': output_format is empty, which Kizen stores as no "
+            "schema. Give it a JSON Schema, or null to remove the live one."
+        )
+    count = len(block.get("destinations") or [])
+    if count != 1 and kept:
+        return (
+            f"step '{key}': the live step has an output_format (JSON Schema), "
+            "which stays when it's left out, and it needs exactly one "
+            f"destination; this one has {count}. Give the step one destination, "
+            "or set output_format to null to remove the live schema."
+        )
+    if count != 1:
+        return (
+            f"step '{key}': a step with an output_format needs exactly one "
+            f"destination, and this one has {count}. Set output_format to null "
+            "to remove the schema."
+        )
+    return None
 
 
 def _llm_config(step_type: str, block: Any) -> dict[str, Any] | None:
@@ -4460,12 +4515,12 @@ def _normalize_variable(v: Any) -> Any:
     "run_tools_as_id",
     "max_sequential_turns",
     "tool_failure_policy",
+    "output_format",
     unsent_on_read=(
         # API-only, and a PUT that leaves them out keeps them (confirmed live
         # 2026-11-25).
         "fallback_model_name",
         "fallback_business_plugin_app",
-        "output_format",
         "input_value_source",
         # Read-only; a sent value is ignored (confirmed live 2026-12-08).
         "is_model_deprecated",
@@ -4513,6 +4568,8 @@ def _step_call_llm(
     turns = block.get("max_sequential_turns")
     out["max_sequential_turns"] = 25 if turns is None else turns
     out["tool_failure_policy"] = block.get("tool_failure_policy") or "never_fail"
+    if "output_format" in block:
+        out["output_format"] = block["output_format"]
     return out
 
 
@@ -4577,13 +4634,13 @@ _LLM_FILE_STEP_KEYS = (
     "is_advanced",
     "data_type",
     "merge_field_validation",
+    "output_format",
 )
 _LLM_FILE_STEP_UNSENT = (
     # API-only, and a PUT that leaves them out keeps them (confirmed live
     # 2026-11-25).
     "fallback_model_name",
     "fallback_business_plugin_app",
-    "output_format",
     # Read-only; a sent value is ignored (confirmed live 2026-12-08).
     "is_model_deprecated",
 )
@@ -4666,7 +4723,10 @@ def _llm_file_step(
     if block.get("is_advanced") is not None:
         out["is_advanced"] = block["is_advanced"]
     out["data_type"] = FIXED_DATA_TYPES[step_type]
-    return {k: v for k, v in out.items() if v is not None}
+    out = {k: v for k, v in out.items() if v is not None}
+    if "output_format" in block:
+        out["output_format"] = block["output_format"]
+    return out
 
 
 def _resolve_llm_destinations(
