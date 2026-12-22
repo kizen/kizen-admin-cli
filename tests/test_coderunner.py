@@ -12,6 +12,7 @@ number/bool coercion); only JSON-looking values ([/{) are parsed, for lists.
 from __future__ import annotations
 
 import json
+from typing import get_args
 
 import httpx
 import pytest
@@ -20,6 +21,7 @@ from typer.testing import CliRunner
 
 import kizen_builder.cli as cli
 from kizen_builder.cli import code as cli_code
+from kizen_builder.models.spec.automations_shared import AutomationVariableDataType
 from kizen_builder.tools import coderunner as cr
 from tests.conftest import FAKE_BASE_URL, plain
 
@@ -434,6 +436,45 @@ def test_input_spec_parsing():
         "value": "world",
         "code": "s",
     }
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["https://example.com", "https://example.com:8443/x", "12:30", "21:nubmer", "a:"],
+)
+def test_input_spec_keeps_a_colon_that_does_not_introduce_a_type(value):
+    assert cli_code._parse_input_spec(f"x={value}") == {
+        "name": "x",
+        "value": value,
+        "code": "s",
+    }
+
+
+@pytest.mark.parametrize("data_type", get_args(AutomationVariableDataType))
+def test_input_spec_strips_every_step_data_type(data_type):
+    parsed = cli_code._parse_input_spec(f"x=abc:{data_type}")
+    assert parsed == {"name": "x", "value": "abc", "code": data_type}
+
+
+@pytest.mark.parametrize("data_type", ["email", "phone_number", "employee", "entity"])
+def test_step_data_types_without_a_code_are_sent_as_string(data_type):
+    assert cr.known_type_code(data_type) == "s"
+    assert cr.to_kizen_type(data_type) == "s"
+
+
+def test_known_type_code_is_none_for_text_that_is_not_a_type():
+    for text in ("//example.com", "30", "nubmer", "", None):
+        assert cr.known_type_code(text) is None
+
+
+def test_input_spec_short_code_suffix_needs_an_explicit_string():
+    assert cli_code._parse_input_spec("x=C:d")["code"] == "d"
+    assert cli_code._parse_input_spec("x=C:d:string")["value"] == "C:d"
+
+
+def test_input_spec_explicit_type_after_a_url():
+    parsed = cli_code._parse_input_spec("u=https://example.com: String ")
+    assert parsed == {"name": "u", "value": "https://example.com", "code": "String"}
 
 
 def test_output_spec_parsing():
