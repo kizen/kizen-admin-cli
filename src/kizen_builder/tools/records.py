@@ -17,15 +17,30 @@ def get_record(object_api_name: str, record_id: str) -> dict[str, Any]:
     return {"env": config.name, "object_api_name": object_api_name, **record}
 
 
-def _record_name(record: dict[str, Any]) -> str:
-    """Best-effort display name for a record (top-level or a ``name`` field)."""
-    name = record.get("name")
-    if name:
-        return str(name)
+def _record_value(record: dict[str, Any], api_name: str) -> str:
+    """Best-effort string value of a record field (top-level or in ``fields``)."""
+    top = record.get(api_name)
+    if top:
+        return str(top)
     for fdata in record.get("fields", {}).values():
-        if fdata.get("name") == "name":
+        if fdata.get("name") == api_name:
             return str(fdata.get("value") or "")
     return ""
+
+
+def _record_name(record: dict[str, Any]) -> str:
+    """Best-effort display name for a record (top-level or a ``name`` field)."""
+    return _record_value(record, "name")
+
+
+def exact_matches(
+    candidates: list[dict[str, Any]], value: str, api_name: str = "name"
+) -> list[dict[str, Any]]:
+    """The search ``candidates`` whose ``api_name`` field equals ``value``,
+    case-insensitively, so a substring hit from text search doesn't win."""
+    return [
+        r for r in candidates if _record_value(r, api_name).lower() == value.lower()
+    ]
 
 
 def get_record_by_name(object_api_name: str, name: str) -> dict[str, Any]:
@@ -41,7 +56,7 @@ def get_record_by_name(object_api_name: str, name: str) -> dict[str, Any]:
         candidates = records_api.search_records(
             client, object_api_name, search=name, page_size=100, limit=100
         )
-    exact = [r for r in candidates if _record_name(r).lower() == name.lower()]
+    exact = exact_matches(candidates, name)
     if not exact:
         raise LookupError(
             f"no record named '{name}' in {object_api_name}"

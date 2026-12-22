@@ -32,7 +32,8 @@ Why a translator is mandatory rather than nice-to-have:
   `parent_key` + `parent_yes_no`.** `yes_steps`/`no_steps`/`groups` on
   conditions are derived read-only mirrors — **never send them back**.
 - **The server accepts corrupt graphs silently** (multi-root, dangling
-  parents), so validation has to happen client-side before the PUT.
+  parents, a goal child with no branch), so validation has to happen
+  client-side before the PUT.
 - **Wrong-dialect keys are silently ignored**, which means data loss with no
   error. Three confirmed: `start_automation.automations` (write wants
   `automation_ids`), `archive_record.relationship_fields` (wants
@@ -648,6 +649,7 @@ rule.
 | `assign_team_member` keys per `type`; a `related_team_selector_field` hop must be a single-value relationship on `target_object` (skipped on a global automation or an unreadable target). The server 400s *"This field is required for "<type>" type."* and *"Custom object has no single value relationship field with id "<uuid>""* (naming the field passed) | `_assign_team_member_problem`, `_is_single_value_relationship` | 2026-10-16 |
 | `create_related_entity` resolution defaults to `add_only` on a to-many field | `_context_field_resolution` | 2026-11-16 |
 | One root, no dangling `parent_key`, no cycles, `go_to_automation_step.step_key` names a real key | `validate_payload` | — |
+| Every child of a condition or goal but its `merge_branches` has a `parent_branch`; `steps add` of a condition or goal that would adopt steps needs `--adopt-branch`, and `--parent <condition>` needs `--branch`. The server stores a branchless goal child without complaint | `validate_payload`, `insert_step` | 2026-12-16 |
 | Step and trigger `order` run `0..N` without gaps or duplicates (a warning) | `_order_warnings` | — |
 | A branch group initiator has exactly one `merge_branches` child with no `parent_branch`; a skipped condition or goal needs `continue_with_branch` | `_branch_group_problems` | 2026-09-28 |
 | A plain step with two or more children warns (a group's closer isn't a lane; a two-lane loop body counts) | `_fan_out`, `_fan_out_warnings` | 2026-09-28, 2026-10-27 |

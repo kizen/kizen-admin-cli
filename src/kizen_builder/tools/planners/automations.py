@@ -43,6 +43,7 @@ keys it reads with :func:`honours` (or :func:`honours_all`), add it to
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 from collections import Counter
@@ -3167,8 +3168,7 @@ def _render_filter_config(
     """Accept either a JSON filter spec ({"all"|"any": [...]} — compiled via
     the filtering DSL with field names resolved against ``object_api_name``)
     or a raw filter_config dict (normalized: group ids assigned, null clause
-    values rejected). Raw is the only form for clause types the DSL doesn't
-    cover (e.g. a blank check on a variable).
+    values rejected).
 
     ``variables`` (condition and search steps) are the automation's
     declared variables, which a spec condition's ``"variable"``,
@@ -3184,19 +3184,25 @@ def _render_filter_config(
     ``object_api_name`` is the condition/search step's own target object —
     the automation's ``target_object`` for a condition step, but a search
     step's own ``custom_object`` (which may differ, e.g. on a
-    global automation with no target_object of its own).
+    global automation with no target_object of its own). It's None for a
+    global automation's condition step, whose spec may then test variables
+    and record variables' fields only.
     """
     from kizen_builder import filtering
 
     if "all" in fc or "any" in fc:
         if not object_api_name:
-            raise PlanError(
-                "a filter spec ({'all'|'any': ...}) in filter_config needs a "
-                "resolvable object to resolve field names against; global "
-                "automations must provide a raw filter_config instead."
-            )
+            clause = _record_field_clause(fc)
+            if clause is not None:
+                raise PlanError(
+                    f"filter_config clause {json.dumps(clause)} tests a field of "
+                    "the automation's record, and a global automation has none. "
+                    "On a global automation a condition can test a variable "
+                    '("variable_value") or a record variable\'s field '
+                    '("record_variable" with "field"); see kizen docs show filters.'
+                )
         try:
-            with filtering.filter_context(object_api_name):
+            with filtering.filter_context(object_api_name or None):
                 return filtering.as_filter_config(filtering.from_spec(fc, variables))
         except filtering.VariableReferenceError:
             raise
@@ -3206,6 +3212,20 @@ def _render_filter_config(
         return filtering.normalize_filter_config(fc)
     except ValueError as e:
         raise PlanError(f"invalid filter_config: {e}") from e
+
+
+def _record_field_clause(spec: Any) -> dict[str, Any] | None:
+    """The first clause in a filter spec that tests a field of the filtered
+    record (a ``"field"`` with no ``"record_variable"``), or None."""
+    if not isinstance(spec, dict):
+        return None
+    if "field" in spec and "record_variable" not in spec:
+        return spec
+    for children in (spec.get("all"), spec.get("any")):
+        for child in children if isinstance(children, list) else ():
+            if (clause := _record_field_clause(child)) is not None:
+                return clause
+    return None
 
 
 @honours_all
@@ -4189,7 +4209,7 @@ def _searched_records(
     if fc is not None:
         _refuse_merge_fields(fc)
         out["filter_config"] = _render_filter_config(
-            fc, object_api, _declared_variables(auto.steps)
+            fc, object_api or object_id, _declared_variables(auto.steps)
         )
     else:
         out["filter_config"] = None

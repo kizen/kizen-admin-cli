@@ -5225,6 +5225,61 @@ def test_plan_create_omitted_active_defaults_false(patch_live_lookups):
     assert op.preview["active"] is False
 
 
+HYPHENATED = "example-pipeline_project"
+
+
+@pytest.fixture
+def hyphenated_object(patch_live_lookups, monkeypatch):
+    """An object built in the UI whose api_name has a hyphen."""
+    import kizen_builder.tools.planners.automations as ma
+
+    obj = patch_live_lookups("tax_lot")
+    obj["api_name"] = HYPHENATED
+    monkeypatch.setattr(
+        ma,
+        "get_object",
+        lambda api_name: (
+            obj if api_name == HYPHENATED else patch_live_lookups(api_name)
+        ),
+    )
+    return obj
+
+
+def test_plan_create_resolves_a_hyphenated_target_object(hyphenated_object):
+    spec = {
+        "api_name": "on_new_project",
+        "name": "On New Project",
+        "type": "record_based",
+        "target_object": HYPHENATED,
+        "triggers": [
+            {
+                "trigger_type": "new_entity_created",
+                "order": 0,
+                "trigger_new_entity_created": {},
+            }
+        ],
+        "steps": [],
+    }
+    (op,) = plan_create_automation(spec).operations
+    assert op.payload["custom_object_id"] == hyphenated_object["id"]
+
+
+def test_steps_add_builds_its_automation_for_a_hyphenated_live_target():
+    from kizen_builder.tools.automations import _payload_auto
+
+    payload = {"name": "A", "api_name": "a", "type": "record_based", "steps": []}
+    assert _payload_auto(payload, HYPHENATED).target_object == HYPHENATED
+
+
+def test_create_related_entity_target_object_alias_takes_a_hyphenated_object():
+    from kizen_builder.models.spec import ActionCreateRelatedEntityConfig
+
+    block = ActionCreateRelatedEntityConfig.model_validate(
+        {"target_object": HYPHENATED}
+    )
+    assert block.target_object == HYPHENATED
+
+
 # ---------------------------------------------------------------------------
 # diff_automation: live vs. spec-as-applied, no write
 # ---------------------------------------------------------------------------
@@ -5465,16 +5520,31 @@ def test_condition_filter_spec_rendered_via_dsl(
     assert clause["value"] == "A-1"
 
 
+@pytest.mark.parametrize(
+    "filter_config",
+    [
+        {"all": [{"field": "mrn", "op": "=", "value": "A-1"}]},
+        {
+            "all": [
+                {"record_variable": "patient", "field": "mrn", "op": "is_blank"},
+                {"any": [{"field": "mrn", "op": "=", "value": "A-1"}]},
+            ]
+        },
+    ],
+)
 def test_condition_filter_spec_requires_target_object(
-    patch_live_lookups, patients_filter_schema
+    patch_live_lookups, patients_filter_schema, filter_config
 ):
-    with pytest.raises(PlanError, match="resolvable object"):
-        _build(
-            _condition_spec(
-                {"all": [{"field": "mrn", "op": "=", "value": "A-1"}]},
-                target_object=None,
-            )
-        )
+    with pytest.raises(PlanError) as e:
+        _build(_condition_spec(filter_config, target_object=None))
+    assert str(e.value) == (
+        "step 'check': filter_config clause "
+        '{"field": "mrn", "op": "=", "value": "A-1"} tests a field of the '
+        "automation's record, and a global automation has none. On a global "
+        'automation a condition can test a variable ("variable_value") or a '
+        'record variable\'s field ("record_variable" with "field"); see kizen '
+        "docs show filters."
+    )
 
 
 def test_condition_raw_filter_config_normalized(patch_live_lookups):
@@ -5891,6 +5961,24 @@ def test_condition_variable_checked_against_the_spec_declarations(
     assert str(e.value) == message
 
 
+@pytest.mark.parametrize("target_object", ["patients", None])
+def test_search_records_by_object_uuid_compiles_a_field_filter(
+    patch_live_lookups, patients_filter_schema, target_object
+):
+    patients = load_fixture("objects/patients.json")
+    search = _search_into(
+        "found", filter_config={"all": [{"field": "mrn", "op": "=", "value": "A-1"}]}
+    )
+    search["action_search_records"]["custom_object"] = patients["id"]
+    spec = _variable_spec({"field": "gender", "op": "is_blank"}, search)
+    if target_object is None:
+        spec["steps"].pop()
+        _global(spec)
+    block = _build(spec)["steps"][0]["action_search_records"]
+    (clause,) = block["filter_config"]["query"][0]["filters"]
+    assert clause["field"] == f'"custom"::{_fields("patients")["mrn"]}'
+
+
 def test_search_records_filter_compares_to_a_declared_string_variable(
     patch_live_lookups, patients_filter_schema
 ):
@@ -6058,6 +6146,165 @@ def test_search_records_filter_variable_checked_against_the_declarations(
         "step 'declare0': variable 'wanted' isn't declared in this automation "
         "(declared arrays: found)"
     )
+
+
+# A global automation's condition step: variable and record variable rules
+# compile with no object (confirmed live 2026-12-16).
+
+
+def _global(spec):
+    spec.pop("target_object")
+    spec["type"] = "global"
+    return spec
+
+
+def _global_rules(filter_config, *declarations):
+    spec = _global(_variable_spec({"field": "x"}, *declarations))
+    spec["steps"][-1]["step_condition"]["filter_config"] = filter_config
+    step = _build(spec)["steps"][-1]
+    return step["step_condition"]["filter_config"]["query"]
+
+
+def _global_head(filter_type):
+    vars_ = [["fields_settings_search", True], ["client_tag_field_id", None]]
+    return ["filter_type", {"vars": vars_, "filter_type": filter_type}]
+
+
+def test_global_condition_static_variable_rule(
+    patch_live_lookups, patients_filter_schema
+):
+    rule = {"variable_value": "source", "op": "=", "value": "linkedin"}
+    (group,) = _global_rules(
+        {"all": [rule]}, _init_variable("source", "string", is_array=False)
+    )
+    assert group["filters"] == [
+        {
+            "type": "variable",
+            "subtype": "automation_variable",
+            "lhs_variable_name": "source",
+            "condition": "=",
+            "rhs_value": "linkedin",
+            "rhs_value_type": "static",
+        }
+    ]
+
+
+def test_global_condition_laid_out_rules_name_no_object(
+    patch_live_lookups, patients_filter_schema
+):
+    (group,) = _global_rules(
+        {
+            "all": [
+                {"variable_value": "due", "op": "within_past", "days": 7},
+                {
+                    "variable_value": "wanted",
+                    "op": "=",
+                    "record_variable_field": "patient.email_address",
+                },
+                {
+                    "record_variable": "patient",
+                    "field": "date_of_birth",
+                    "op": "within_past",
+                    "days": 7,
+                },
+            ]
+        },
+        _init_variable("due", "date", is_array=False),
+        _init_variable("wanted", "string", is_array=False),
+        _record_variable("patient"),
+    )
+    assert [r["view_model"][0] for r in group["filters"]] == [
+        _global_head("variable"),
+        _global_head("variable"),
+        _global_head("entity_variable_field"),
+    ]
+
+
+def test_global_condition_record_variable_rule_nested_in_any(
+    patch_live_lookups, patients_filter_schema
+):
+    on_patient = {"record_variable": "patient", "field": "mrn", "op": "=", "value": "x"}
+    query = _global_rules(
+        {
+            "all": [
+                {"variable_value": "source", "op": "!=", "value": "x"},
+                {"any": [on_patient, {"variable_value": "source", "op": "is_blank"}]},
+            ]
+        },
+        _init_variable("source", "string", is_array=False),
+        _record_variable("patient"),
+    )
+    rules = [r for g in query for r in g["filters"]]
+    assert [r.get("condition") for r in rules] == ["!=", "=", "is_blank"]
+    assert rules[1] == {
+        "type": "variable",
+        "subtype": "entity_variable_field",
+        "entity_variable_name": "patient",
+        "field": "mrn",
+        "condition": "=",
+        "value": "x",
+    }
+    assert not any("view_model" in r for r in rules)
+
+
+_FLAG_IS_SET = {
+    "all": [
+        {"variable_value": "flag", "op": "=", "value": True},
+        {"variable_value": "found", "op": "not_blank"},
+    ]
+}
+
+
+@pytest.mark.parametrize("target_object", ["patients", None])
+def test_boolean_and_blank_rules_in_every_filtering_step(
+    patch_live_lookups, patients_filter_schema, target_object
+):
+    fsr = {
+        "step_type": "find_single_record",
+        "action_find_single_record": {
+            "custom_object": "patients",
+            "filter_type": "custom_filter",
+            "filter_config": _FLAG_IS_SET,
+            "sort_field": "mrn",
+            "sort_direction": "asc",
+            "destination": {"type": "automation_variable", "variable": "one"},
+        },
+    }
+    spec = _variable_spec(
+        _FLAG_IS_SET["all"][0],
+        _init_variable("flag", "boolean", is_array=False),
+        _record_variable("one"),
+        _search_into("found", filter_config=_FLAG_IS_SET),
+        fsr,
+    )
+    spec["steps"][-1]["step_condition"]["filter_config"] = _FLAG_IS_SET
+    if target_object is None:
+        _global(spec)
+    steps = {s["type"]: s for s in _build(spec)["steps"]}
+    expected = [
+        {
+            "type": "variable",
+            "subtype": "automation_variable",
+            "lhs_variable_name": "flag",
+            "condition": "=",
+            "rhs_value": True,
+            "rhs_value_type": "static",
+        },
+        {
+            "type": "variable",
+            "subtype": "automation_variable",
+            "lhs_variable_name": "found",
+            "condition": "is_blank",
+            "value": False,
+        },
+    ]
+    for kind, block in [
+        ("condition", "step_condition"),
+        ("search_records", "action_search_records"),
+        ("find_single_record", "action_find_single_record"),
+    ]:
+        fc = steps[kind][block]["filter_config"]
+        assert fc["query"][0]["filters"] == expected, kind
 
 
 _MERGE_FIELD_RULE = {"field": "name", "op": "=", "value": "{{ custom_objects.name }}"}

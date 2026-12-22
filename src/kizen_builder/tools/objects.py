@@ -157,3 +157,16 @@ def get_object(api_name: str) -> dict[str, Any]:
         ],
         "raw": match,
     }
+
+
+def find_category(obj: dict[str, Any], ref: str) -> dict[str, Any] | None:
+    """The category of ``obj`` that ``ref`` names, or None.
+
+    Matches the category ``id`` exactly, else the first whose display ``name``
+    equals ``ref``. Case-sensitive, so a spec can't start resolving a different
+    category.
+    """
+    categories = obj["categories"]
+    return next((c for c in categories if c["id"] == ref), None) or next(
+        (c for c in categories if c["name"] == ref), None
+    )

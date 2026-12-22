@@ -6,7 +6,7 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from kizen_builder.models.spec._base import ApiName, FieldType
+from kizen_builder.models.spec._base import ApiName, FieldType, ObjectApiName
 from kizen_builder.models.spec.field_configs import (
     DecimalConfig,
     MoneyConfig,
@@ -205,7 +205,7 @@ class ObjectDef(BaseModel):
         max_length=200,
         description="Display name (e.g. 'Customers'). Usually plural.",
     )
-    api_name: ApiName | None = Field(
+    api_name: ObjectApiName | None = Field(
         default=None,
         description=(
             "Optional. Kizen derives the api_name from `name` and refuses a "

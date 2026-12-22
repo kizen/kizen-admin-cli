@@ -41,7 +41,7 @@ kizen records create accounts --spec-file accounts.csv --yes
 | Verb | Row must include | Behavior |
 |------|------------------|----------|
 | `create` | field values | Always inserts. Re-running **duplicates** — use `upsert` for idempotent loads. |
-| `update` | an `id` column | Targets an existing record by UUID. Blank cells are skipped (not cleared). |
+| `update` | an `id` column | Targets an existing record by UUID. Blank cells and JSON `""` are skipped (not cleared). |
 | `upsert` | a `lookup_value` column | Matches the object's name field (email for contacts); updates in place or creates. |
 | `import` | `name` (or `lookup_value`); `id` or `name` with `--mode update` | One server-side job through the CSV uploader. See [Bulk import](#bulk-import-records-import). |
 
@@ -55,11 +55,19 @@ field — there's no "match on field X" option.
 Cell/JSON values are resolved against the live object schema:
 
 - **dropdown / status / radio** — pass the option **label**; resolved to its UUID.
-- **relationship** — pass the related record's name or UUID; becomes `{"id": <uuid>}`.
+- **relationship** — pass the related record's UUID, its name, or its email
+  for contacts; becomes `{"id": <uuid>}`. A name or email is looked up at plan
+  time (exact, case-insensitive, one search per distinct value), so a miss or
+  a duplicate is a plan error and `--dry-run` catches it. A list resolves item
+  by item.
 - **checkbox / number** — string coerced by field type.
+- **Clearing** — `--field api_name=` or JSON `null` sends `null`, which clears
+  any field type. Blank CSV cells and JSON `""` are skipped, not cleared.
 - A value starting with `[` or `{` is parsed as **JSON** (multi-select lists, explicit refs).
 - **Full wire control** (JSON spec only): a row may carry a raw
   `"fields": [{ "name"|"id": ..., "value": ... }, ...]` list, passed through untouched.
+  It can sit beside plain keys: both are sent, and the raw entry wins when both
+  set the same field.
 
 ---
 
@@ -75,8 +83,11 @@ Omit both to keep the server's default (conflict-raising) behavior.
 ## Gotchas
 
 - **`create` is not idempotent** — reload = duplicates. Reach for `upsert`.
-- **Blank cells on `update` are skipped**, not cleared — you can't null a field
-  by leaving it empty.
+- **Blank CSV cells and JSON `""` on `update` are skipped**, not cleared. To
+  clear a field, use `--field api_name=` or JSON `null`. Confirmed live
+  2026-12-16: `null` clears relationship, dropdown, yesnomaybe, checkboxes,
+  date, number, text and checkbox fields, while `""` 400s on relationship and
+  option fields.
 - **Contacts** are `client_client` here, like everywhere else.
 - **`PATCH /api/records/{object_identifier}/{entity_id}` silently ignores an
   `archived` key.** `{"fields": [...], "archived": true}` returns 200 and
@@ -201,7 +212,7 @@ From a code step, see `kizen docs show code-steps`.
   a multi-value field.
 
 The CLI resolves labels and ids from live schema for you; pass a raw `fields`
-list in a JSON spec to bypass that entirely.
+list in a JSON spec to bypass that for the fields it names.
 
 ## Search body
 
@@ -257,8 +268,11 @@ kizen records set-field <object> <uuid> [<uuid> …] --field api_name=value [--r
   `{"name": …}`, and that 400s with
   `field_value: {'1': ['Not a valid string.']}`; the record is left unchanged.
   Confirmed live 2026-10-16.
-- **Untested live:** `dynamictags` and `relationship` fields. A `dynamictags`
-  value with no matching tag plans as `[{"name": "a"}, …]`, the same
+- **relationship** fields take the bare record UUID (a name is resolved to it
+  at plan time), and `null` clears them, as it does dropdown, integer and text
+  fields; `--field api_name=` sends `null`. Confirmed live 2026-12-16.
+- **Untested live:** `dynamictags` fields. A `dynamictags` value with no
+  matching tag plans as `[{"name": "a"}, …]`, the same
   `{"name": …}` shape that 400s on `checkboxes`, so don't expect it to create
   new tags.
 - Id-targeted only. The request also accepts `entity_records_set_key` for
