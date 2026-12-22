@@ -1,14 +1,22 @@
-"""`ApiName` accepts every api_name Kizen itself produces."""
+"""`ApiName` accepts every api_name Kizen produces for the CLI's own entities;
+`ObjectApiName` also accepts the hyphenated api_names of objects built in the UI."""
 
 from __future__ import annotations
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from kizen_builder.models.spec import ApiName, ObjectDef, SolutionSpec
+from kizen_builder.models.spec import (
+    ApiName,
+    AutomationDef,
+    ObjectApiName,
+    ObjectDef,
+    SolutionSpec,
+)
 from kizen_builder.utils import derived_object_api_name
 
 API_NAME = TypeAdapter(ApiName)
+OBJECT_API_NAME = TypeAdapter(ObjectApiName)
 
 
 @pytest.mark.parametrize(
@@ -22,6 +30,39 @@ def test_api_name_accepts_names_kizen_produces(name):
 def test_api_name_rejects_non_identifier_characters(name):
     with pytest.raises(ValidationError):
         API_NAME.validate_python(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "example-pipeline_project",
+        "example-pipeline_project-records",
+        "policies",
+        "1099_forms",
+        "_internal",
+        "employee_m7SZCzg3",
+    ],
+)
+def test_object_api_name_accepts_hyphens_and_everything_api_name_does(name):
+    assert OBJECT_API_NAME.validate_python(name) == name
+
+
+@pytest.mark.parametrize("name", ["", "has space", "dot.name"])
+def test_object_api_name_rejects_other_non_identifier_characters(name):
+    with pytest.raises(ValidationError):
+        OBJECT_API_NAME.validate_python(name)
+
+
+def test_automation_can_target_a_hyphenated_object():
+    auto = AutomationDef.model_validate(
+        {"name": "A", "api_name": "a", "target_object": "example-pipeline_project"}
+    )
+    assert auto.target_object == "example-pipeline_project"
+
+
+def test_object_spec_with_hyphenated_api_name_validates():
+    obj = ObjectDef.model_validate({"name": "X", "api_name": "x-y"})
+    assert obj.api_name == "x-y"
 
 
 def test_object_spec_with_leading_digit_api_name_validates():

@@ -24,6 +24,13 @@ called out explicitly under **Changed** or **Removed**.
 
 ### Fixed
 
+- **Specs can reference objects whose api_name has a hyphen.** Automation
+  `target_object`, relationship `target_object` and `create_related_entity`
+  refused api_names like `example-pipeline_project`, which Kizen gives some
+  objects built in the UI. **`relation.target_category` takes a category's
+  display name or UUID.** It refused any name with a space. `fields
+  create|update --category`, a field spec's `category` key and `categories
+  update|delete` also accept a category UUID now.
 - **`smart-connectors seeds add`/`remove` keep every other seed's fields.** A
   seed added with `--no-regenerate`, or re-added with new `--field`s without a
   refresh, was re-saved as `kizen_id` only by the next seed change, because its
