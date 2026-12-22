@@ -641,6 +641,17 @@ def test_group_where_used_csv(roles_and_groups):
 
 
 @respx.mock
+def test_group_where_used_role_row_with_only_name(roles_and_groups):
+    body = load_fixture("references/group_used.json")
+    (role,) = body["roles"]
+    role["name"] = role.pop("display_name")
+    respx.get(GROUP_REFS).respond(json=body)
+    result = runner.invoke(cli.app, ["permissions", "group-where-used", "Sample Group"])
+    assert result.exit_code == 0, result.output
+    assert "| roles | Admin |" in _plain(result.stdout)
+
+
+@respx.mock
 def test_group_where_used_unknown_name_lists_groups(roles_and_groups):
     result = runner.invoke(cli.app, ["permissions", "group-where-used", "Nope"])
     assert result.exit_code == 1
