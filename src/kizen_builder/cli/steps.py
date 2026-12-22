@@ -233,9 +233,9 @@ def steps_edit(
     from `steps get` output and modify. The exceptions are a
     `stop_execution` block, where a key it leaves out keeps the live value and
     a stop with no action gets `stop_and_complete`, and an AI step's
-    `output_format`, which stays unless you set it to null. Blocks accept the
-    same authoring shapes as create specs (field_refs resolve against the live
-    env).
+    `output_format` and `fallback_model_name`, which stay unless you set them
+    to null. Blocks accept the same authoring shapes as create specs
+    (field_refs resolve against the live env).
     `key` and `type` are immutable; re-parenting via `parent_key` /
     `parent_yes_no` is allowed and graph-validated.
     """

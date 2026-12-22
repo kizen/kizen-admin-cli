@@ -505,6 +505,8 @@ _MOVED_NOTES = [
     ("call_llm", "MCP tools"),
     ("call_llm", "`output_format` takes a JSON Schema object"),
     ("file_content_extraction", "`output_format` takes a JSON Schema object"),
+    ("call_llm", "`fallback_model_name` sets"),
+    ("condition", "`fallback_model_name`"),
     ("notify_member_via_email", "A template"),
     ("stop_execution", "pause_and_error"),
     ("schedule_activity", "19:48"),

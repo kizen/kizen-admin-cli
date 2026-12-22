@@ -843,6 +843,10 @@ _CONDITION = Guide(
     ),
     notes=(
         *_FILTER_NOTES,
+        "An `llm_decision` takes `fallback_model_name`, a second model marked "
+        "under decision in `kizen automations llm-models`. There's none by "
+        "default, `null` removes it, and an update that leaves it out keeps "
+        "the live one (confirmed live 2026-12-22).",
         "A variable in a clause must be declared by an initialize_variable "
         "step. A text or email field takes a single string variable, with = "
         "or contains; the other field types take an array (a team-member "
@@ -1667,7 +1671,12 @@ _AI_STEP_ITEMS = (
     "models are bare. Leave `business_plugin_app_id` out: the CLI fills it, "
     "so the step reads back like one saved in the UI (confirmed live "
     "2026-10-30). A deprecated model is refused at plan time, and `diff` "
-    "warns.",
+    "warns. `fallback_model_name` sets the UI's Fallback Model, any other "
+    "listed model that supports the step; there's none by default. `null` "
+    "removes it; left out, `update` and `steps edit` keep the live one, except "
+    "when `model_name` becomes that same model, which removes it with a "
+    "warning (confirmed live 2026-12-22, on save; when Kizen switches to it "
+    "isn't tested here).",
     "**`merge_field_validation: default_to_unknown`** puts the fixed text "
     '"Unknown" in place of a blank merge field; `error_if_required`, a new '
     "step's default, fails the step instead (confirmed live against the "

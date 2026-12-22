@@ -131,6 +131,19 @@ _OUTPUT_FORMAT_DESCRIPTION = (
 )
 
 
+_FALLBACK_MODEL_DESCRIPTION = (
+    "A second model for the step, the UI's 'Fallback Model'. None by default. "
+    "A model_value from `kizen automations llm-models` that "
+    "supports this step type and isn't model_name. On update, a step whose id "
+    "matches keeps its live fallback when the spec leaves this out, unless "
+    "model_name becomes that model, which removes it; null removes it."
+)
+_FALLBACK_APP_DESCRIPTION = (
+    "Optional: the CLI fills it for fallback_model_name, as it does "
+    "business_plugin_app_id for model_name."
+)
+
+
 class ActionLlmCallConfig(BaseModel):
     """Config for `step_type: call_llm`."""
 
@@ -154,6 +167,12 @@ class ActionLlmCallConfig(BaseModel):
     is_advanced: bool = Field(default=False, description=_IS_ADVANCED_DESCRIPTION)
     output_format: dict[str, Any] | None = Field(
         default=None, description=_OUTPUT_FORMAT_DESCRIPTION
+    )
+    fallback_model_name: str | None = Field(
+        default=None, description=_FALLBACK_MODEL_DESCRIPTION
+    )
+    fallback_business_plugin_app_id: str | None = Field(
+        default=None, description=_FALLBACK_APP_DESCRIPTION
     )
     business_plugin_app_id: str | None = Field(
         default=None,
@@ -261,6 +280,12 @@ class ActionAudioTranscriptionConfig(BaseModel):
     output_format: dict[str, Any] | None = Field(
         default=None, description=_OUTPUT_FORMAT_DESCRIPTION
     )
+    fallback_model_name: str | None = Field(
+        default=None, description=_FALLBACK_MODEL_DESCRIPTION
+    )
+    fallback_business_plugin_app_id: str | None = Field(
+        default=None, description=_FALLBACK_APP_DESCRIPTION
+    )
     data_type: str | None = Field(
         default=None,
         description="Leave it out: the CLI sends 'audio', as the builder does.",
@@ -314,6 +339,12 @@ class ActionFileContentExtractionConfig(BaseModel):
     is_advanced: bool = Field(default=False, description=_IS_ADVANCED_DESCRIPTION)
     output_format: dict[str, Any] | None = Field(
         default=None, description=_OUTPUT_FORMAT_DESCRIPTION
+    )
+    fallback_model_name: str | None = Field(
+        default=None, description=_FALLBACK_MODEL_DESCRIPTION
+    )
+    fallback_business_plugin_app_id: str | None = Field(
+        default=None, description=_FALLBACK_APP_DESCRIPTION
     )
     data_type: str | None = Field(
         default=None,

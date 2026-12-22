@@ -33,6 +33,19 @@ called out explicitly under **Changed** or **Removed**.
   `update` and `steps edit` keep it when the spec leaves it out, and `null`
   removes it. `kizen automations step-types show call_llm --variant
   json_schema` prints a step to start from.
+- **AI steps and LLM Decision conditions take a fallback model.** Set
+  `fallback_model_name` on `call_llm`, `file_content_extraction`,
+  `audio_transcription` or a condition's `llm_decision`, and the CLI fills in
+  its provider app. `steps get`, `automations get --json` and `diff` show the
+  live one. `update` and `steps edit` keep it when the spec leaves it out, and
+  `null` removes it. Changing `model_name` to the live fallback also removes
+  it, with a warning.
+
+### Fixed
+
+- **`steps edit` and `roundtrip` no longer print a plugin app's masked
+  secrets** when an AI step's model moves to another provider. The change shows
+  the app's id.
 
 ### Fixed
 

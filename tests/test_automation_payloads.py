@@ -1165,10 +1165,8 @@ def test_diff_unchanged_spec_shows_no_return_variable_change(
     assert [d for d in diff if "is_return_variable" in d["path"]] == []
 
 
-def test_llm_decision_fallback_is_never_sent():
-    """Its app reads expanded with obfuscated secrets, like
-    business_plugin_app, and Kizen keeps the pair when a PUT leaves it out
-    (confirmed live 2026-11-25)."""
+def test_llm_decision_fallback_app_is_sent_as_its_id():
+    """The app reads expanded with obfuscated secrets."""
     from kizen_builder.tools.planners.automations import _normalize_llm_decision
 
     app = {
@@ -1187,8 +1185,12 @@ def test_llm_decision_fallback_is_never_sent():
             "is_model_deprecated": False,
         }
     )
-    assert block == {"model_name": "kizen/pro", "prompt": "Is this urgent?"}
-    assert "secrets" not in json.dumps(block)
+    assert block == {
+        "model_name": "kizen/pro",
+        "prompt": "Is this urgent?",
+        "fallback_model_name": "openai/gpt-5.4-mini",
+        "fallback_business_plugin_app_id": app["id"],
+    }
 
 
 def _data_types(payload: dict) -> dict[str, str]:
@@ -1779,6 +1781,260 @@ def test_steps_add_and_edit_fill_the_kizen_ai_app(patch_live_lookups):
     )
     for step in (added, edited):
         assert step["action_call_llm"]["business_plugin_app_id"] == _KIZEN_AI
+
+
+_FALLBACK = "openai/gpt-5.4-nano"
+_FALLBACK_KEYS = ("fallback_model_name", "fallback_business_plugin_app_id")
+_EXPANDED_OPEN_AI = {
+    "id": _OPEN_AI,
+    "plugin_app_api_name": "open_ai",
+    "secrets": [{"name": "api_key", "value": "sk-****"}],
+}
+
+
+def _llm_blocks(payload: dict) -> list[dict]:
+    return [
+        s["step_condition"]["llm_decision"]
+        if s["type"] == "condition"
+        else s[_block_field_for(s["type"])]
+        for s in payload["steps"]
+    ]
+
+
+def _fallbacks(payload: dict) -> list[tuple]:
+    """Each step's sent fallback pair, "-" for a key that isn't sent."""
+    return [tuple(b.get(k, "-") for k in _FALLBACK_KEYS) for b in _llm_blocks(payload)]
+
+
+def _with_llm_keys(spec: dict, **keys) -> dict:
+    spec = copy.deepcopy(spec)
+    for step in spec["steps"]:
+        if step["step_type"] == "condition":
+            step["step_condition"]["llm_decision"].update(keys)
+        else:
+            step[_block_field_for(step["step_type"])].update(keys)
+    return spec
+
+
+def test_every_llm_surface_sends_a_fallback_with_its_app(patch_live_lookups):
+    spec = _with_llm_keys(_every_llm_surface_spec(), fallback_model_name=_FALLBACK)
+    # The fixture's steps share one block, so give this one its own.
+    transcribe = dict(spec["steps"][2]["action_audio_transcription"])
+    spec["steps"][2]["action_audio_transcription"] = transcribe
+    transcribe["fallback_model_name"] = "kizen/transcribe"
+    pair = (_FALLBACK, _OPEN_AI)
+    # Kizen stores no app for a Kizen AI fallback.
+    audio = ("kizen/transcribe", "-")
+    assert _fallbacks(_build(spec)) == [pair, pair, audio, pair]
+    spec = _with_llm_keys(spec, fallback_model_name=None)
+    assert _fallbacks(_build(spec)) == [(None, None)] * 4
+    assert _fallbacks(_build(_every_llm_surface_spec())) == [("-", "-")] * 4
+
+
+@pytest.mark.parametrize(
+    "keys, message",
+    [
+        ({"fallback_model_name": "kizen/pro"}, "the step's own model_name"),
+        ({"fallback_model_name": "kizen/nope"}, "'kizen/nope' isn't enabled"),
+        (
+            {
+                "fallback_model_name": "openai/nope",
+                "fallback_business_plugin_app_id": _OPEN_AI,
+            },
+            "'openai/nope' isn't enabled",
+        ),
+        ({"fallback_model_name": "kizen/transcribe"}, "can't run this step"),
+        (
+            {
+                "fallback_model_name": _FALLBACK,
+                "fallback_business_plugin_app_id": _KIZEN_AI,
+            },
+            "is kizen's, but openai/gpt-5.4-nano is a open_ai model",
+        ),
+        (
+            {"fallback_business_plugin_app_id": _KIZEN_AI},
+            "needs fallback_model_name",
+        ),
+    ],
+    ids=["primary", "unlisted", "unlisted-with-app", "unsupported", "app", "app-only"],
+)
+def test_fallback_refusals_name_the_step(patch_live_lookups, keys, message):
+    with pytest.raises(PlanError, match=f"step 'llm0'.*{re.escape(message)}"):
+        _build(_llm_spec(keys))
+    decision = _every_llm_surface_spec()
+    decision["steps"] = [{**decision["steps"][3], "parent_key": None}]
+    with pytest.raises(PlanError, match=f"step 'decide'.*{re.escape(message)}"):
+        _build(_with_llm_keys(decision, **keys))
+
+
+def _set_live_fallback(raw: dict, name: str = _FALLBACK, app=_EXPANDED_OPEN_AI):
+    for step in raw["steps"]:
+        llm = step.get("action_call_llm") or (step.get("step_condition") or {}).get(
+            "llm_decision"
+        )
+        if llm:
+            llm.update(fallback_model_name=name, fallback_business_plugin_app=app)
+    return raw
+
+
+def test_a_deprecated_fallback_is_refused_and_diff_warns(
+    live_mcp_automation, monkeypatch
+):
+    _serve_llm_catalog(monkeypatch, deprecated={_FALLBACK: "kizen/lite"})
+    spec = _update_spec(live_mcp_automation, {"fallback_model_name": _FALLBACK}, {})
+    message = (
+        f"step 'llm0' fallback_model_name: {_FALLBACK} is deprecated. "
+        "Use kizen/lite instead."
+    )
+    with pytest.raises(PlanError, match=re.escape(message)):
+        plan_update_automation(spec)
+    assert diff_automation(spec)["warnings"] == [message]
+
+
+def _fallback_diff(spec: dict) -> list[tuple]:
+    return [
+        (d["path"].rsplit(".", 1)[1], d["before"], d["after"])
+        for d in diff_automation(spec)["diff"]
+        if "fallback" in d["path"]
+    ]
+
+
+@pytest.mark.parametrize("surface", ["call_llm", "llm_decision"])
+def test_update_and_diff_handle_a_live_fallback(request, surface):
+    if surface == "call_llm":
+        raw = _set_live_fallback(request.getfixturevalue("live_mcp_automation"))
+        spec, key = _update_spec(raw, {}, {}), "llm0"
+        for step in raw["steps"]:
+            step["action_call_llm"]["model_name"] = "kizen/lite"
+    else:
+        raw = _set_live_fallback(request.getfixturevalue("live_llm_decision"))
+        spec, key = _llm_decision_spec(raw, merge_field_validation="blank"), "decide"
+        for step in raw["steps"]:
+            if decision := (step.get("step_condition") or {}).get("llm_decision"):
+                decision["model_name"] = "kizen/lite"
+
+    def with_keys(**keys) -> dict:
+        out = _with_llm_keys(spec, **keys)
+        out["steps"][1:] = spec["steps"][1:]
+        return out
+
+    # Left out: kept, so not sent, and the dry run says so.
+    payload, keeps_live = _planned(spec)
+    assert _fallbacks(payload)[0] == ("-", "-")
+    assert key in keeps_live
+    assert _fallback_diff(spec) == []
+
+    removed = [
+        ("fallback_business_plugin_app_id", _OPEN_AI, None),
+        ("fallback_model_name", _FALLBACK, None),
+    ]
+    null = with_keys(fallback_model_name=None)
+    assert _fallbacks(_planned(null)[0])[0] == (None, None)
+    assert _fallback_diff(null) == removed
+
+    # The primary becomes the live fallback.
+    same = with_keys(model_name=_FALLBACK)
+    (op,) = plan_update_automation(same).operations
+    assert _fallbacks(op.payload)[0] == (None, None)
+    (warning,) = [w for w in op.preview["warnings"] if "fallback" in w]
+    assert warning.startswith(f"step '{key}': its new model, {_FALLBACK}, is also")
+    assert _fallback_diff(same) == removed
+    assert warning in diff_automation(same)["warnings"]
+
+
+def test_a_kizen_ai_fallback_set_again_is_no_change(live_mcp_automation):
+    """Its app reads back null (confirmed live 2026-12-22)."""
+    raw = _set_live_fallback(live_mcp_automation, "kizen/lite", None)
+    for step in raw["steps"]:
+        step["action_call_llm"]["model_name"] = "kizen/pro"
+    keys = {"fallback_model_name": "kizen/lite"}
+    app = {"fallback_business_plugin_app_id": _KIZEN_AI}
+    spec = _update_spec(raw, keys, {**keys, **app})
+    assert _fallback_diff(spec) == []
+    assert _fallbacks(_planned(spec)[0]) == [("-", "-")] * 2
+
+
+def test_an_unset_live_fallback_is_left_out_of_the_payload(live_mcp_automation):
+    raw = _set_live_fallback(live_mcp_automation, None, None)
+    assert _fallbacks(live_to_payload(raw)) == [("-", "-")] * 2
+
+
+@pytest.mark.parametrize("step_type", ["call_llm", "condition"])
+def test_steps_edit_and_a_live_fallback(patch_live_lookups, monkeypatch, step_type):
+    """The live fallback is deprecated, which matters only to a new one."""
+    from kizen_builder.tools.automations import normalize_step_patch
+
+    _serve_llm_catalog(monkeypatch, deprecated={_FALLBACK: None})
+    field = _block_field_for(step_type)
+    pair = {
+        "fallback_model_name": _FALLBACK,
+        "fallback_business_plugin_app_id": _OPEN_AI,
+    }
+
+    def block(**keys) -> dict:
+        llm = {"model_name": "kizen/pro", "prompt": "Hi", **keys}
+        if step_type == "call_llm":
+            return llm
+        return {"type": "llm_decision", "llm_decision": llm}
+
+    live = {"key": "s", "type": step_type, field: block(**pair)}
+    payload = {**_LIVE_PAYLOAD, "steps": [live]}
+
+    def edited(warnings: list | None = None, **keys) -> tuple:
+        step = {"type": step_type, **normalize_step_patch(
+            {field: block(**keys)}, "s", step_type, payload, "patients", warnings
+        )}  # fmt: skip
+        return _fallbacks({"steps": [step]})[0]
+
+    kept = (_FALLBACK, _OPEN_AI)
+    assert edited() == edited(**pair) == edited(fallback_model_name=_FALLBACK) == kept
+    assert edited(fallback_model_name=None) == (None, None)
+    with pytest.raises(PlanError, match="the step's own model_name"):
+        edited(fallback_model_name="kizen/pro")
+    _serve_llm_catalog(monkeypatch)
+    warnings: list[str] = []
+    assert edited(warnings, model_name=_FALLBACK) == (None, None)
+    assert "its new model" in warnings[0]
+    with pytest.raises(PlanError, match="the step's own model_name"):
+        edited(model_name=_FALLBACK, **pair)
+
+
+@pytest.mark.parametrize("app", [_EXPANDED_OPEN_AI, None], ids=["app", "no-app"])
+def test_unrelated_writes_leave_a_live_fallback_out(live_mcp_automation, app):
+    """Kizen keeps what a PUT leaves out, and refuses a sent fallback that
+    equals the primary (confirmed live 2026-12-22)."""
+    import respx
+
+    from kizen_builder.tools import automations as auto_tools
+    from tests.conftest import AUTOMATIONS_URL
+
+    raw = _set_live_fallback(live_mcp_automation, "kizen/pro", app)
+    for step in raw["steps"]:
+        step["action_call_llm"]["model_name"] = "kizen/pro"
+    rows = [{"id": raw["id"], "api_name": raw["api_name"], "active": True}]
+    with respx.mock() as router:
+        router.get(AUTOMATIONS_URL).respond(json={"results": rows, "next": None})
+        router.get(f"{AUTOMATIONS_URL}/{raw['id']}").respond(json=raw)
+        put = router.put(f"{AUTOMATIONS_URL}/{raw['id']}").respond(json=raw)
+        shown = auto_tools.show_automation(raw["api_name"])["payload"]
+        auto_tools.roundtrip_automation(raw["api_name"], execute=True)
+        report = auto_tools.patch_steps(
+            raw["api_name"], lambda p, r: p["steps"], execute=True
+        )["report"]
+    kept = [("kizen/pro", _OPEN_AI if app else "-")] * 2
+    assert _fallbacks(shown) == _fallbacks({"steps": report}) == kept
+    assert put.call_count == 2
+    for call in put.calls:
+        assert _fallbacks(json.loads(call.request.content)) == [("-", "-")] * 2
+
+
+def test_semantic_diff_never_shows_an_apps_secrets(live_mcp_automation):
+    before = live_mcp_automation
+    after = _set_live_fallback(copy.deepcopy(before))
+    after["steps"][0]["action_call_llm"]["business_plugin_app"] = _EXPANDED_OPEN_AI
+    lines = semantic_diff(before, after)
+    assert _OPEN_AI in [line[2] for line in lines]
+    assert "sk-****" not in json.dumps(lines)
 
 
 def test_find_relationship_field_auto_detects_unambiguous_hop(monkeypatch):
@@ -8465,16 +8721,6 @@ def test_create_related_entity_field_values_is_a_plan_error(patch_live_lookups):
 @pytest.mark.parametrize(
     "step_type, block, key",
     [
-        (
-            "call_llm",
-            {"model_name": "kizen/pro", "prompt": "Hi"},
-            "fallback_model_name",
-        ),
-        (
-            "file_content_extraction",
-            {"model_name": "kizen/pro", "prompt": "Hi"},
-            "fallback_model_name",
-        ),
         (
             "call_llm",
             {"model_name": "kizen/pro", "prompt": "Hi"},

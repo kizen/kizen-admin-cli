@@ -167,6 +167,7 @@ def roundtrip_automation(api_name: str, execute: bool = False) -> dict[str, Any]
     structural validation problems, and — when executed — the drift between
     the before/after GET responses (empty list = PASS).
     """
+    from kizen_builder.tools.planners.automations import omit_unchanged_fallbacks
     from kizen_builder.translate import (
         live_to_payload,
         semantic_diff,
@@ -181,6 +182,9 @@ def roundtrip_automation(api_name: str, execute: bool = False) -> dict[str, Any]
             raise LookupError(f"no automation with api_name '{api_name}'")
         before = auto_api.get_automation(client, match["id"])
         payload = live_to_payload(before)
+        payload["steps"] = omit_unchanged_fallbacks(
+            payload["steps"], before.get("steps") or []
+        )
         problems = validate_payload(payload)
         result: dict[str, Any] = {
             "env": config.name,
@@ -313,7 +317,10 @@ def patch_steps(
     ``step_keys`` maps each step's key in the report to the key a read gives
     it after the write: planned, then read from the re-GET once applied.
     """
-    from kizen_builder.tools.planners.automations import inactive_start_targets
+    from kizen_builder.tools.planners.automations import (
+        inactive_start_targets,
+        omit_unchanged_fallbacks,
+    )
     from kizen_builder.translate import (
         exit_loop_dead_end_warnings,
         live_to_payload,
@@ -329,6 +336,9 @@ def patch_steps(
         before, listing = _fetch_with_listing(client, api_name)
         payload = live_to_payload(before)
         report = mutate(payload, before)
+        payload["steps"] = omit_unchanged_fallbacks(
+            payload["steps"], before.get("steps") or []
+        )
         resolve_exit_loop_targets(payload["steps"])
         problems = validate_payload(payload)
         calls = [s for s in payload["steps"] if s["type"] == "call_automation"]
@@ -693,9 +703,10 @@ def normalize_step_patch(
     (`_render_text_html`, `_resolve_llm_plugin_app`, `_built_block_problem`).
     A `stop_execution` block keeps the live step's `action` and `notify`
     where it leaves them out, and gets `stop_and_complete` when neither has
-    an action. An AI step keeps the live `output_format` when the patch leaves
-    it out. An initialize_variable keeps the live `is_return_variable`
-    when the patch leaves it out.
+    an action. An AI step keeps the live `output_format` and fallback model
+    when the patch leaves them out (see `_settle_live_fallback`). An
+    initialize_variable keeps the live `is_return_variable` when the patch
+    leaves it out.
     """
     from pydantic import ValidationError
     from pydantic_core import InitErrorDetails
@@ -714,6 +725,7 @@ def normalize_step_patch(
         _render_text_html,
         _resolve_goal_trigger_stages,
         _resolve_llm_plugin_app,
+        _settle_live_fallback,
         plugin_binding_warnings,
     )
     from kizen_builder.tools.plans import PlanError
@@ -779,7 +791,13 @@ def normalize_step_patch(
         if keep_return_variable:
             built["variable"] = {**built["variable"], "is_return_variable": True}
         patch[cfg_key] = built
-        _resolve_llm_plugin_app(step_type, key, patch[cfg_key], ctx)
+        live_block = next(
+            (s.get(cfg_key) for s in payload["steps"] if s["key"] == key), None
+        )
+        _, removed = _settle_live_fallback(step_type, key, built, live_block)
+        if removed and warnings is not None:
+            warnings.append(removed)
+        _resolve_llm_plugin_app(step_type, key, built, ctx, live_block)
         problem = _built_block_problem(step_type, key, patch[cfg_key], auto, ctx)
         if problem:
             raise PlanError(problem)

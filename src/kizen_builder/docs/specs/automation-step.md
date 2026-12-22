@@ -95,7 +95,8 @@ Consequences worth knowing:
   complete config block, not a partial one. Three exceptions: a
   `stop_execution` block keeps the live `action` and `notify` it leaves
   out, and gets `stop_and_complete` when the step has no action; an AI step
-  keeps its live `output_format`, which `null` removes; an
+  keeps its live `output_format`, and an AI step or `llm_decision` its live
+  `fallback_model_name`, which `null` removes; an
   `initialize_variable` keeps its variable's live `is_return_variable`
   when the patch leaves it out.
 - **`add` inserts into the chain by default** — the parent's children move under
