@@ -23,8 +23,10 @@ from kizen_builder.cli._shared import (
     err_console,
     read_json_file,
 )
+from kizen_builder.cli._where_used import render_where_used
 from kizen_builder.cli.forms_fields import add_field_commands
 from kizen_builder.tools import forms as form_tools
+from kizen_builder.tools import references as ref_tools
 from kizen_builder.tools.planners import forms as form_planners
 
 
@@ -57,7 +59,7 @@ def _build_form_like_app(
 def _add_read_commands(
     form_app: typer.Typer, *, base_path: str, kind: Literal["form", "survey"]
 ) -> None:
-    """`list` and `get`."""
+    """`list`, `get` and `where-used`."""
     Title = kind.capitalize()
 
     @form_app.command("list")
@@ -171,6 +173,26 @@ def _add_read_commands(
                 out.Column("id", "id"),
             ],
         )
+
+    @form_app.command(
+        "where-used",
+        epilog="Where-used endpoint and what it reports: see `kizen docs show form`",
+    )
+    def _where_used(
+        identifier: str = typer.Argument(..., help=f"{Title} api_name or UUID."),
+        output: str = OUTPUT_OPTION,
+        json_out: bool = JSON_OPTION,
+    ) -> None:
+        """List what uses a form/survey: automations, dashboards and more.
+
+        `delete` shows the same in its preview as `used_by`, and still deletes.
+        """
+        fmt = out.resolve_format(output, json_out)
+        with cli_errors(LookupError, ref_tools.WhereUsedRefused):
+            result = ref_tools.form_where_used(
+                identifier, base_path=base_path, kind=kind
+            )
+        render_where_used(result, fmt, f"{kind} '{result['target'][kind]}'")
 
 
 def _add_write_commands(

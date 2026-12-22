@@ -16,6 +16,12 @@ called out explicitly under **Changed** or **Removed**.
 
 ### Added
 
+- **`kizen objects where-used`**, **`kizen forms where-used`** and **`kizen
+  surveys where-used`** list what uses an object (Contacts and other built-ins
+  included), a form or a survey: automations down to the step or trigger,
+  dashboards, homepages, filter groups, messages, broadcasts and more.
+  `objects delete`, `forms delete` and `surveys delete` show the same as a
+  `used_by` line in their preview and still delete.
 - **Boolean and blank checks on an automation variable in the filter DSL.**
   `{"variable_value": "<flag>", "op": "=", "value": true}` and `"op":
   "is_blank"` / `"not_blank"` on any variable, in condition, search and
@@ -37,6 +43,9 @@ called out explicitly under **Changed** or **Removed**.
   name or short code; otherwise the whole text is the value, so a mistyped type
   now reaches the script. `C:d` still reads as a date; add `:string` to keep
   such a value whole.
+- **A form or survey named by api_name is never mistaken for another one whose
+  display name is the same text.** The api_name now wins, wherever a spec or
+  command takes either.
 - **A global automation's condition step can use the filter DSL for variable
   rules.** `variable_value` clauses and `record_variable` field rules compile
   on an automation with no target object; a clause that tests the

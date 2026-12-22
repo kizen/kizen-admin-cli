@@ -63,6 +63,11 @@ def live(monkeypatch):
         monkeypatch.setattr(
             object_planners, "active_record_ids", lambda api_name: list(record_ids)
         )
+        monkeypatch.setattr(
+            object_planners.ref_tools,
+            "preview_used_by",
+            lambda call, command: "nothing found",
+        )
 
         def fake_get_object(api_name):
             if api_name != obj["api_name"]:

@@ -2464,14 +2464,15 @@
 │ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ list       List forms/surveys in the configured env.                                             │
-│ get        Show one form/survey: metadata and fields.                                            │
-│ create     Create one form/survey from flags, or a JSON FormDef (--spec-file/stdin).             │
-│ update     Update one form/survey. Only the flags you set are changed.                           │
-│ set-ui     Set the visual page layout (form_ui) for one form/survey from a JSON page spec.       │
-│ delete     Delete one form/survey.                                                               │
-│ duplicate  Duplicate one form/survey.                                                            │
-│ fields     Manage the fields on a form.                                                          │
+│ list        List forms/surveys in the configured env.                                            │
+│ get         Show one form/survey: metadata and fields.                                           │
+│ where-used  List what uses a form/survey: automations, dashboards and more.                      │
+│ create      Create one form/survey from flags, or a JSON FormDef (--spec-file/stdin).            │
+│ update      Update one form/survey. Only the flags you set are changed.                          │
+│ set-ui      Set the visual page layout (form_ui) for one form/survey from a JSON page spec.      │
+│ delete      Delete one form/survey.                                                              │
+│ duplicate   Duplicate one form/survey.                                                           │
+│ fields      Manage the fields on a form.                                                         │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                                                     
  Usage: forms create [OPTIONS]                                                                      
@@ -2768,6 +2769,24 @@
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                                                     
  Spec shape (FormDef changes; pair with set-ui to render): see `kizen docs show form`               
+                                                                                                    
+                                                                                                    
+ Usage: forms where-used [OPTIONS] {identifier}                                                     
+                                                                                                    
+ List what uses a form/survey: automations, dashboards and more.                                    
+                                                                                                    
+ `delete` shows the same in its preview as `used_by`, and still deletes.                            
+                                                                                                    
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    identifier      <str>  Form api_name or UUID. [required]                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --output  -o      <str>  Output format: table (default), json, or csv.                           │
+│ --json                   Alias for --output json.                                                │
+│ --help                   Show this message and exit.                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                    
+ Where-used endpoint and what it reports: see `kizen docs show form`                                
                                                                                                     
                                                                                                     
  Usage: init [OPTIONS]                                                                              
@@ -3261,14 +3280,16 @@
 │ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ list    List objects in the configured env, custom and built-in (e.g. Contacts).                 │
-│ get     Show one object plus its categories and fields.                                          │
-│ create  Create one custom object (no fields/categories yet).                                     │
-│ update  Update one custom object. Only the flags you set are changed.                            │
-│ delete  Delete one custom object. Archives its active records first, with no email.              │
-│ stages  Manage a pipeline's stages — status, chance-to-close, order. These live at a dedicated   │
-│         endpoint distinct from the object's mirrored 'stage' field; `fields options` cannot      │
-│         manage them (see `objects get` for a read-only view of the same data).                   │
+│ list        List objects in the configured env, custom and built-in (e.g. Contacts).             │
+│ get         Show one object plus its categories and fields.                                      │
+│ create      Create one custom object (no fields/categories yet).                                 │
+│ update      Update one custom object. Only the flags you set are changed.                        │
+│ where-used  List what uses an object: automations, forms, other objects and more.                │
+│ delete      Delete one custom object. Archives its active records first, with no email.          │
+│ stages      Manage a pipeline's stages — status, chance-to-close, order. These live at a         │
+│             dedicated endpoint distinct from the object's mirrored 'stage' field; `fields        │
+│             options` cannot manage them (see `objects get` for a read-only view of the same      │
+│             data).                                                                               │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                                                     
  Usage: objects create [OPTIONS]                                                                    
@@ -3460,6 +3481,26 @@
 │                                                       response in `raw`.                         │
 │ --help                                                Show this message and exit.                │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                    
+ Usage: objects where-used [OPTIONS] {object_api_name}                                              
+                                                                                                    
+ List what uses an object: automations, forms, other objects and more.                              
+                                                                                                    
+ `objects delete` shows the same in its preview as `used_by`, and still                             
+ deletes.                                                                                           
+                                                                                                    
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    object_api_name      <str>  Object api_name (e.g. `client_client` for Contacts) or UUID.    │
+│                                  [required]                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --output  -o      <str>  Output format: table (default), json, or csv.                           │
+│ --json                   Alias for --output json.                                                │
+│ --help                   Show this message and exit.                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                    
+ Where-used endpoint and what it reports: see `kizen docs show objects`                             
+                                                                                                    
                                                                                                     
  Usage: permissions [OPTIONS] COMMAND [ARGS]...                                                     
                                                                                                     
@@ -5000,14 +5041,15 @@
 │ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ list       List forms/surveys in the configured env.                                             │
-│ get        Show one form/survey: metadata and fields.                                            │
-│ create     Create one form/survey from flags, or a JSON FormDef (--spec-file/stdin).             │
-│ update     Update one form/survey. Only the flags you set are changed.                           │
-│ set-ui     Set the visual page layout (form_ui) for one form/survey from a JSON page spec.       │
-│ delete     Delete one form/survey.                                                               │
-│ duplicate  Duplicate one form/survey.                                                            │
-│ fields     Manage the fields on a survey.                                                        │
+│ list        List forms/surveys in the configured env.                                            │
+│ get         Show one form/survey: metadata and fields.                                           │
+│ where-used  List what uses a form/survey: automations, dashboards and more.                      │
+│ create      Create one form/survey from flags, or a JSON FormDef (--spec-file/stdin).            │
+│ update      Update one form/survey. Only the flags you set are changed.                          │
+│ set-ui      Set the visual page layout (form_ui) for one form/survey from a JSON page spec.      │
+│ delete      Delete one form/survey.                                                              │
+│ duplicate   Duplicate one form/survey.                                                           │
+│ fields      Manage the fields on a survey.                                                       │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                                                     
  Usage: surveys create [OPTIONS]                                                                    
@@ -5304,6 +5346,24 @@
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                                                     
  Spec shape (FormDef changes; pair with set-ui to render): see `kizen docs show form`               
+                                                                                                    
+                                                                                                    
+ Usage: surveys where-used [OPTIONS] {identifier}                                                   
+                                                                                                    
+ List what uses a form/survey: automations, dashboards and more.                                    
+                                                                                                    
+ `delete` shows the same in its preview as `used_by`, and still deletes.                            
+                                                                                                    
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    identifier      <str>  Survey api_name or UUID. [required]                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --output  -o      <str>  Output format: table (default), json, or csv.                           │
+│ --json                   Alias for --output json.                                                │
+│ --help                   Show this message and exit.                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                    
+ Where-used endpoint and what it reports: see `kizen docs show form`                                
                                                                                                     
                                                                                                     
  Usage: team [OPTIONS] COMMAND [ARGS]...                                                            
@@ -5927,6 +5987,9 @@
 ===== forms update =====
 
 
+===== forms where-used =====
+
+
 ===== init =====
 
 
@@ -6030,6 +6093,9 @@
 
 
 ===== objects update =====
+
+
+===== objects where-used =====
 
 
 ===== permissions =====
@@ -6306,6 +6372,9 @@
 
 
 ===== surveys update =====
+
+
+===== surveys where-used =====
 
 
 ===== team =====

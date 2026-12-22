@@ -63,10 +63,13 @@ def resolve_form_id(
     except KizenAPIError as e:
         if e.status_code != 404:
             raise
-        # Fall back to a name/api_name scan of the list endpoint.
-        for f in forms_api.list_forms(client, base_path):
-            if identifier in (f.get("id"), f.get("api_name"), f.get("name")):
-                return f["id"], f.get("name") or identifier
+        # Fall back to scanning the list endpoint. An id or api_name wins over
+        # another form's display name.
+        forms = forms_api.list_forms(client, base_path)
+        for key in ("id", "api_name", "name"):
+            for f in forms:
+                if f.get(key) == identifier:
+                    return f["id"], f.get("name") or identifier
         raise LookupError(f"'{identifier}' not found under {base_path}") from e
 
 

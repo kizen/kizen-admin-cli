@@ -12,11 +12,14 @@ FieldDef-shaped machinery as activity fields (and custom-object fields).
 
 from __future__ import annotations
 
+import shlex
 from typing import Any, Literal
 
+from kizen_builder.api import references as ref_api
 from kizen_builder.config import load_env_config
 from kizen_builder.models.spec import FormDef, FormFieldDef
 from kizen_builder.models.spec.field_configs import check_type_blocks
+from kizen_builder.tools import references as ref_tools
 from kizen_builder.tools.form_ui import unplaced_fields
 from kizen_builder.tools.forms import FORMS_BASE_PATH, get_form, list_forms
 from kizen_builder.tools.objects import get_object
@@ -267,6 +270,11 @@ def plan_delete_form(
             "env": env,
             kind: current.get("name"),
             "n_submissions": current.get("n_submissions"),
+            "used_by": ref_tools.preview_used_by(
+                lambda c: ref_api.form_references(c, current["id"], kind),
+                f"kizen {kind}s where-used "
+                + shlex.quote(current.get("api_name") or identifier),
+            ),
         },
         existing_uuid=current["id"],
     )

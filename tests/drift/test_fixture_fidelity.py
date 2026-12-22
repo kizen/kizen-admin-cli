@@ -328,3 +328,32 @@ def test_permission_group_references_fixture_fidelity(drift_client):
         for g in perm_api.list_permission_groups(drift_client)
     ]
     _assert_references_fidelity(load_fixture("references/group_used.json"), bodies)
+
+
+# ---------------------------------------------------------------------------
+# 7. references/object_used.json vs. Contacts; form_used.json and
+#    survey_used.json vs. live forms and surveys
+# ---------------------------------------------------------------------------
+
+
+def test_object_references_fixture_fidelity(drift_client):
+    from kizen_builder.api import custom_objects as co_api
+    from kizen_builder.api.references import object_references
+
+    contacts = co_api.get_object(drift_client, "client_client")
+    body = object_references(drift_client, contacts["id"])
+    _assert_references_fidelity(load_fixture("references/object_used.json"), [body])
+
+
+@pytest.mark.parametrize("kind", ["form", "survey"])
+def test_form_references_fixture_fidelity(drift_client, kind):
+    from kizen_builder.api import forms as forms_api
+    from kizen_builder.api.references import form_references
+
+    bodies = [
+        form_references(drift_client, f["id"], kind)
+        for f in forms_api.list_forms(drift_client, f"/api/{kind}s")
+    ]
+    if not bodies:
+        pytest.skip(f"no live {kind}s to diff against")
+    _assert_references_fidelity(load_fixture(f"references/{kind}_used.json"), bodies)

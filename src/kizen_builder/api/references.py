@@ -8,9 +8,29 @@ that name the target. ``tools/references.py`` reads them all the same way.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from kizen_builder.api.client import KizenClient
+
+
+def object_references(client: KizenClient, object_id: str) -> dict[str, Any]:
+    """GET /api/references/custom-objects/{object_id}/.
+
+    The trailing slash is required, unlike on every other endpoint here:
+    without it, or with an api_name, Kizen answers an HTML 404. An unknown
+    UUID gets a JSON 404.
+    """
+    return client.get(f"/api/references/custom-objects/{object_id}/")
+
+
+def form_references(
+    client: KizenClient, form_id: str, kind: Literal["form", "survey"]
+) -> dict[str, Any]:
+    """GET /api/references/forms/{form_id}, or /surveys/{form_id}.
+
+    UUID only: an api_name gets an HTML 404, an unknown UUID a JSON 404.
+    """
+    return client.get(f"/api/references/{kind}s/{form_id}")
 
 
 def field_references(

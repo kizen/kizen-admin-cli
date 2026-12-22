@@ -136,6 +136,12 @@ automation steps).
   `GET /api/activities/{id}/references` for an activity type with one logged
   activity, one `schedule_activity` step and one `activity_logged` trigger,
   with one homepage dashlet taken from another type's body.
+  `object_used.json` is `GET /api/references/custom-objects/{id}/` for
+  Contacts, `form_used.json` is `GET /api/references/forms/{id}` and
+  `survey_used.json` is `GET /api/references/surveys/{id}`, each of the last
+  two with one automation trigger. All three are 2026-12-22 captures with form,
+  survey and automation names replaced; the object one is trimmed to at most
+  two entries a section.
 - `automations/llm_metadata.json` — the `llm` key of
   `GET /api/automation2/automations/metadata`, captured 2026-10-30 and
   trimmed to the `kizen` row and four `open_ai` models, with `secrets`
