@@ -9,7 +9,7 @@ from kizen_builder.api import references as ref_api
 from kizen_builder.config import load_env_config
 from kizen_builder.models.spec import FieldDef
 from kizen_builder.tools import references as ref_tools
-from kizen_builder.tools.objects import get_object
+from kizen_builder.tools.objects import find_category, get_object
 from kizen_builder.tools.plans import Plan, PlanError, PlanOperation
 
 _CARDINALITY_TO_WIRE_RELATION_TYPE = {
@@ -125,9 +125,9 @@ def _build_create_field_op(
     if not category:
         raise PlanError(
             f"category is required for field '{field_def.api_name}' "
-            "(display name of the target category, e.g. 'Condition Info')"
+            "(display name or UUID of the target category, e.g. 'Condition Info')"
         )
-    cat_match = next((c for c in obj["categories"] if c["name"] == category), None)
+    cat_match = find_category(obj, category)
     if cat_match is None:
         available = [c["name"] for c in obj["categories"]]
         raise PlanError(
@@ -144,14 +144,7 @@ def _build_create_field_op(
                 f"relation target object '{field_def.relation.target_object}' not found: {e}"
             ) from e
         if field_def.relation.target_category:
-            rel_cat = next(
-                (
-                    c
-                    for c in rel_obj["categories"]
-                    if c["name"] == field_def.relation.target_category
-                ),
-                None,
-            )
+            rel_cat = find_category(rel_obj, field_def.relation.target_category)
             if rel_cat is None:
                 available = [c["name"] for c in rel_obj["categories"]]
                 raise PlanError(
@@ -253,8 +246,11 @@ def plan_update_field(
             payload[wire_key] = changes[k]
             diff[wire_key] = ("…", changes[k])
 
-    if category and category != _category_name(obj, existing.get("category_id")):
-        cat_match = next((c for c in obj["categories"] if c["name"] == category), None)
+    if category and category not in (
+        existing.get("category_id"),
+        _category_name(obj, existing.get("category_id")),
+    ):
+        cat_match = find_category(obj, category)
         if cat_match is None:
             available = [c["name"] for c in obj["categories"]]
             raise PlanError(
@@ -264,7 +260,7 @@ def plan_update_field(
         payload["category"] = cat_match["id"]
         diff["category"] = (
             _category_name(obj, existing.get("category_id")),
-            category,
+            cat_match["name"],
         )
 
     action = "update" if payload else "skip"

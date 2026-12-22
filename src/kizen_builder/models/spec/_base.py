@@ -18,7 +18,18 @@ ApiName = Annotated[
 Letters, digits and underscores only. Kizen itself accepts a leading digit or
 underscore (``1099_forms``) and appends mixed-case suffixes on collision
 (``employee_m7SZCzg3``), so both must validate or those objects can't be
-referenced from a spec.
+referenced from a spec. Object references use ``ObjectApiName`` instead,
+because Kizen object api_names can contain ``-``.
+"""
+
+ObjectApiName = Annotated[
+    str,
+    StringConstraints(pattern=r"^[A-Za-z0-9_-]+$", min_length=1, max_length=100),
+]
+"""An object api_name as Kizen stores it.
+
+Objects built in the UI can hold a ``-`` (``example-pipeline_project``), so
+spec fields that name an existing object use this rather than ``ApiName``.
 """
 
 

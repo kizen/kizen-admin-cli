@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from kizen_builder.models.spec._base import (
     ApiName,
     FieldType,
+    ObjectApiName,
     RelationType,
     RelationCardinality,
 )
@@ -248,6 +249,7 @@ def build_payload_meta(model: BaseModel) -> dict[str, Any]:
 __all__ = [
     "ApiName",
     "FieldType",
+    "ObjectApiName",
     "RelationType",
     "RelationCardinality",
     "RelationConfig",

@@ -175,6 +175,7 @@ def insert_step(
     parent_key: str | None = None,
     branch: str = "",
     adopt_children: bool = True,
+    adopt_branch: str = "",
 ) -> dict[str, Any]:
     """Link a fully-built wire step into the graph.
 
@@ -185,7 +186,8 @@ def insert_step(
     without it the new step is a leaf. A ``next_or_finish`` or
     ``merge_branches`` child is never adopted, so under a loop the new step
     heads the body. ``parent_key=None`` inserts a new root above the current
-    one.
+    one. A new condition or goal that adopts children needs ``adopt_branch``,
+    the branch they continue on.
     """
     if any(s["key"] == new_step["key"] for s in payload["steps"]):
         raise PlanError(f"step key '{new_step['key']}' already exists")
@@ -195,6 +197,20 @@ def insert_step(
             raise PlanError(f"branch must be 'yes' or 'no', got '{branch}'")
         if parent is None or parent["type"] not in _BRANCHING_TYPES:
             raise PlanError("branch placement requires a condition or goal parent step")
+    elif parent is not None and parent["type"] in _BRANCHING_TYPES:
+        raise PlanError(
+            f"'{parent_key}' is a {parent['type']}: pass --branch yes or "
+            "--branch no to say which branch the new step goes on"
+        )
+    if adopt_branch:
+        if adopt_branch not in ("yes", "no"):
+            raise PlanError(f"adopt_branch must be 'yes' or 'no', got '{adopt_branch}'")
+        if new_step["type"] not in _BRANCHING_TYPES:
+            raise PlanError(
+                "--adopt-branch only applies when the new step is a condition or goal"
+            )
+        if not adopt_children:
+            raise PlanError("--adopt-branch and --leaf can't be used together")
 
     if parent is not None and parent["type"] == "exit_loop":
         raise PlanError(
@@ -215,12 +231,19 @@ def insert_step(
             "an exit_loop ends the loop, so steps after it never run; add it with "
             f"--leaf (it would adopt {', '.join(c['key'] for c in adopted)})"
         )
+    if adopted and new_step["type"] in _BRANCHING_TYPES and not adopt_branch:
+        raise PlanError(
+            f"a new {new_step['type']} would adopt "
+            f"{', '.join(c['key'] for c in adopted)}, and they need a branch: pass "
+            "--adopt-branch yes or --adopt-branch no to say which branch they "
+            "continue on, or --leaf to leave them where they are"
+        )
 
     report: dict[str, Any] = {"key": new_step["key"], "adopted": []}
     for child in adopted:
         child["parent_key"] = new_step["key"]
-        child["parent_yes_no"] = ""
-        child["parent_condition"] = ""
+        child["parent_yes_no"] = adopt_branch
+        child["parent_condition"] = adopt_branch
         report["adopted"].append(child["key"])
 
     new_step["parent_key"] = parent_key
@@ -240,6 +263,7 @@ def insert_loop(
     parent_key: str | None = None,
     branch: str = "",
     adopt_children: bool = True,
+    adopt_branch: str = "",
 ) -> dict[str, Any]:
     """Link a built loop, its ``next_or_finish`` and its item variable step.
 
@@ -248,7 +272,9 @@ def insert_loop(
     run once after the loop, as in Kizen's builder. The item variable step goes
     after the last ``initialize_variable``, since variables come first.
     """
-    report = insert_step(payload, loop, parent_key, branch, adopt_children)
+    report = insert_step(
+        payload, loop, parent_key, branch, adopt_children, adopt_branch
+    )
     insert_step(payload, closer, loop["key"])
     out: dict[str, Any] = {
         "key": loop["key"],
