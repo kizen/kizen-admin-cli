@@ -253,6 +253,13 @@ def _live_step_to_wire(
     if step_type == "go_to_automation_step":
         block = _rewire_go_to(block, step_keys, trigger_keys, where)
 
+    # Every AI step reads back an output_format and a fallback, null when
+    # unset. Sent, a null removes them, so an unset one stays out of the payload.
+    if step_type in _LLM_STEP_TYPES:
+        block = _without_unset_ai_keys(block)
+    elif step_type == "condition" and isinstance(block.get("llm_decision"), dict):
+        block["llm_decision"] = _without_unset_ai_keys(block["llm_decision"])
+
     builder = _STEP_BUILDERS.get(step_type)
     if builder is not None:
         _reject_unhonoured_keys(builder, block, where, live=True)
@@ -264,6 +271,13 @@ def _live_step_to_wire(
     else:
         p[cfg_key] = _generic_block(block)
     return p
+
+
+def _without_unset_ai_keys(llm: dict[str, Any]) -> dict[str, Any]:
+    unset = {k for k in ("output_format", "fallback_model_name") if llm.get(k) is None}
+    if "fallback_model_name" in unset:
+        unset.add("fallback_business_plugin_app")
+    return {k: v for k, v in llm.items() if k not in unset}
 
 
 def _rewire_go_to(
@@ -835,6 +849,8 @@ _VOLATILE_NESTED_KEYS = {"stats", "has_error", "step_error", "created"}
 # Derived mirrors of the parent linkage; stale copies corrupt UI rendering
 # and their ids rotate, so they are excluded from comparison.
 _DERIVED_CONDITION_KEYS = {"yes_steps", "no_steps", "groups"}
+# Read expanded, with the app's masked secrets, which a diff must not print.
+_EXPANDED_APP_KEYS = {"business_plugin_app", "fallback_business_plugin_app"}
 
 
 def canonicalize(raw: dict[str, Any]) -> dict[str, Any]:
@@ -844,7 +860,9 @@ def canonicalize(raw: dict[str, Any]) -> dict[str, Any]:
     position in order-sorted sequence and id-based cross-references become
     ``<step:N>`` markers. Nested object ids are dropped (compared by their
     remaining keys) except singleton ``{id: …}`` dicts, which have nothing
-    else to compare by.
+    else to compare by. An AI step's ``output_format`` is compared whole: its
+    schema can have a property named ``id`` or ``created``. The plugin app of
+    each of its models is compared by id.
     """
     steps = _sorted_steps(raw)
     idx = {s["id"]: n for n, s in enumerate(steps)}
@@ -861,7 +879,9 @@ def canonicalize(raw: dict[str, Any]) -> dict[str, Any]:
                     elif len(v) == 1:
                         out[k] = val
                     continue
-                out[k] = walk(val)
+                if k in _EXPANDED_APP_KEYS:
+                    val = _unwrap_id(val)
+                out[k] = val if k == "output_format" else walk(val)
             return out
         if isinstance(v, list):
             return [walk(x) for x in v]
@@ -1145,6 +1165,7 @@ def _normalize_wire_triggers(
     return out
 
 
+_NO_FALLBACK = {"fallback_model_name": None, "fallback_business_plugin_app_id": None}
 _GO_TO_BLOCK_FIELD = _block_field_for("go_to_automation_step")
 
 
@@ -1199,6 +1220,15 @@ def _normalize_wire_steps(
             field = _block_field_for(step_type)
             if isinstance(norm.get(field), dict):
                 norm[field] = _diffable_variable_block(step_type, norm[field])
+        field = _block_field_for(item["type"])
+        # A left-out schema or fallback reads the same as a null one.
+        if item["type"] in _LLM_STEP_TYPES and isinstance(norm.get(field), dict):
+            norm[field] = {"output_format": None, **_NO_FALLBACK, **norm[field]}
+        elif decision := _llm_config(item["type"], norm.get(field)):
+            norm[field] = {
+                **norm[field],
+                "llm_decision": {**_NO_FALLBACK, **decision},
+            }
         out[_wire_pair_label(pair)] = _with_default_description(norm)
     return out
 

@@ -781,23 +781,6 @@ def test_refused_read_is_a_cli_error(monkeypatch, verb: str) -> None:
     assert "new_setting would be lost on PUT" in result.stderr
 
 
-# Keys Kizen's 2026-11-23 release added, in the shapes read live 2026-11-25.
-# API-only, and a PUT that leaves them out keeps them, so they're never sent.
-_FALLBACK_APP = {
-    "id": "0b6f8f53-6f0e-4c39-9d5a-3f1c2a7e9b10",
-    "plugin_app_api_name": "openai",
-    "plugin_app_name": "OpenAI",
-    "disabled": False,
-    "secrets": [{"name": "api_key", "value": "sk-****"}],
-}
-_RELEASE_KEYS = {
-    "call_llm": {
-        "fallback_model_name": "openai/gpt-5.4-mini",
-        "fallback_business_plugin_app": _FALLBACK_APP,
-    },
-}
-
-
 # Keys Kizen's 2026-12-07 release added, in the shapes read live 2026-12-08:
 # read-only, so they're never sent.
 _ACTION_CONFIG = {
@@ -822,7 +805,6 @@ _DEC_07_KEYS = {
 @pytest.mark.parametrize(
     "fixture, release_keys",
     [
-        ("branching_test", _RELEASE_KEYS),
         ("call_llm_mcp", _DEC_07_KEYS),
         ("llm_comparison", _DEC_07_KEYS),
         ("plugin_code_steps", _DEC_07_KEYS),
@@ -842,7 +824,6 @@ def test_release_keys_are_read_and_never_sent(
         keys = release_keys.get(step["type"])
         if keys:
             assert not set(keys) & set(step[_block_field(step["type"])])
-    assert "sk-****" not in json.dumps(payload)
 
 
 def test_go_to_trigger_becomes_its_trigger_key() -> None:

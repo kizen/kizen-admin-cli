@@ -26,6 +26,20 @@ called out explicitly under **Changed** or **Removed**.
   takes `input_type: entity_variable_field` with `variable_name` and
   `field_ref`, the editor's Field on Record Variable. `kizen automations
   step-types show code_step` has an example.
+- **AI steps can return JSON that follows a schema.** `call_llm`,
+  `file_content_extraction` and `audio_transcription` take `output_format`, a
+  JSON Schema object: the workflow editor's JSON (JSON Schema) destination.
+  `steps get`, `automations get --json` and `diff` show the live schema.
+  `update` and `steps edit` keep it when the spec leaves it out, and `null`
+  removes it. `kizen automations step-types show call_llm --variant
+  json_schema` prints a step to start from.
+- **AI steps and LLM Decision conditions take a fallback model.** Set
+  `fallback_model_name` on `call_llm`, `file_content_extraction`,
+  `audio_transcription` or a condition's `llm_decision`, and the CLI fills in
+  its provider app. `steps get`, `automations get --json` and `diff` show the
+  live one. `update` and `steps edit` keep it when the spec leaves it out, and
+  `null` removes it. Changing `model_name` to the live fallback also removes
+  it, with a warning.
 - **Boolean and blank checks on an automation variable in the filter DSL.**
   `{"variable_value": "<flag>", "op": "=", "value": true}` and `"op":
   "is_blank"` / `"not_blank"` on any variable, in condition, search and
@@ -41,6 +55,9 @@ called out explicitly under **Changed** or **Removed**.
 
 ### Fixed
 
+- **`steps edit` and `roundtrip` no longer print a plugin app's masked
+  secrets** when an AI step's model moves to another provider. The change shows
+  the app's id.
 - **`kizen code test --input` keeps a value that contains a colon.**
   `--input host=https://example.com` gave the script `https`; now it gets the
   whole URL. Text after the last colon counts as a type only if it's a known

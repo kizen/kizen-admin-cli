@@ -493,6 +493,9 @@ def plan_update_automation(automation: dict[str, Any] | AutomationDef) -> Plan:
     auto = auto.model_copy(update={"active": resolved_active})
 
     payload, keeps_live, unkept = _update_payload(auto, ctx, current, checked.warnings)
+    payload["steps"] = omit_unchanged_fallbacks(
+        payload["steps"], current.get("steps") or []
+    )
     preview = _automation_preview(
         env, auto, payload, ctx, checked, live_active=live_active, current=current
     )
@@ -636,7 +639,8 @@ def _update_payload(
 ) -> tuple[dict[str, Any], list[str], list[str]]:
     """The PUT body `update` sends and `diff` compares against live, the
     keys of the steps and triggers that keep live settings, and a warning
-    per goal trigger whose live settings couldn't be paired."""
+    per goal trigger whose live settings couldn't be paired and per live
+    fallback model the update removes."""
     ctx.live_return_variables = {
         v["name"]
         for v in current.get("variables") or []
@@ -657,6 +661,27 @@ def _update_payload(
     if auto.concurrency_limit == "no_limit":
         payload.pop("concurrent_execution_behavior", None)
     payload, kept, unkept = _carry_omitted_step_keys(payload, auto, current)
+    # The build checked each schema the spec sets, so this finds only kept ones.
+    for step in payload["steps"]:
+        if step["type"] in _LLM_STEP_TYPES and (
+            problem := _output_format_problem(
+                step["key"], step[_block_field_for(step["type"])], kept=True
+            )
+        ):
+            raise PlanError(problem)
+    live_steps = {s["id"]: s for s in current.get("steps") or [] if s.get("id")}
+    for step in payload["steps"]:
+        field = _block_field_for(step["type"])
+        fallback_kept, removed = _settle_live_fallback(
+            step["type"],
+            step["key"],
+            step.get(field),
+            live_steps.get(step.get("id"), {}).get(field),
+        )
+        if fallback_kept and step["key"] not in kept:
+            kept.append(step["key"])
+        if removed:
+            unkept.append(removed)
     from kizen_builder.translate import exit_loop_problems, resolve_exit_loop_targets
 
     resolve_exit_loop_targets(payload["steps"])
@@ -701,13 +726,14 @@ class _KeptBlockKeys:
 _KEPT_LLM_PROMPT_KEYS = (
     _KeptBlockKeys(("merge_field_validation",), default="error_if_required"),
     _KeptBlockKeys(("is_advanced",)),
+    _KeptBlockKeys(("output_format",)),
 )
 
 # Config-block keys a PUT resets the same way, by step type (confirmed live
-# 2026-10-30). The exceptions are a stop's action and an update_variable's
-# value_resolution, which Kizen keeps when left out (confirmed live 2026-10-30
-# and 2026-11-11). They're carried so `diff` doesn't report them as removed,
-# and so a stop's two keys go together.
+# 2026-10-30). The exceptions are a stop's action, an update_variable's
+# value_resolution and an AI step's output_format, which Kizen keeps when left
+# out (confirmed live 2026-10-30, 2026-11-11 and 2026-12-22). They're carried so
+# `diff` doesn't report them as removed, and so a stop's two keys go together.
 _KEPT_BLOCK_KEYS: dict[str, tuple[_KeptBlockKeys, ...]] = {
     "schedule_activity": (
         _KeptBlockKeys(("target_variable",), write=lambda v: _unwrap_variable_name(v)),
@@ -2528,6 +2554,11 @@ def _build_step_payload(
     cfg_field = _block_field_for(step.step_type)
     spec_block = getattr(step, cfg_field, None)
     block_dict: dict[str, Any] = _to_dict(spec_block)
+    # `_to_dict` drops nulls, but these remove the live schema or fallback.
+    if step.step_type in _LLM_STEP_TYPES and spec_block is not None:
+        for k in ("output_format", "fallback_model_name"):
+            if k in spec_block.model_fields_set:
+                block_dict.setdefault(k, None)
     _reject_unhonoured_keys(builder, block_dict, f"step '{step.key}' {cfg_field}")
     _reject_unhonoured_goal_trigger_keys(
         step.step_type, block_dict, f"step '{step.key}'"
@@ -2579,16 +2610,16 @@ def _to_dict(block: Any) -> dict[str, Any]:
 def _normalize_llm_decision(ld: Any) -> Any:
     """llm_decision conditions read business_plugin_app expanded (including
     obfuscated secret values — never echo back); write takes
-    business_plugin_app_id. The fallback pair is never sent: it's API-only,
-    its app reads expanded the same way, and a PUT that leaves it out keeps
-    it (confirmed live 2026-11-25). ``is_model_deprecated`` is read-only, and
-    a sent value is ignored (confirmed live 2026-12-08)."""
+    business_plugin_app_id. The fallback's app reads and writes the same way.
+    ``is_model_deprecated`` is read-only, and a sent value is ignored
+    (confirmed live 2026-12-08)."""
     if not isinstance(ld, dict):
         return ld
     unsent = (
         "business_plugin_app",
         "fallback_model_name",
         "fallback_business_plugin_app",
+        "fallback_business_plugin_app_id",
         "is_model_deprecated",
     )
     out = {k: v for k, v in _strip(ld).items() if k not in unsent and v is not None}
@@ -2597,7 +2628,7 @@ def _normalize_llm_decision(ld: Any) -> Any:
     )
     if bpa_id:
         out["business_plugin_app_id"] = bpa_id
-    return out
+    return {**out, **_fallback_keys(ld)}
 
 
 # `yes_steps`/`no_steps` mirror the linkage that `parent_key`/`parent_yes_no`
@@ -2917,6 +2948,8 @@ def _built_block_problem(
         return _return_values_problem(key, block, auto, ctx)
     if step_type == "assign_team_member":
         return _assign_team_member_problem(key, block, auto, ctx)
+    if step_type in _LLM_STEP_TYPES and (problem := _output_format_problem(key, block)):
+        return problem
     if step_type == "call_llm":
         return _llm_tools_pairing_problem(key, block)
     if step_type == "create_related_entity":
@@ -3097,6 +3130,43 @@ def _llm_tools_pairing_problem(key: str, block: dict[str, Any]) -> str | None:
 _LLM_STEP_TYPES = ("call_llm", "file_content_extraction", "audio_transcription")
 
 
+def _output_format_problem(
+    key: str, block: dict[str, Any], *, kept: bool = False
+) -> str | None:
+    """Why a built AI step's ``output_format`` is wrong, or None. Kizen checks
+    the schema itself and the destination's type, with messages that name the
+    problem; `{}` it stores as no schema (confirmed live 2026-12-22). ``kept``
+    says the schema is the live one, which the author left out."""
+    schema = block.get("output_format")
+    if schema is None:
+        return None
+    if not isinstance(schema, dict):
+        return (
+            f"step '{key}': output_format must be a JSON Schema object, not a "
+            f"{type(schema).__name__}"
+        )
+    if not schema:
+        return (
+            f"step '{key}': output_format is empty, which Kizen stores as no "
+            "schema. Give it a JSON Schema, or null to remove the live one."
+        )
+    count = len(block.get("destinations") or [])
+    if count != 1 and kept:
+        return (
+            f"step '{key}': the live step has an output_format (JSON Schema), "
+            "which stays when it's left out, and it needs exactly one "
+            f"destination; this one has {count}. Give the step one destination, "
+            "or set output_format to null to remove the live schema."
+        )
+    if count != 1:
+        return (
+            f"step '{key}': a step with an output_format needs exactly one "
+            f"destination, and this one has {count}. Set output_format to null "
+            "to remove the schema."
+        )
+    return None
+
+
 def _llm_config(step_type: str, block: Any) -> dict[str, Any] | None:
     """The part of a step's config block that names its model: the block of
     an AI step, or a condition's ``llm_decision``. None for any other step."""
@@ -3109,53 +3179,194 @@ def _llm_config(step_type: str, block: Any) -> dict[str, Any] | None:
     return block if isinstance(block, dict) else None
 
 
-def _deprecated_model_problem(key: str, model_name: str, replacement: Any) -> str:
+def _fallback_pair(llm: dict[str, Any]) -> tuple[Any, str | None]:
+    """The fallback model and its plugin app's id, from a built block or a
+    live read, which expands the app."""
+    return llm.get("fallback_model_name"), (
+        llm.get("fallback_business_plugin_app_id")
+        or _unwrap_id(llm.get("fallback_business_plugin_app"))
+    )
+
+
+def _fallback_keys(block: dict[str, Any]) -> dict[str, Any]:
+    """The fallback keys a built LLM block sends: none when ``block`` leaves
+    the model out, both null for a null model, which removes the live one."""
+    name, app_id = _fallback_pair(block)
+    if "fallback_model_name" not in block:
+        if app_id:
+            raise PlanError("fallback_business_plugin_app_id needs fallback_model_name")
+        return {}
+    if name is None:
+        return {"fallback_model_name": None, "fallback_business_plugin_app_id": None}
+    # A Kizen AI fallback always reads back without its app, and another can
+    # (confirmed live 2026-12-22).
+    app = {"fallback_business_plugin_app_id": app_id} if app_id else {}
+    return {"fallback_model_name": name, **app}
+
+
+def _settle_live_fallback(
+    step_type: str, key: str, block: Any, live_block: Any
+) -> tuple[bool, str | None]:
+    """Put the live fallback on a built block that leaves it out, as Kizen
+    keeps it, and say whether it did. When the edit makes the primary that
+    same model, null the fallback instead and return a warning: Kizen would
+    save both as one model, which is no fallback (confirmed live 2026-12-22)."""
+    llm, live = _llm_config(step_type, block), _llm_config(step_type, live_block)
+    if not llm or not live or "fallback_model_name" in llm:
+        return False, None
+    name, app_id = _fallback_pair(live)
+    if name is None:
+        return False, None
+    if name == llm.get("model_name") != live.get("model_name"):
+        llm.update(fallback_model_name=None, fallback_business_plugin_app_id=None)
+        return False, (
+            f"step '{key}': its new model, {name}, is also its live fallback "
+            "model, so the fallback is removed. Set fallback_model_name to use "
+            "another one."
+        )
+    llm["fallback_model_name"] = name
+    if app_id:
+        llm["fallback_business_plugin_app_id"] = app_id
+    return True, None
+
+
+def omit_unchanged_fallbacks(
+    steps: list[dict[str, Any]], live_steps: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """A PUT's steps without each fallback that is already the live one.
+    Copies, so a preview of ``steps`` still shows what is kept.
+
+    Kizen keeps what's left out but checks what's sent, so a live fallback it
+    no longer accepts would fail an edit of anything else: one that equals the
+    primary does (confirmed live 2026-12-22)."""
+    live_by_id = {s["id"]: s for s in live_steps if s.get("id")}
+    out = []
+    for step in steps:
+        field = _block_field_for(step["type"])
+        live_block = live_by_id.get(step.get("id"), {}).get(field)
+        llm = _llm_config(step["type"], step.get(field))
+        live = _llm_config(step["type"], live_block)
+        if llm and live and _fallback_pair(llm) == _fallback_pair(live):
+            llm = {
+                k: v
+                for k, v in llm.items()
+                if k not in ("fallback_model_name", "fallback_business_plugin_app_id")
+            }
+            if step["type"] == "condition":
+                llm = {**step[field], "llm_decision": llm}
+            step = {**step, field: llm}
+        out.append(step)
+    return out
+
+
+def _deprecated_model_problem(
+    where: str, model_name: str, replacement: Any, *, fallback: bool = False
+) -> str:
     fix = (
         f"Use {replacement} instead."
         if isinstance(replacement, str) and replacement
         else "Pick a current model from kizen automations llm-models."
     )
-    return (
-        f"step '{key}': {model_name} is deprecated, and Kizen refuses to save a "
-        f"step that uses it. {fix}"
-    )
+    refused = "" if fallback else ", and Kizen refuses to save a step that uses it"
+    return f"{where}: {model_name} is deprecated{refused}. {fix}"
+
+
+# The catalog flag a fallback needs on each step type, and its column in
+# `kizen automations llm-models`.
+_LLM_SUPPORT = {
+    "call_llm": ("supports_call", "call"),
+    "file_content_extraction": ("supports_extraction", "extract"),
+    "audio_transcription": ("supports_transcription", "transcribe"),
+    "condition": ("supports_decision", "decision"),
+}
 
 
 def _resolve_llm_plugin_app(
-    step_type: str, key: str, block: dict[str, Any], ctx: LiveContext
+    step_type: str,
+    key: str,
+    block: dict[str, Any],
+    ctx: LiveContext,
+    live_block: dict[str, Any] | None = None,
 ) -> None:
     """Fill an LLM block's ``business_plugin_app_id`` from the business's
-    catalog, as the Kizen UI does. The write accepts a block without one,
-    or with another provider's, and stores it that way.
+    catalog, as the Kizen UI does, and its fallback's. The write accepts a
+    primary without one, or with another provider's, and stores it that way.
 
     Refuses a model the catalog marks deprecated, which Kizen refuses to
-    save; `diff` collects the message in ``ctx.deprecated_models`` instead."""
+    save; `diff` collects the message in ``ctx.deprecated_models`` instead.
+    ``live_block`` is the live step's, in `steps edit`: a fallback that is
+    already live isn't sent, so it isn't checked."""
     llm = _llm_config(step_type, block)
     if not llm or not llm.get("model_name"):
         return
-    model_name, bpa_id = llm["model_name"], llm.get("business_plugin_app_id")
+    _resolve_model_app(step_type, key, llm, ctx)
+    name, app_id = _fallback_pair(llm)
+    if name is None:
+        return
+    live = _llm_config(step_type, live_block) or {}
+    live_name, live_app_id = _fallback_pair(live)
+    unchanged = name == live_name and app_id in (None, live_app_id)
+    if name == llm["model_name"] and not (unchanged and live.get("model_name") == name):
+        raise PlanError(
+            f"step '{key}': fallback_model_name is {name}, the step's own "
+            "model_name. Pick another model, or null for no fallback."
+        )
+    if not unchanged:
+        _resolve_model_app(step_type, key, llm, ctx, fallback=True)
+        # Kizen AI's app isn't stored for a fallback: it saves with or without
+        # the id and reads back null (confirmed live 2026-12-22). Left out, so
+        # `diff` and `omit_unchanged_fallbacks` see it as unchanged.
+        if name.startswith("kizen/"):
+            llm.pop("fallback_business_plugin_app_id", None)
+    elif live_app_id:
+        llm["fallback_business_plugin_app_id"] = live_app_id
+
+
+def _resolve_model_app(
+    step_type: str,
+    key: str,
+    llm: dict[str, Any],
+    ctx: LiveContext,
+    *,
+    fallback: bool = False,
+) -> None:
+    """`_resolve_llm_plugin_app` for one of a block's two models. Only a
+    fallback must be in the catalog, with support for the step type."""
+    prefix = "fallback_" if fallback else ""
+    app_key = f"{prefix}business_plugin_app_id"
+    where = f"step '{key}'" + (" fallback_model_name" if fallback else "")
+    model_name, bpa_id = llm[f"{prefix}model_name"], llm.get(app_key)
     try:
-        if not bpa_id:
-            llm["business_plugin_app_id"] = ctx.llm_plugin_app_id(model_name)
+        if fallback or not bpa_id:
+            catalog_id = ctx.llm_plugin_app_id(model_name)
+            llm[app_key] = bpa_id or catalog_id
         rows = ctx.llm_models()
     except PlanError as e:
-        raise PlanError(f"step '{key}': {e}") from e
+        raise PlanError(f"{where}: {e}") from e
     expected = next((r for r in rows if r["model_value"] == model_name), None)
+    if fallback:
+        flag, column = _LLM_SUPPORT[step_type]
+        if expected is None or not expected.get(flag):
+            raise PlanError(
+                f"{where}: {model_name} can't run this step. Pick a model with a "
+                f"mark under '{column}' in kizen automations llm-models."
+            )
     if expected and expected.get("is_deprecated"):
         problem = _deprecated_model_problem(
-            key, model_name, expected.get("suggested_replacement")
+            where, model_name, expected.get("suggested_replacement"), fallback=fallback
         )
         if ctx.refuse_unsaveable_steps:
             raise PlanError(problem)
-        ctx.deprecated_models[key] = problem
+        # `diff` looks a primary up by its step key.
+        ctx.deprecated_models[where if fallback else key] = problem
     if not bpa_id:
         return
     owner = next((r for r in rows if r["business_plugin_app_id"] == bpa_id), None)
     if owner and expected and expected["business_plugin_app_id"] != bpa_id:
         raise PlanError(
-            f"step '{key}': business_plugin_app_id {bpa_id} is "
+            f"step '{key}': {app_key} {bpa_id} is "
             f"{owner['provider_name']}'s, but {model_name} is a "
-            f"{expected['provider_name']} model. Leave business_plugin_app_id "
+            f"{expected['provider_name']} model. Leave {app_key} "
             "out and the CLI uses this business's own."
         )
 
@@ -4480,12 +4691,13 @@ def _normalize_variable(v: Any) -> Any:
     "run_tools_as_id",
     "max_sequential_turns",
     "tool_failure_policy",
+    "output_format",
+    "fallback_model_name",
+    "fallback_business_plugin_app_id",
+    "fallback_business_plugin_app",
     unsent_on_read=(
-        # API-only, and a PUT that leaves them out keeps them (confirmed live
+        # API-only, and a PUT that leaves it out keeps it (confirmed live
         # 2026-11-25).
-        "fallback_model_name",
-        "fallback_business_plugin_app",
-        "output_format",
         "input_value_source",
         # Read-only; a sent value is ignored (confirmed live 2026-12-08).
         "is_model_deprecated",
@@ -4533,7 +4745,9 @@ def _step_call_llm(
     turns = block.get("max_sequential_turns")
     out["max_sequential_turns"] = 25 if turns is None else turns
     out["tool_failure_policy"] = block.get("tool_failure_policy") or "never_fail"
-    return out
+    if "output_format" in block:
+        out["output_format"] = block["output_format"]
+    return {**out, **_fallback_keys(block)}
 
 
 def _tool_ref_uuid(
@@ -4597,13 +4811,12 @@ _LLM_FILE_STEP_KEYS = (
     "is_advanced",
     "data_type",
     "merge_field_validation",
+    "output_format",
+    "fallback_model_name",
+    "fallback_business_plugin_app_id",
+    "fallback_business_plugin_app",
 )
 _LLM_FILE_STEP_UNSENT = (
-    # API-only, and a PUT that leaves them out keeps them (confirmed live
-    # 2026-11-25).
-    "fallback_model_name",
-    "fallback_business_plugin_app",
-    "output_format",
     # Read-only; a sent value is ignored (confirmed live 2026-12-08).
     "is_model_deprecated",
 )
@@ -4686,7 +4899,10 @@ def _llm_file_step(
     if block.get("is_advanced") is not None:
         out["is_advanced"] = block["is_advanced"]
     out["data_type"] = FIXED_DATA_TYPES[step_type]
-    return {k: v for k, v in out.items() if v is not None}
+    out = {k: v for k, v in out.items() if v is not None}
+    if "output_format" in block:
+        out["output_format"] = block["output_format"]
+    return {**out, **_fallback_keys(block)}
 
 
 def _resolve_llm_destinations(

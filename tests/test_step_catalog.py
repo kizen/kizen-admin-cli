@@ -471,6 +471,12 @@ def test_assign_team_member_variants_build_a_payload(patch_live_lookups):
         assert "field_ref" not in block
 
 
+def test_call_llm_variants_build_a_payload(patch_live_lookups):
+    for variant, block in _built_variants("call_llm", **{"<model_name>": "kizen/pro"}):
+        assert block["destinations"][0]["variable"] == "made"
+        assert block.get("output_format") == variant.block.get("output_format")
+
+
 def test_modify_related_entities_variant_builds_a_payload(patch_live_lookups):
     for variant, block in _built_variants("modify_related_entities"):
         assert block["fields_to_modify"], variant.name
@@ -497,6 +503,10 @@ _MOVED_NOTES = [
     ("audio_transcription", "single-valued"),
     ("call_llm", "is_advanced: true"),
     ("call_llm", "MCP tools"),
+    ("call_llm", "`output_format` takes a JSON Schema object"),
+    ("file_content_extraction", "`output_format` takes a JSON Schema object"),
+    ("call_llm", "`fallback_model_name` sets"),
+    ("condition", "`fallback_model_name`"),
     ("notify_member_via_email", "A template"),
     ("stop_execution", "pause_and_error"),
     ("schedule_activity", "19:48"),

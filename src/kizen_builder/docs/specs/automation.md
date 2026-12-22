@@ -36,7 +36,7 @@ This page holds the graph and what an update keeps.
 | `name` | string | **Required.** |
 | `api_name` | string | `^[A-Za-z0-9_]+$`. Left out, it defaults to `name` slugified (`Follow Up` → `follow_up`). |
 | `type` | enum | `record_based` (default) or `global`. |
-| `target_object` | api_name | **Required for `record_based`.** api_name of the object, as Kizen stores it (may contain `-`). |
+| `target_object` | api_name | **Required for `record_based`.** As Kizen stores it; may contain `-`. |
 | `active` | bool \| null | Left out on create, `false`: author inactive, then `automations activate`. Left out on update, the live value stays. |
 | `folder` | string | Folder name or UUID (`kizen automations folders list`). Left out on update, the current folder stays. |
 | `trigger_throttle_seconds` | number | 0–172800 seconds; `0` is off. Create default `0.5`. |
@@ -63,8 +63,7 @@ This page holds the graph and what an update keeps.
 To rejoin branches rather than repeat their tail, make the `condition`, `goal`
 or `branch` step a **branch group initiator** (`is_branch_group_initiator:
 true`) with one `merge_branches` child, which has no `parent_branch`. The steps
-after the merge hang off it. Confirmed live 2026-09-28 (conditions and
-branches) and 2026-09-29 (goals).
+after the merge hang off it. Confirmed live 2026-09-29.
 
 ```json
 { "key": "check", "parent_key": null, "step_type": "condition", "order": 0,
@@ -161,7 +160,8 @@ mention it never turns a running automation off), `folder`,
 concurrency pair and webhook auth; and on a step or trigger whose `id`
 matches, its descriptions, skip and failure settings, and per-type settings a
 Kizen PUT would reset, such as an LLM step's `merge_field_validation` and MCP
-server, a stop's `action`, a plugin step's `preview_user_id`, an
+server, an AI step's or `llm_decision`'s `fallback_model_name`, a stop's
+`action`, a plugin step's `preview_user_id`, an
 `update_variable`'s `value_resolution`, an `initialize_variable`'s
 `is_return_variable`, an `exit_loop`'s target loop, a
 `schedule_activity`'s `target_variable`, a `find_single_record`'s no-match,
@@ -175,7 +175,8 @@ same type (for Activity Logged, the same activity type) when the goal has
 exactly one such trigger in the spec and live. Otherwise its settings aren't
 kept, and `--dry-run` and `diff` warn, naming the trigger. An explicit value always
 wins, `""` and `false` included; `description: ""` gets the type's default
-text. Settings the CLI doesn't model, like an AI step's fallback model, stay.
+text. A fallback model is removed, with a warning, when the spec changes
+`model_name` to that same model.
 
 ### Where-used
 

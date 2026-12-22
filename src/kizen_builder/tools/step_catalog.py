@@ -869,6 +869,10 @@ _CONDITION = Guide(
     ),
     notes=(
         *_FILTER_NOTES,
+        "An `llm_decision` takes `fallback_model_name`, a second model marked "
+        "under decision in `kizen automations llm-models`. There's none by "
+        "default, `null` removes it, and an update that leaves it out keeps "
+        "the live one (confirmed live 2026-12-22).",
         "A variable in a clause must be declared by an initialize_variable "
         "step. A text or email field takes a single string variable, with = "
         "or contains; the other field types take an array (a team-member "
@@ -1695,11 +1699,31 @@ _AI_STEP_ITEMS = (
     "models are bare. Leave `business_plugin_app_id` out: the CLI fills it, "
     "so the step reads back like one saved in the UI (confirmed live "
     "2026-10-30). A deprecated model is refused at plan time, and `diff` "
-    "warns.",
+    "warns. `fallback_model_name` sets the UI's Fallback Model, any other "
+    "listed model that supports the step; there's none by default. `null` "
+    "removes it; left out, `update` and `steps edit` keep the live one, except "
+    "when `model_name` becomes that same model, which removes it with a "
+    "warning (confirmed live 2026-12-22, on save; when Kizen switches to it "
+    "isn't tested here).",
     "**`merge_field_validation: default_to_unknown`** puts the fixed text "
     '"Unknown" in place of a blank merge field; `error_if_required`, a new '
     "step's default, fails the step instead (confirmed live against the "
     "builder UI).",
+    "**JSON output.** `output_format` takes a JSON Schema object, the UI's "
+    "JSON (JSON Schema) destination, so the prompt needn't describe the "
+    "shape. The top level must be `type: object`, and a nullable property is "
+    '`"anyOf": [{"type": "string"}, {"type": "null"}]`: a list of types 400s. '
+    "The step needs exactly one destination, "
+    "a string variable or a long text field on the record or a related one. "
+    "`null` removes the schema; left out, `update` and `steps edit` keep the "
+    'live one. A transcription-only model 400s with "Transcription models do '
+    'not support an output format": pick one `llm-models` also lists for call '
+    "(all confirmed live 2026-12-22, on save). From Kizen's docs, not tested "
+    "here: an answer that doesn't match the schema is retried once, then the "
+    "step fails; merge fields in a schema aren't filled; and OpenAI models "
+    "expect every property in `required` and `additionalProperties: false` on "
+    "every object. What a schema can hold: https://developer.kizen.com/docs/"
+    "concepts/agentic-workflows/agentic-workflow-ai-agents/json-schema-output",
 )
 _MCP_TOOLS = (
     "**MCP tools** (confirmed live 2026-10-27). Set `mcp_server` and "
@@ -1713,6 +1737,35 @@ _EXTRACTION = Guide(
     notes=(_EXTRACTION_INPUT, _numbered("AI steps:", *_AI_STEP_ITEMS)),
 )
 _CALL_LLM = Guide(
+    variants=(
+        Variant(
+            "minimal",
+            "Write the model's answer to a variable.",
+            {
+                "model_name": "<model_name>",
+                "prompt": "Summarize this record in one sentence.",
+                "destinations": [{"variable": "<variable name>"}],
+            },
+        ),
+        Variant(
+            "json_schema",
+            "Write JSON that follows a schema to a string variable.",
+            {
+                "model_name": "<model_name>",
+                "prompt": "Rate the priority of this record and say why.",
+                "destinations": [{"variable": "<variable name>"}],
+                "output_format": {
+                    "type": "object",
+                    "properties": {
+                        "priority": {"enum": ["low", "medium", "high"]},
+                        "reason": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                    },
+                    "required": ["priority", "reason"],
+                    "additionalProperties": False,
+                },
+            },
+        ),
+    ),
     notes=(_numbered("AI steps:", *_AI_STEP_ITEMS, _MCP_TOOLS), _MERGE_FIELDS_NOTE),
 )
 _SENDS_TEXT = Guide(notes=(_MERGE_FIELDS_NOTE,))
