@@ -4770,7 +4770,7 @@
 │ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ list    List a connector's seeded objects and the columns each one exposes.                      │
+│ list    List a connector's seeded objects and the fields each one is saved with.                 │
 │ add     Seed a connector from another Kizen object's records.                                    │
 │ remove  Stop seeding a connector from an object.                                                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -4805,11 +4805,13 @@
                                                                                                     
  Usage: smart-connectors seeds list [OPTIONS] {connector}                                           
                                                                                                     
- List a connector's seeded objects and the columns each one exposes.                                
+ List a connector's seeded objects and the fields each one is saved with.                           
                                                                                                     
  `in_script` is the one to check: a seed that isn't in the script yet is                            
  inert — the `kizen.<object>` view doesn't exist until the config is                                
- refreshed (which `seeds add` does by default).                                                     
+ refreshed (which `seeds add` does by default). A seed can also be in the                           
+ script but out of date (`stale`): its view's columns lag behind its saved                          
+ fields until the next refresh.                                                                     
                                                                                                     
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    connector      <str>  Connector UUID or api_name. [required]                                │
