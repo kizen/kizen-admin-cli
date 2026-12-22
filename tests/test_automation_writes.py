@@ -67,6 +67,7 @@ def live() -> Iterator[SimpleNamespace]:
         )
         move = mock.post(f"{FAKE_BASE_URL}{FOLDERS_PATH}/move").respond(200)
         yield SimpleNamespace(
+            mock=mock,
             raw=raw,
             detail=detail,
             put=put,
@@ -105,6 +106,23 @@ def test_patch_steps_puts_mutated_steps_with_the_read_revision(live) -> None:
     assert [s["key"] for s in body["steps"]] == ["s00_code_step"]
     assert result["executed"]
     assert (result["revision_before"], result["revision_after"]) == (2, 3)
+
+
+def test_step_writes_keep_a_secret_the_business_has_again(live) -> None:
+    code = next(s for s in live.raw["steps"] if s["step_type"] == "code_step")
+    code["action_code_step"]["secrets"] = [
+        {"id": None, "name": n, "deleted": True} for n in ("back", "gone")
+    ]
+    live.mock.get(f"{FAKE_BASE_URL}/api/integration-secrets").respond(
+        json={"results": [{"api_name": "back"}], "next": None}
+    )
+    for result in (
+        patch_steps(API_NAME, lambda payload, raw: None),
+        roundtrip_automation(API_NAME),
+    ):
+        step = next(s for s in result["payload"]["steps"] if s["id"] == code["id"])
+        assert step["action_code_step"]["secrets"] == [{"name": "back"}]
+        assert ["'gone'" in w for w in result["warnings"]] == [True]
 
 
 def test_patch_steps_refuses_to_put_an_invalid_graph(live) -> None:

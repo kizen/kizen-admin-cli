@@ -4470,6 +4470,247 @@ def test_update_new_plugin_step_keeps_no_preview_user(pinned_plugin_live):
     assert _preview_users(op.payload) == [None, None]
 
 
+@pytest.mark.parametrize(
+    "spec_block, sent, kept",
+    [
+        ({}, [{"name": "business_id"}], True),
+        ({"secrets": []}, [], False),
+        ({"secrets": ["other"]}, [{"name": "other"}], False),
+    ],
+)
+def test_update_keeps_live_plugin_step_secrets_the_spec_leaves_out(
+    pinned_plugin_live, spec_block, sent, kept
+):
+    """A PUT without them clears them (confirmed live 2026-12-22)."""
+    spec = _pinned_update_spec(pinned_plugin_live)
+    step = spec["steps"][2]
+    step["action_plugin_code_step"].pop("secrets", None)
+    step["action_plugin_code_step"].update(spec_block)
+    (op,) = plan_update_automation(spec).operations
+    assert _plugin_steps(op.payload)[1]["action_plugin_code_step"]["secrets"] == sent
+    assert (step["key"] in op.preview.get("keeps_live", [])) is kept
+
+
+def test_update_fills_declared_secrets_only_on_a_new_plugin_step(
+    pinned_plugin_live, monkeypatch
+):
+    from kizen_builder.tools.planners.automations import LiveContext
+
+    bootstrap = load_fixture("business_apps/bootstrap.json")
+    bootstrap["example_plugin"]["automation_action_configs"][0]["secrets"] = ["key"]
+    monkeypatch.setattr(LiveContext, "plugin_installs", lambda self: bootstrap)
+    monkeypatch.setattr(
+        LiveContext, "integration_secret_names", lambda self: {"example_plugin__key"}
+    )
+    for live in _plugin_steps(pinned_plugin_live):
+        live["action_plugin_code_step"].update(preview_user_id=None, secrets=[])
+
+    def planned(new: bool) -> tuple[list, dict]:
+        spec = _pinned_update_spec(pinned_plugin_live)
+        for step in spec["steps"][1:]:
+            step["action_plugin_code_step"].pop("secrets", None)
+        if new:
+            del spec["steps"][2]["id"]
+        (op,) = plan_update_automation(spec).operations
+        steps = _plugin_steps(op.payload)
+        return [s["action_plugin_code_step"]["secrets"] for s in steps], op.preview
+
+    secrets, preview = planned(new=False)
+    assert secrets == [[], []]
+    assert not [d for d in preview.get("defaults", []) if "secrets" in d]
+    secrets, preview = planned(new=True)
+    assert secrets == [[], [{"name": "example_plugin__key"}]]
+    assert [d for d in preview["defaults"] if "secrets" in d] == [
+        "step 'with_variable' secrets: 'example_plugin__key' (its app declares them)"
+    ]
+
+
+@pytest.mark.parametrize("change", ["step", "app", "type"])
+def test_update_fills_a_plugin_step_that_now_runs_another(
+    pinned_plugin_live, monkeypatch, change
+):
+    """Its old secrets are the old step's: neither what the new one reads nor
+    its app's to see."""
+    from kizen_builder.tools.planners.automations import LiveContext
+
+    bootstrap = load_fixture("business_apps/bootstrap.json")
+    bootstrap["example_plugin"]["automation_action_configs"][0]["secrets"] = ["key"]
+    monkeypatch.setattr(LiveContext, "plugin_installs", lambda self: bootstrap)
+    monkeypatch.setattr(
+        LiveContext, "integration_secret_names", lambda self: {"example_plugin__key"}
+    )
+    spec = _pinned_update_spec(pinned_plugin_live)
+    step = spec["steps"][2]
+    step["action_plugin_code_step"].pop("secrets", None)
+    live = next(s for s in pinned_plugin_live["steps"] if s["id"] == step["id"])
+    if change == "type":
+        live["step_type"] = "code_step"
+        block = live.pop("action_plugin_code_step")
+        live["action_code_step"] = {
+            "script": "x = 1",
+            "runtime": "python-3-13",
+            "inputs": [],
+            "outputs": [],
+            "secrets": block["secrets"],
+        }
+    else:
+        key = {"step": "action_step_api_name", "app": "plugin_app_api_name"}[change]
+        live["action_plugin_code_step"][key] = "another"
+
+    filled = [{"name": "example_plugin__key"}]
+    (op,) = plan_update_automation(spec).operations
+    assert _plugin_steps(op.payload)[1]["action_plugin_code_step"]["secrets"] == filled
+    assert step["key"] not in op.preview.get("keeps_live", [])
+    assert [d for d in op.preview["defaults"] if "secrets" in d] == [
+        "step 'with_variable' secrets: 'example_plugin__key' (its app declares them)"
+    ]
+    assert "example_plugin__key" in str(diff_automation(spec)["diff"])
+
+
+def test_update_leaves_a_live_pinned_step_that_now_runs_another_unfilled(
+    pinned_plugin_live, monkeypatch
+):
+    from kizen_builder.tools.planners.automations import LiveContext
+
+    bootstrap = load_fixture("business_apps/bootstrap.json")
+    bootstrap["example_plugin"]["automation_action_configs"][0]["secrets"] = ["key"]
+    monkeypatch.setattr(LiveContext, "plugin_installs", lambda self: bootstrap)
+    spec = _pinned_update_spec(pinned_plugin_live)
+    spec["steps"][1]["action_plugin_code_step"].pop("secrets", None)
+    live = _plugin_steps(pinned_plugin_live)[0]["action_plugin_code_step"]
+    live["action_step_api_name"] = "another"
+    (op,) = plan_update_automation(spec).operations
+    assert _preview_users(op.payload)[0] == _PREVIEW_USER
+    assert _plugin_steps(op.payload)[0]["action_plugin_code_step"]["secrets"] == []
+
+
+def test_live_to_payload_drops_a_deleted_secret():
+    """Naming one is a 400 (confirmed live 2026-12-22)."""
+    from kizen_builder.translate import dropped_secret_warnings, live_to_payload
+
+    raw = load_fixture("automations/plugin_code_steps.raw.json")
+    live = _plugin_steps(raw)[1]
+    live["action_plugin_code_step"]["secrets"].append(
+        {"id": "s-2", "name": "gone", "deleted": True}
+    )
+    payload = live_to_payload(raw)
+    step = _plugin_steps(payload)[1]
+    assert step["action_plugin_code_step"]["secrets"] == [{"name": "business_id"}]
+    assert dropped_secret_warnings(raw, payload["steps"]) == [
+        f"step '{step['key']}': secret 'gone' was deleted from the business, so a "
+        "write leaves it out."
+    ]
+    payload["steps"].remove(step)
+    assert dropped_secret_warnings(raw, payload["steps"]) == []
+
+
+@pytest.mark.parametrize(
+    "spec_block, sent, kept",
+    [({}, [{"name": "kept"}], True), ({"secrets": []}, [], False)],
+)
+def test_update_keeps_live_code_step_secrets_the_spec_leaves_out(
+    patch_live_lookups, monkeypatch, spec_block, sent, kept
+):
+    """A secret deleted from the business isn't sent back: Kizen 400s the
+    name, "Object does not exist." (confirmed live 2026-12-22)."""
+    import kizen_builder.tools.planners.automations as ma
+
+    raw = load_fixture("automations/plugin_code_steps.raw.json")
+    base = _reproduced_plugin_spec(raw)
+    live = {
+        **_plugin_steps(raw)[0],
+        "step_type": "code_step",
+        "parent_key": None,
+        "parent": None,
+        "order": 0,
+        "action_code_step": {
+            "script": "x = 1",
+            "runtime": "python-3-13",
+            "inputs": [],
+            "outputs": [],
+            "secrets": [
+                {"id": "s-1", "name": "kept", "deleted": False},
+                {"id": "s-2", "name": "gone", "deleted": True},
+            ],
+        },
+    }
+    live.pop("action_plugin_code_step")
+    raw["steps"] = [live]
+    monkeypatch.setattr(ma, "get_automation", lambda api_name: {"raw": raw})
+    monkeypatch.setattr(
+        ma.LiveContext, "integration_secret_names", lambda self: {"kept"}
+    )
+    base["steps"] = [
+        {
+            "key": "code",
+            "id": live["id"],
+            "step_type": "code_step",
+            "order": 0,
+            "parent_key": None,
+            **_live_step_keys(live),
+            "action_code_step": {"script": "x = 1", **spec_block},
+        }
+    ]
+    (op,) = plan_update_automation(base).operations
+    assert op.payload["steps"][0]["action_code_step"]["secrets"] == sent
+    assert ("code" in op.preview.get("keeps_live", [])) is kept
+    line = (
+        "step 'code': secret 'gone' was deleted from the business, so a write "
+        "leaves it out."
+    )
+    assert line in op.preview["warnings"]
+
+
+def test_a_recreated_secret_keeps_its_grant():
+    """The step still reads it as deleted, but a write naming it is taken
+    (confirmed live 2026-12-22)."""
+    from kizen_builder.tools.planners.automations import mark_recreated_secrets
+    from kizen_builder.translate import dropped_secret_warnings, live_to_payload
+
+    raw = load_fixture("automations/plugin_code_steps.raw.json")
+    secrets = _plugin_steps(raw)[1]["action_plugin_code_step"]["secrets"]
+    mark_recreated_secrets(raw, lambda: pytest.fail("no deleted secret to look up"))
+    secrets += [{"id": None, "name": n, "deleted": True} for n in ("back", "gone")]
+    mark_recreated_secrets(raw, lambda: {"back", "business_id"})
+    payload = live_to_payload(raw)
+    assert _plugin_steps(payload)[1]["action_plugin_code_step"]["secrets"] == [
+        {"name": "business_id"},
+        {"name": "back"},
+    ]
+    (warning,) = dropped_secret_warnings(raw, payload["steps"])
+    assert "'gone' was deleted" in warning
+
+
+@pytest.mark.parametrize("cleared", [True, False])
+def test_update_fills_a_step_moved_from_a_preview_to_the_published_app(
+    pinned_plugin_live, monkeypatch, cleared
+):
+    from kizen_builder.tools.planners.automations import LiveContext
+
+    bootstrap = load_fixture("business_apps/bootstrap.json")
+    bootstrap["example_plugin"]["automation_action_configs"][0]["secrets"] = ["key"]
+    monkeypatch.setattr(LiveContext, "plugin_installs", lambda self: bootstrap)
+    monkeypatch.setattr(
+        LiveContext, "integration_secret_names", lambda self: {"example_plugin__key"}
+    )
+    live = _plugin_steps(pinned_plugin_live)[0]["action_plugin_code_step"]
+    live["secrets"] = [{"id": "s-1", "name": "by_hand", "deleted": False}]
+    spec = _pinned_update_spec(pinned_plugin_live)
+    block = spec["steps"][1]["action_plugin_code_step"]
+    block.pop("secrets", None)
+    if cleared:
+        block["preview_user_id"] = None
+    (op,) = plan_update_automation(spec).operations
+    sent = _plugin_steps(op.payload)[0]["action_plugin_code_step"]["secrets"]
+    lost = (
+        "step 'with_fields': it now runs another plugin step or version, so it "
+        "loses secrets 'by_hand'."
+    )
+    assert sent == [{"name": "example_plugin__key" if cleared else "by_hand"}]
+    assert (lost in op.preview.get("warnings", [])) is cleared
+    assert (lost in diff_automation(spec).get("warnings", [])) is cleared
+
+
 def test_translate_carries_a_pinned_plugin_step(pinned_plugin_live):
     """`roundtrip`, `steps` edits and `activate` re-send the pin, and leave
     out the read-only preview keys."""

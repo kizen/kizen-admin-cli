@@ -180,7 +180,7 @@ def roundtrip_automation(api_name: str, execute: bool = False) -> dict[str, Any]
         match = next((a for a in listing if a.get("api_name") == api_name), None)
         if match is None:
             raise LookupError(f"no automation with api_name '{api_name}'")
-        before = auto_api.get_automation(client, match["id"])
+        before = _get_raw(client, match["id"])
         payload = live_to_payload(before)
         payload["steps"] = omit_unchanged_fallbacks(
             payload["steps"], before.get("steps") or []
@@ -228,7 +228,22 @@ def _fetch_with_listing(
     match = next((a for a in listing if a.get("api_name") == api_name), None)
     if match is None:
         raise LookupError(f"no automation with api_name '{api_name}'")
-    return auto_api.get_automation(client, match["id"]), listing
+    return _get_raw(client, match["id"]), listing
+
+
+def _get_raw(client: KizenClient, automation_id: str) -> dict[str, Any]:
+    from kizen_builder.api.integration_secrets import list_integration_secrets
+    from kizen_builder.tools.planners.automations import mark_recreated_secrets
+
+    def names() -> set[str] | None:
+        try:
+            return {s["api_name"] for s in list_integration_secrets(client)}
+        except KizenAPIError:
+            return None
+
+    raw = auto_api.get_automation(client, automation_id)
+    mark_recreated_secrets(raw, names)
+    return raw
 
 
 def _live_warnings(
@@ -239,12 +254,15 @@ def _live_warnings(
 ) -> dict[str, Any]:
     """`{"warnings": [...]}` when a start_automation target is inactive or a
     step runs on a deprecated model, either of which makes Kizen refuse a PUT
-    of the automation as it stands; else `{}`."""
+    of the automation as it stands, or a step holds a deleted secret, which a
+    PUT leaves out; else `{}`."""
     from kizen_builder.tools.planners.automations import inactive_start_targets
+    from kizen_builder.translate import dropped_secret_warnings
 
     warnings = [
         *inactive_start_targets(payload.get("steps") or [], listing),
         *_deprecated_model_warnings(client, raw, payload),
+        *dropped_secret_warnings(raw, payload.get("steps") or []),
     ]
     return {"warnings": warnings} if warnings else {}
 
@@ -322,6 +340,7 @@ def patch_steps(
         omit_unchanged_fallbacks,
     )
     from kizen_builder.translate import (
+        dropped_secret_warnings,
         exit_loop_dead_end_warnings,
         live_to_payload,
         planned_step_keys,
@@ -346,6 +365,7 @@ def patch_steps(
             *exit_loop_dead_end_warnings(payload["steps"]),
             *_deprecated_model_warnings(client, before, payload),
             *inactive_start_targets(calls, listing),
+            *dropped_secret_warnings(before, payload["steps"]),
         ]
         result: dict[str, Any] = {
             "env": config.name,
@@ -704,9 +724,10 @@ def normalize_step_patch(
     A `stop_execution` block keeps the live step's `action` and `notify`
     where it leaves them out, and gets `stop_and_complete` when neither has
     an action. An AI step keeps the live `output_format` and fallback model
-    when the patch leaves them out (see `_settle_live_fallback`). An
-    initialize_variable keeps the live `is_return_variable` when the patch
-    leaves it out.
+    (see `_settle_live_fallback`), an initialize_variable the live
+    `is_return_variable`, and a code or plugin step its live `secrets`, when
+    the patch leaves them out. A plugin step pointed at another step gets that
+    one's declared secrets.
     """
     from pydantic import ValidationError
     from pydantic_core import InitErrorDetails
@@ -726,7 +747,9 @@ def normalize_step_patch(
         _resolve_goal_trigger_stages,
         _resolve_llm_plugin_app,
         _settle_live_fallback,
+        declared_secrets,
         plugin_binding_warnings,
+        runs_same_plugin_step,
     )
     from kizen_builder.tools.plans import PlanError
     from kizen_builder.tools.steps import find_step
@@ -788,6 +811,15 @@ def normalize_step_patch(
                     built["output_format"] = schema
                     if problem := _output_format_problem(key, built, kept=True):
                         raise PlanError(problem)
+        if (
+            step_type in ("code_step", "plugin_code_step")
+            and "secrets" not in patch[cfg_key]
+        ):
+            live = find_step(payload, key).get(cfg_key) or {}
+            if step_type == "code_step" or runs_same_plugin_step(built, live):
+                built["secrets"] = live.get("secrets") or []
+            else:
+                built["secrets"] = declared_secrets(key, built, ctx)
         if keep_return_variable:
             built["variable"] = {**built["variable"], "is_return_variable": True}
         patch[cfg_key] = built

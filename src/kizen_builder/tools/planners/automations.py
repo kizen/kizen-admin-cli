@@ -48,7 +48,7 @@ import re
 import shlex
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from kizen_builder.api import references as ref_api
@@ -119,6 +119,12 @@ class LiveContext:
         # The live return variables an update keeps when its spec leaves
         # `is_return_variable` out (`_kept_return_variable`), by name.
         self.live_return_variables: set[str] = set()
+        # The live steps an update matches, by id: a plugin step that still
+        # runs the same step keeps its live secrets instead of getting the
+        # declared ones.
+        self.live_steps: dict[str, dict[str, Any]] = {}
+        # Why a plugin step (by key) wasn't granted a secret its app declares.
+        self.secret_warnings: dict[str, list[str]] = {}
 
     def mcp_server_uuid(self, api_name: str) -> str:
         """UUID of an MCP server a call_llm step can attach, by api_name."""
@@ -343,6 +349,16 @@ class LiveContext:
     def integration_secret_description(self, api_name: str) -> str | None:
         """The secret's description, the label the UI gives its merge field.
         An unknown name returns None; the server's 400 names it."""
+        return self._secrets().get(api_name)
+
+    def integration_secret_names(self) -> set[str] | None:
+        """Every secret on the business, or None when the list can't be read."""
+        try:
+            return set(self._secrets())
+        except KizenAPIError:
+            return None
+
+    def _secrets(self) -> dict[str, str]:
         if self._secret_descriptions is None:
             from kizen_builder.api.client import KizenClient
             from kizen_builder.api.integration_secrets import list_integration_secrets
@@ -352,7 +368,7 @@ class LiveContext:
                     s["api_name"]: s.get("description") or s["api_name"]
                     for s in list_integration_secrets(client)
                 }
-        return self._secret_descriptions.get(api_name)
+        return self._secret_descriptions
 
     def filter_group_uuid(self, object_api_name: str, identifier: str) -> str:
         """UUID of a saved filter group on ``object_api_name`` by name or UUID."""
@@ -478,6 +494,7 @@ def plan_update_automation(automation: dict[str, Any] | AutomationDef) -> Plan:
     # payload must carry server-managed state, and the revision must be known
     # at plan time so the previewed payload is exactly what apply sends.
     current = get_automation(auto.api_name)["raw"]
+    mark_recreated_secrets(current, ctx.integration_secret_names)
     if isinstance(automation, dict):
         from kizen_builder.tools.automation_check import refuse_new_merge_fields
 
@@ -576,6 +593,7 @@ def diff_automation(automation: dict[str, Any] | AutomationDef) -> dict[str, Any
         )
 
     current = get_automation(auto.api_name)["raw"]
+    mark_recreated_secrets(current, ctx.integration_secret_names)
 
     live_active = bool(current.get("active", False))
     resolved_active = auto.active if auto.active is not None else live_active
@@ -640,12 +658,13 @@ def _update_payload(
     """The PUT body `update` sends and `diff` compares against live, the
     keys of the steps and triggers that keep live settings, and a warning
     per goal trigger whose live settings couldn't be paired and per live
-    fallback model the update removes."""
+    fallback model the update removes or secret the write drops."""
     ctx.live_return_variables = {
         v["name"]
         for v in current.get("variables") or []
         if v.get("is_return_variable") is True
     }
+    ctx.live_steps = {s["id"]: s for s in current.get("steps") or [] if s.get("id")}
     payload = _merge_server_state(
         _build_automation_payload(auto, ctx, warnings), current
     )
@@ -682,11 +701,16 @@ def _update_payload(
             kept.append(step["key"])
         if removed:
             unkept.append(removed)
-    from kizen_builder.translate import exit_loop_problems, resolve_exit_loop_targets
+    from kizen_builder.translate import (
+        dropped_secret_warnings,
+        exit_loop_problems,
+        resolve_exit_loop_targets,
+    )
 
     resolve_exit_loop_targets(payload["steps"])
     if problems := exit_loop_problems(payload["steps"], current.get("steps")):
         raise PlanError("invalid automation graph:\n  - " + "\n  - ".join(problems))
+    unkept += dropped_secret_warnings(current, payload["steps"])
     return payload, kept, unkept
 
 
@@ -713,7 +737,7 @@ class _KeptBlockKeys:
     the key out, is carried without naming the step in ``keeps_live``.
     ``within`` names a sub-block holding the keys, used only when the block's
     ``type`` names it, live and built; there "set" means present in the
-    spec's dict."""
+    spec's dict. ``when``, given the built and live blocks, can rule it out."""
 
     keys: tuple[str, ...]
     read: tuple[str, ...] = ()
@@ -721,6 +745,7 @@ class _KeptBlockKeys:
     write: Callable[[Any], Any] = lambda v: v
     within: str | None = None
     default: Any = None
+    when: Callable[[dict[str, Any], dict[str, Any]], bool] = lambda built, live: True
 
 
 _KEPT_LLM_PROMPT_KEYS = (
@@ -728,6 +753,9 @@ _KEPT_LLM_PROMPT_KEYS = (
     _KeptBlockKeys(("is_advanced",)),
     _KeptBlockKeys(("output_format",)),
 )
+
+# A PUT that leaves `secrets` out clears them (confirmed live 2026-12-22).
+_KEPT_SECRETS = _KeptBlockKeys(("secrets",), write=lambda v: _secret_names(v))
 
 # Config-block keys a PUT resets the same way, by step type (confirmed live
 # 2026-10-30). The exceptions are a stop's action, an update_variable's
@@ -765,7 +793,12 @@ _KEPT_BLOCK_KEYS: dict[str, tuple[_KeptBlockKeys, ...]] = {
         _KeptBlockKeys(("action",)),
         _KeptBlockKeys(("notify",), default=False),
     ),
-    "plugin_code_step": (_KeptBlockKeys(("preview_user_id",)),),
+    "code_step": (_KEPT_SECRETS,),
+    "plugin_code_step": (
+        # First, so the secrets' check sees a kept pin.
+        _KeptBlockKeys(("preview_user_id",)),
+        replace(_KEPT_SECRETS, when=lambda b, live: runs_same_plugin_step(b, live)),
+    ),
     "update_variable": (_KeptBlockKeys(("value_resolution",)),),
     # Read as the loop's id; `resolve_exit_loop_targets` turns it into the key.
     "exit_loop": (_KeptBlockKeys(("step",), set_by=("loop_to_exit", "step")),),
@@ -834,6 +867,8 @@ def _kept_block(
     block = dict(built.get(field) or {})
     changed = False
     for kept in _KEPT_BLOCK_KEYS[spec.step_type]:
+        if not kept.when(block, live_block):
+            continue
         if kept.within is None:
             values = _kept_values(kept, set_in_spec, live_block)
             changed |= _changes(kept, block, values)
@@ -1377,9 +1412,9 @@ def _automation_preview(
 def _planned_defaults(
     auto: AutomationDef, payload: dict[str, Any], current: dict[str, Any] | None
 ) -> list[str]:
-    """A `defaults` line for each match mode and context_entity_field
-    resolution the planner chose: the spec leaves it out, and the live
-    trigger or step doesn't supply it."""
+    """A `defaults` line for each match mode, context_entity_field
+    resolution and plugin step's secrets the planner chose: the spec leaves
+    it out, and the live trigger or step doesn't supply it."""
     live = current or {}
     live_triggers = {t["id"]: t for t in live.get("triggers") or [] if t.get("id")}
     live_steps = {s["id"]: s for s in live.get("steps") or [] if s.get("id")}
@@ -1394,12 +1429,16 @@ def _planned_defaults(
                 (live_triggers.get(t.id or "") or {}).get(field) or {},
             )
     for step, built in zip(auto.steps, payload["steps"], strict=True):
-        if step.step_type in ("create_related_entity", "goal"):
+        if step.step_type in ("create_related_entity", "goal", "plugin_code_step"):
             cfg = _block_field_for(step.step_type)
+            block = getattr(step, cfg)
+            spec = _to_dict(block)
+            if step.step_type == "plugin_code_step" and not _sets_secrets(block):
+                spec.pop("secrets", None)
             lines += step_planned_defaults(
                 step.key,
                 step.step_type,
-                _to_dict(getattr(step, cfg)),
+                spec,
                 built.get(cfg) or {},
                 (live_steps.get(step.id or "") or {}).get(cfg) or {},
             )
@@ -1426,6 +1465,15 @@ def step_planned_defaults(
                 f"step '{key}' {k}: '{built[k]}' (context_entity_field {many} to-many)"
             ]
         return []
+    if step_type == "plugin_code_step":
+        if (
+            "secrets" in spec
+            or runs_same_plugin_step(built, live)
+            or not built.get("secrets")
+        ):
+            return []
+        names = ", ".join(f"'{s['name']}'" for s in built["secrets"])
+        return [f"step '{key}' secrets: {names} (its app declares them)"]
     if step_type != "goal":
         return []
     field = trigger_config_field("field_updated")
@@ -2584,6 +2632,18 @@ def _build_step_payload(
     problem = _built_block_problem(step.step_type, step.key, wire_block, auto, ctx)
     if problem:
         raise PlanError(problem)
+    if (
+        step.step_type == "plugin_code_step"
+        and spec_block is not None
+        and not _sets_secrets(spec_block)
+    ):
+        live_block = (ctx.live_steps.get(step.id or "") or {}).get(cfg_field) or {}
+        # An update keeps a live pin the spec leaves out.
+        planned = dict(wire_block)
+        if "preview_user_id" not in spec_block.model_fields_set:
+            planned["preview_user_id"] = live_block.get("preview_user_id")
+        if not runs_same_plugin_step(planned, live_block):
+            wire_block["secrets"] = declared_secrets(step.key, planned, ctx)
     p[cfg_field] = wire_block
     return p
 
@@ -2881,14 +2941,81 @@ def _plugin_step_problem(
     )
 
 
+def _sets_secrets(block: Any) -> bool:
+    """Whether a spec's step block has `secrets`, an empty list included."""
+    return block is not None and "secrets" in block.model_fields_set
+
+
+def runs_same_plugin_step(block: dict[str, Any], live: dict[str, Any]) -> bool:
+    """Whether a built plugin step runs what the live one runs. If not, its
+    secrets start over: the old step's are neither what it reads nor its app's
+    to see. Moving from a preview to the published app counts as a change,
+    since a preview step isn't given its secrets."""
+    if live.get("preview_user_id") and not block.get("preview_user_id"):
+        return False
+    keys = ("plugin_app_api_name", "action_step_api_name")
+    return all(block.get(k) == live.get(k) for k in keys)
+
+
+def mark_recreated_secrets(
+    raw: dict[str, Any], names: Callable[[], set[str] | None]
+) -> None:
+    """Clear `deleted` on each step secret in a live read that the business has
+    again. After a delete and recreate under one name the step still reads
+    `deleted: true`, but a write naming it grants the new secret (confirmed
+    live 2026-12-22). ``names`` is called only if a step holds a deleted one."""
+    deleted = [
+        s
+        for step in raw.get("steps") or []
+        for field in ("action_code_step", "action_plugin_code_step")
+        for s in (step.get(field) or {}).get("secrets") or []
+        if s.get("deleted")
+    ]
+    existing = (names() or set()) if deleted else set()
+    for s in deleted:
+        s["deleted"] = s["name"] not in existing
+
+
+def declared_secrets(
+    key: str, block: dict[str, Any], ctx: LiveContext
+) -> list[dict[str, Any]]:
+    """The secrets a built plugin step's app declares for it, as the builder
+    grants them. A marketplace install's secret is named `<install
+    api_name>__<name>`, and Kizen 400s a name that isn't on the business
+    (confirmed live 2026-12-22), so that one is left out, with a line in
+    ``ctx.secret_warnings``. A business app's names are assumed to follow."""
+    manifest = _plugin_step_manifest(block, ctx)
+    if not isinstance(manifest, dict) or not manifest.get("secrets"):
+        return []
+    api_name = block["plugin_app_api_name"]
+    declared = [f"{api_name}__{name}" for name in manifest["secrets"]]
+    existing = ctx.integration_secret_names()
+    if existing is None:
+        ctx.secret_warnings[key] = [
+            f"step '{key}': its app declares {', '.join(declared)}, but the "
+            "business's secrets can't be read, so the step is saved without "
+            "them. Set its `secrets`."
+        ]
+        return []
+    ctx.secret_warnings[key] = [
+        f"step '{key}': its app declares secret '{name}', which isn't on "
+        f"'{ctx.env}', so the step runs without it."
+        for name in declared
+        if name not in existing
+    ]
+    return _secret_names([name for name in declared if name in existing])
+
+
 def plugin_binding_warnings(steps: list[dict[str, Any]], ctx: LiveContext) -> list[str]:
     """One warning per input or output a wire plugin step binds that its
-    manifest doesn't have. Kizen saves it, but the step never receives it
-    (confirmed live 2026-12-03)."""
+    manifest doesn't have, and per declared secret it wasn't granted. Kizen
+    saves such an input or output, but the step never receives it (confirmed
+    live 2026-12-03)."""
     warnings = []
     for wire in steps:
         if wire.get("type") != "plugin_code_step":
             continue
+        warnings += ctx.secret_warnings.get(str(wire.get("key")), [])
         block = wire.get("action_plugin_code_step") or {}
         manifest = _plugin_step_manifest(block, ctx)
         if not isinstance(manifest, dict):
@@ -5514,9 +5641,16 @@ def _step_plugin_code_step(
 
 
 def _secret_names(secrets: list[Any] | None) -> list[dict[str, Any]]:
-    """Secrets as `[{name}]`, from bare names, spec dicts or expanded reads."""
+    """Secrets as `[{name}]`, from bare names, spec dicts or expanded reads.
+    A step still reads a secret deleted from the business, as `deleted: true`,
+    but naming it in a write is a 400, "Object does not exist." (confirmed
+    live 2026-12-22), so it's dropped, with a warning
+    (`translate.dropped_secret_warnings`). A recreated one is no longer marked
+    deleted here (`mark_recreated_secrets`)."""
     return [
-        {"name": s.get("name") if isinstance(s, dict) else s} for s in (secrets or [])
+        {"name": s.get("name") if isinstance(s, dict) else s}
+        for s in (secrets or [])
+        if not (isinstance(s, dict) and s.get("deleted"))
     ]
 
 

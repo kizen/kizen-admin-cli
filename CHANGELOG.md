@@ -72,6 +72,24 @@ called out explicitly under **Changed** or **Removed**.
   workflow, so Kizen refused every save, including edits to other steps. A
   code or plugin step input or output type the CLI doesn't know now stops
   with an error naming it and the step.
+- **Plugin steps get the secrets their app declares.** A new
+  `plugin_code_step` whose spec left `secrets` out was saved with none and
+  ran with an empty `secrets` dict. It now gets every secret the app declares
+  for that step, as in Kizen's builder, and `--dry-run` lists them. A
+  declared secret the business doesn't have is a warning. Set `secrets` to
+  choose your own, or `[]` for none.
+- **Updating an automation no longer removes its steps' secrets.**
+  `automations update` and `steps edit` keep the live `secrets` of a code or
+  plugin step whose spec leaves them out, and `update --dry-run` names the
+  step under `keeps_live`. `[]` clears them. A plugin step pointed at another
+  step or app gets that one's declared secrets instead.
+- **A deleted secret no longer blocks step edits.** Once a secret was deleted
+  from the business, `steps add|edit|remove` and `roundtrip --execute` failed
+  with "Object does not exist." on any automation with a step still holding
+  it. Every write now leaves it out, and the dry run names the secret and the
+  step.
+- **`business-apps steps` shows a step's secrets and array outputs**, and the
+  step block it prints sets `is_list: true` on array inputs and outputs.
 - **A global automation's condition step can use the filter DSL for variable
   rules.** `variable_value` clauses and `record_variable` field rules compile
   on an automation with no target object; a clause that tests the

@@ -54,6 +54,7 @@ from kizen_builder.tools.planners.automations import (
     _reject_unhonoured_keys,
     _strip,
     _unwrap_id,
+    runs_same_plugin_step,
 )
 from kizen_builder.tools.plans import PlanError
 
@@ -758,6 +759,44 @@ def resolve_exit_loop_targets(steps: list[dict[str, Any]]) -> None:
             around = enclosing_loops(s, by_key)
             if around:
                 block["step"] = around[0].get("key")
+
+
+def dropped_secret_warnings(
+    raw: dict[str, Any], steps: list[dict[str, Any]]
+) -> list[str]:
+    """One warning per secret deleted from the business that a live step still
+    holds and the write leaves out (`_secret_names`), and one per plugin step
+    that loses secrets because it now runs another step. ``steps`` is the
+    payload's; a step it drops is skipped."""
+    written = {s["id"]: s for s in steps if s.get("id")}
+    warnings = []
+    for live in raw.get("steps") or []:
+        step = written.get(live.get("id"))
+        step_type = live.get("step_type")
+        if (
+            step is None
+            or step_type not in ("code_step", "plugin_code_step")
+            or step["type"] != step_type
+        ):
+            continue
+        field = _block_field_for(step_type)
+        block, live_block = step.get(field) or {}, live.get(field) or {}
+        sent = {s["name"] for s in block.get("secrets") or []}
+        if not runs_same_plugin_step(block, live_block):
+            lost = [s["name"] for s in live_block.get("secrets") or []]
+            if lost := [f"'{name}'" for name in lost if name not in sent]:
+                warnings.append(
+                    f"step '{step['key']}': it now runs another plugin step or "
+                    f"version, so it loses secrets {', '.join(lost)}."
+                )
+            continue
+        warnings += [
+            f"step '{step['key']}': secret '{s['name']}' was deleted from the "
+            "business, so a write leaves it out."
+            for s in live_block.get("secrets") or []
+            if s.get("deleted") and s["name"] not in sent
+        ]
+    return warnings
 
 
 def exit_loop_dead_end_warnings(steps: list[dict[str, Any]]) -> list[str]:
