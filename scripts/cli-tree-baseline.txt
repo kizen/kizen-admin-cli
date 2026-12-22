@@ -3831,15 +3831,17 @@
  Create one record (via --field) or many (via CSV/JSON spec).                                       
                                                                                                     
  Field values are resolved against the live object schema: dropdown/status                          
- option labels become option ids, relationship values become record refs,                           
- and booleans/numbers are coerced. Provide a full wire `fields` list per                            
- record in a JSON spec if you need exact control.                                                   
+ option labels become option ids, relationship values (a UUID, or the                               
+ related record's name, email for contacts) become record refs, and                                 
+ booleans/numbers are coerced. Add a raw wire `fields` list to a record                             
+ in a JSON spec where you need exact control.                                                       
                                                                                                     
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    object_api_name      <str>  Object api_name (e.g. client_client). [required]                │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --field      -f      <str>  Set a field: --field api_name=value (repeatable). One record.        │
+│ --field      -f      <str>  Set a field: --field api_name=value (repeatable). One record. An     │
+│                             empty value (api_name=) clears the field.                            │
 │ --spec-file          <str>  Path to a CSV or JSON file of records for a bulk create (or pipe to  │
 │                             stdin).                                                              │
 │ --dry-run                   Show the plan without applying.                                      │
@@ -4012,7 +4014,8 @@
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --field       -f      <str>  The field to set: --field api_name=value (exactly one; value        │
-│                              coerced as in `records update`).                                    │
+│                              coerced as in `records update`). An empty value (api_name=) clears  │
+│                              the field.                                                          │
 │ --resolution          <str>  overwrite | add_only | remove_only | update_if_blank |              │
 │                              overwrite_except_null (add_only/remove_only apply to multi-select   │
 │                              fields).                                                            │
@@ -4057,7 +4060,8 @@
 │      record_id            <str>  Record UUID (single update). Omit for a bulk spec.              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --field      -f      <str>  Set a field: --field api_name=value (repeatable).                    │
+│ --field      -f      <str>  Set a field: --field api_name=value (repeatable). An empty value     │
+│                             (api_name=) clears the field.                                        │
 │ --spec-file          <str>  Path to a CSV or JSON file of records (each with an 'id') for a bulk │
 │                             update (or stdin).                                                   │
 │ --dry-run                   Show the plan without applying.                                      │
@@ -4087,7 +4091,7 @@
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --field               -f      <str>  Set a field: --field api_name=value (repeatable). One       │
-│                                      record.                                                     │
+│                                      record. An empty value (api_name=) clears the field.        │
 │ --spec-file                   <str>  Path to a CSV or JSON file of records (each with a          │
 │                                      'lookup_value') for a bulk upsert (or stdin).               │
 │ --oncreate-unarchive          <str>  On create, if an archived record matches:                   │
