@@ -21,6 +21,14 @@ called out explicitly under **Changed** or **Removed**.
   "is_blank"` / `"not_blank"` on any variable, in condition, search and
   find-single-record steps. Both used to need the raw wire form.
 
+### Changed
+
+- **A JSON record spec's `""` values are now skipped**, like blank CSV cells,
+  instead of being sent. Use `null` to clear a field.
+- **A record row with a raw `fields` list and an unknown key is now refused**,
+  for example a misplaced `lookup_value` on `records create`. Before, the key
+  was ignored.
+
 ### Fixed
 
 - **A global automation's condition step can use the filter DSL for variable
@@ -30,6 +38,37 @@ called out explicitly under **Changed** or **Removed**.
   `filter_config` there was refused and only the raw wire form worked. A
   `search_records` or `find_single_record` step whose `custom_object` is a
   UUID now compiles a filter spec too; it used to be refused.
+- **Specs can reference objects whose api_name has a hyphen.** Automation
+  `target_object`, relationship `target_object` and `create_related_entity`
+  refused api_names like `example-pipeline_project`, which Kizen gives some
+  objects built in the UI. **`relation.target_category` takes a category's
+  display name or UUID.** It refused any name with a space. `fields
+  create|update --category`, a field spec's `category` key and `categories
+  update|delete` also accept a category UUID now.
+- **`smart-connectors seeds add`/`remove` keep every other seed's fields.** A
+  seed added with `--no-regenerate`, or re-added with new `--field`s without a
+  refresh, was re-saved as `kizen_id` only by the next seed change, because its
+  fields were rebuilt from the script instead of read from the connector.
+  `seeds list` now shows each seed's saved fields and marks one whose script
+  view is out of date. `seeds remove --dry-run --json` no longer carries
+  `dropped_columns`, since a remove can't drop another seed's fields.
+- **`automations steps add` of a condition or goal no longer leaves the steps
+  it adopts with no branch:** pass `--adopt-branch yes|no` (or `--leaf`).
+  `--parent <condition>` without `--branch` is refused, and the dry run of any
+  write now flags a step under a condition or goal with no branch instead of
+  reporting it valid.
+- **Relationship values given by name now resolve to the related record** (by
+  email for contacts) in `records create|update|upsert|set-field`, and an empty
+  `--field api_name=` clears a field instead of failing with a 400. A name
+  that matches no record, or more than one, is a plan error that `--dry-run`
+  shows, naming the value.
+- **A JSON record row can mix plain keys with a raw `fields` list.**
+  `records create|update|upsert` dropped the plain keys without a warning; now
+  both are sent, and the raw entry wins when both set the same field.
+- **`smart-connectors configure-flow` can drop a variable whose column the
+  published SQL removed.** It used to fail with `Invalid column name` on every
+  run. New variables no longer collide with a dropped variable's
+  `display_order`.
 
 ## [0.9.1] — 2026-12-14
 

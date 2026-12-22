@@ -80,7 +80,7 @@ def fields_create(
         "", "--type", help="Field type (text, dropdown, rating, etc.)."
     ),
     category: str = typer.Option(
-        "", "--category", help="Display name of the target category."
+        "", "--category", help="Display name or UUID of the target category."
     ),
     spec_file: str = typer.Option(
         "",
@@ -231,7 +231,7 @@ def fields_update(
         None, "--hidden/--visible", help="Set hidden flag."
     ),
     category: str = typer.Option(
-        "", "--category", help="Move to a different category (display name)."
+        "", "--category", help="Move to a different category (display name or UUID)."
     ),
     dry_run: bool = typer.Option(
         False, "--dry-run", help="Show the plan without applying."
