@@ -14,6 +14,11 @@ called out explicitly under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Changed
+
+- **A JSON record spec's `""` values are now skipped**, like blank CSV cells,
+  instead of being sent. Use `null` to clear a field.
+
 ### Fixed
 
 - **Relationship values given by name now resolve to the related record** (by
@@ -21,11 +26,10 @@ called out explicitly under **Changed** or **Removed**.
   `--field api_name=` clears a field instead of failing with a 400. A name
   that matches no record, or more than one, is a plan error that `--dry-run`
   shows, naming the value.
-
-### Changed
-
-- **A JSON record spec's `""` values are now skipped**, like blank CSV cells,
-  instead of being sent. Use `null` to clear a field.
+- **`smart-connectors configure-flow` can drop a variable whose column the
+  published SQL removed.** It used to fail with `Invalid column name` on every
+  run. New variables no longer collide with a dropped variable's
+  `display_order`.
 
 ## [0.9.1] — 2026-12-14
 
