@@ -4,9 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
+from kizen_builder.api import references as ref_api
 from kizen_builder.config import load_env_config
 from kizen_builder.models.spec import FieldCategory, ObjectDef, PipelineStageSpec
-from kizen_builder.tools.objects import get_object, get_object_detail, list_objects
+from kizen_builder.tools import references as ref_tools
+from kizen_builder.tools.objects import (
+    find_category,
+    get_object,
+    get_object_detail,
+    list_objects,
+)
 from kizen_builder.tools.planners.records import archive_operations
 from kizen_builder.tools.plans import Plan, PlanError, PlanOperation
 from kizen_builder.tools.records import active_record_ids
@@ -168,7 +175,15 @@ def plan_delete_object(object_api_name: str) -> Plan:
         action="delete",
         kind="object",
         key=object_api_name,
-        preview={"env": env, "api_name": object_api_name, "warning": warning},
+        preview={
+            "env": env,
+            "api_name": object_api_name,
+            "used_by": ref_tools.preview_used_by(
+                lambda c: ref_api.object_references(c, obj["id"]),
+                f"kizen objects where-used {object_api_name}",
+            ),
+            "warning": warning,
+        },
         payload={"wait_for_archive_seconds": ARCHIVE_SETTLE_TIMEOUT} if ids else {},
         existing_uuid=obj["id"],
     )
@@ -190,13 +205,14 @@ def plan_delete_category(object_api_name: str, category_name: str) -> Plan:
     except LookupError as e:
         raise PlanError(f"object '{object_api_name}' not found: {e}") from e
 
-    cat = next((c for c in obj["categories"] if c["name"] == category_name), None)
+    cat = find_category(obj, category_name)
     if cat is None:
         available = [c["name"] for c in obj["categories"]]
         raise PlanError(
             f"category '{category_name}' not found on '{object_api_name}'. "
             f"Available: {available}"
         )
+    category_name = cat["name"]
 
     op = PlanOperation(
         action="delete",
@@ -294,13 +310,14 @@ def plan_update_category(
     except LookupError as e:
         raise PlanError(f"object '{object_api_name}' not found: {e}") from e
 
-    cat = next((c for c in obj["categories"] if c["name"] == category_name), None)
+    cat = find_category(obj, category_name)
     if cat is None:
         available = [c["name"] for c in obj["categories"]]
         raise PlanError(
             f"category '{category_name}' not found on '{object_api_name}'. "
             f"Available: {available}"
         )
+    category_name = cat["name"]
 
     payload: dict[str, Any] = {}
     diff: dict[str, Any] = {}

@@ -19,11 +19,12 @@ defaulting anything unrecognized to ``s``.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, get_args
 
 from kizen_builder.api import coderunner as coderunner_api
 from kizen_builder.api.client import KizenAPIError, KizenClient
 from kizen_builder.config import load_env_config
+from kizen_builder.models.spec.automations_shared import AutomationVariableDataType
 
 # Friendly data_type name → Kizen short type code. Mirrors EXACTLY
 # `app-builder viewer/src/remoteRunner.ts` toKizenType / DATA_TYPE_TO_KIZEN
@@ -69,6 +70,20 @@ SUPPORTED_RUNTIMES = ("python-3-12", "python-3-13")
 DEFAULT_RUNTIME = "python-3-13"
 
 
+def known_type_code(data_type: str | None) -> str | None:
+    """The short code for a data_type name or short code, or None if it's neither.
+
+    A data_type a code step can declare but the coderunner has no code for
+    (``email``, ``entity``, …) is sent as a string.
+    """
+    t = (data_type or "").strip().lower()
+    if t in _SHORT_CODES:
+        return t
+    if t in DATA_TYPE_TO_KIZEN:
+        return DATA_TYPE_TO_KIZEN[t]
+    return "s" if t in get_args(AutomationVariableDataType) else None
+
+
 def to_kizen_type(data_type: str | None) -> str:
     """Resolve a friendly data_type name OR a short code to a short code.
 
@@ -78,10 +93,7 @@ def to_kizen_type(data_type: str | None) -> str:
     ``number`` and ``n`` are equivalent, and ``--declare-output greeting:string``
     works.
     """
-    t = (data_type or "").strip().lower()
-    if t in _SHORT_CODES:
-        return t
-    return DATA_TYPE_TO_KIZEN.get(t, "s")
+    return known_type_code(data_type) or "s"
 
 
 def _is_response_envelope(body: Any) -> bool:

@@ -117,7 +117,10 @@ capped. `--json` has whatever the sandbox captured.
 Give a `data_type` **name** (`number`, `datetime`, …) or its short code (`n`,
 `dt`, …) — both work. The CLI resolves names→codes exactly as Kizen's own
 coderunner client does (`remoteRunner.ts` `toKizenType` / `DATA_TYPE_TO_KIZEN`)
-and defaults anything unrecognized to `s`. The wire `t` is a short-code
+and sends any other type as `s`. In `--input`, text after the last colon counts
+as a type only if it's a known name or short code; otherwise the whole text is
+the value, so `host=https://example.com` arrives whole. `x=C:d` still reads as a
+date; `x=C:d:string` keeps it whole. The wire `t` is a short-code
 registry, **not** a raw `field_type` — `integer` maps to `n` for you, and
 passing `field_type` names straight through would be rejected with
 `Invalid Kizen type '…'`. Scalar values are sent as raw **strings**; the server
@@ -136,7 +139,8 @@ confirmed live):
 | `datetime` → `dt` | ISO 8601 (`2026-01-01T12:00:00`, space/`Z` ok) |
 | `file` → `f` | a file uuid the env can access |
 
-No dedicated email or time-only code exists — use `string`.
+No dedicated email or time-only code exists — use `string`. A step's `email`,
+`phone_number`, `employee` and `entity` types are accepted and sent as `s`.
 
 ## Reading and writing records from a script
 

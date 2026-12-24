@@ -157,7 +157,7 @@ code-step namespace (`inputs.<name>` to read, `outputs.<name> = …` to write,
 `kizen.api` works inside with auth auto-injected (paths relative to `/api`,
 e.g. `/custom-objects`).
 Inputs/outputs are typed by a data_type **name** (`number`, `datetime`, …) or
-its short code (`n`, `dt`, …) — both work, unknown defaults to `string`; it is
+its short code (`n`, `dt`, …) — both work, no type means `string`; it is
 NOT a raw `field_type` (`integer` maps to `number` for you). Scalar values are
 sent as strings and the server coerces by type. Read the script from `--script
 <file>` or stdin; use `--inputs-file`/`--outputs-file` (JSON) for many
@@ -247,6 +247,7 @@ kizen columns share <object> <uuid|name> [--private/--public] [--all <level>] [-
 kizen columns apply-to-roles/apply-to-users/apply-to-permission-groups <object> <uuid|name> --role/--user/--group <name|uuid> [...]
 
 # delete — objects, categories, records, fields (and field options)
+kizen objects where-used <object>                              # what uses an object, Contacts included; objects delete previews the same as used_by
 kizen objects delete <api_name>                                # archives its active records (no email), then the object
 kizen categories delete <object_api_name> <category_name>
 kizen filter-groups delete <object> <uuid|name>
@@ -280,6 +281,7 @@ kizen forms update <form> [--spec-file f | < stdin]                    # FormDef
 kizen forms set-ui <form> [--spec-file f | < stdin]                    # form_ui page layout (required to render)
 kizen forms fields create <form> [--spec-file f | < stdin]             # FormFieldDef list
 kizen forms fields create <form> --name X --custom-object-field <field>   # an answer tied to the record's field
+kizen forms where-used <form>                                          # what uses a form (or survey); delete previews the same as used_by
 kizen forms delete <form> ; kizen forms duplicate <form> [--name X]
 # a form needs BOTH fields and a form_ui layout to render/submit, and every field
 # must be on a page before `update` or `set-ui`, or Kizen deletes it.
@@ -363,7 +365,7 @@ kizen business-apps unlink <app> [<type> <asset>] [--object O] [--spec-file f]  
 
 # patch one automation step (GET → translate → mutate node → validate → atomic PUT)
 kizen automations steps edit <api> <key> [--spec-file path | < stdin]
-kizen automations steps add <api> --parent <key> [--branch yes|no] [--leaf] [--spec-file | < stdin]
+kizen automations steps add <api> --parent <key> [--branch yes|no] [--adopt-branch yes|no] [--leaf] [--spec-file | < stdin]
 kizen automations steps remove <api> <key> [--cascade]
 
 # notify_member_via_email step content (a separate resource, not inline — see below)
@@ -405,13 +407,16 @@ they run through the same plan → preview → confirm → apply loop as everyth
 else (so a bulk load is previewed and logged). Values authored as
 `--field api_name=value` or CSV cells are resolved against the live object
 schema: dropdown/status/radio option **labels** become option UUIDs,
-relationship values become `{"id": <record_uuid>}`, and checkbox/number
+relationship values (a UUID, the related record's name, or its email for
+contacts) become `{"id": <record_uuid>}`, and checkbox/number
 strings are coerced by field type. A value that starts with `[` or `{` is
 parsed as JSON (for multi-select lists or explicit refs). For full wire
 control, a JSON spec record may carry a raw `"fields": [{name/id, value}, …]`
-list, which is passed through untouched. Bulk input is CSV (header row =
+list, which is passed through untouched alongside any plain keys (the raw
+entry wins when both set the same field). Bulk input is CSV (header row =
 field api_names; an `id` column targets updates; blank cells are skipped) or a
-JSON list of objects. Useful for standing up test/reference data. Contacts use
+JSON list of objects (`""` is skipped too). `--field api_name=` or JSON `null`
+clears a field. Useful for standing up test/reference data. Contacts use
 `client_client` as the object identifier here too.
 
 **Idempotent loads (`records upsert`).** Re-running a `records create` load

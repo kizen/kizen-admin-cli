@@ -127,7 +127,8 @@ automation steps).
   of Admin's `sharing_settings` entries added, since Sales has none;
   `role_unused.json` is a role nothing names. `group_used.json` is
   `GET /api/references/permission-groups/{id}` for the Admin group (two
-  service accounts, renamed, and the Admin role). `automation_used.json` is
+  service accounts, renamed, and the Admin role, whose `name` key became
+  `display_name` in Kizen's 2026-12-21 release). `automation_used.json` is
   `GET /api/references/automations/{id}` for an automation another one starts
   from two `start_automation` steps, with one null-name
   `conditional_content` message taken from another automation's body;
@@ -135,6 +136,12 @@ automation steps).
   `GET /api/activities/{id}/references` for an activity type with one logged
   activity, one `schedule_activity` step and one `activity_logged` trigger,
   with one homepage dashlet taken from another type's body.
+  `object_used.json` is `GET /api/references/custom-objects/{id}/` for
+  Contacts, `form_used.json` is `GET /api/references/forms/{id}` and
+  `survey_used.json` is `GET /api/references/surveys/{id}`, each of the last
+  two with one automation trigger. All three are 2026-12-22 captures with form,
+  survey and automation names replaced; the object one is trimmed to at most
+  two entries a section.
 - `automations/llm_metadata.json` — the `llm` key of
   `GET /api/automation2/automations/metadata`, captured 2026-10-30 and
   trimmed to the `kizen` row and four `open_ai` models, with `secrets`

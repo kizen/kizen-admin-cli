@@ -63,6 +63,11 @@ def live(monkeypatch):
         monkeypatch.setattr(
             object_planners, "active_record_ids", lambda api_name: list(record_ids)
         )
+        monkeypatch.setattr(
+            object_planners.ref_tools,
+            "preview_used_by",
+            lambda call, command: "nothing found",
+        )
 
         def fake_get_object(api_name):
             if api_name != obj["api_name"]:
@@ -160,6 +165,12 @@ def test_plan_create_object_mismatch_with_no_possible_name_says_so(live):
     live()
     with pytest.raises(PlanError, match="No display name produces 'Policy_X'"):
         object_planners.plan_create_object({"name": "Policies", "api_name": "Policy_X"})
+
+
+def test_plan_create_object_hyphenated_api_name_reaches_the_mismatch_check(live):
+    live()
+    with pytest.raises(object_planners.ApiNameMismatch, match="not 'x-y'"):
+        object_planners.plan_create_object({"name": "X", "api_name": "x-y"})
 
 
 def test_plan_create_object_warns_when_the_derived_slug_is_taken(live):
@@ -448,6 +459,17 @@ def test_plan_update_category_same_name_skips(live):
     assert "No changes" in plan.summary
 
 
+def test_plan_update_category_by_uuid(live):
+    live()
+    plan = object_planners.plan_update_category(
+        "policies", CAT_ID, {"name": "Overview"}
+    )
+    (op,) = plan.operations
+    assert op.existing_uuid == CAT_ID
+    assert op.key == "policies.Details"
+    assert op.preview["diff"] == {"name": "Details → Overview"}
+
+
 def test_plan_update_category_unknown_category_lists_available(live):
     live()
     with pytest.raises(PlanError, match=r"not found on 'policies'"):
@@ -473,6 +495,14 @@ def test_plan_delete_category(live):
     assert op.kind == "category"
     assert op.existing_uuid == CAT_ID_2
     assert op.parent_object_uuid == OBJ_ID
+    assert op.key == "policies.Billing"
+
+
+def test_plan_delete_category_by_uuid(live):
+    live()
+    plan = object_planners.plan_delete_category("policies", CAT_ID_2)
+    (op,) = plan.operations
+    assert op.existing_uuid == CAT_ID_2
     assert op.key == "policies.Billing"
 
 

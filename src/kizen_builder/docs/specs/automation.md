@@ -36,7 +36,7 @@ This page holds the graph and what an update keeps.
 | `name` | string | **Required.** |
 | `api_name` | string | `^[A-Za-z0-9_]+$`. Left out, it defaults to `name` slugified (`Follow Up` → `follow_up`). |
 | `type` | enum | `record_based` (default) or `global`. |
-| `target_object` | api_name | **Required for `record_based`.** |
+| `target_object` | api_name | **Required for `record_based`.** As Kizen stores it; may contain `-`. |
 | `active` | bool \| null | Left out on create, `false`: author inactive, then `automations activate`. Left out on update, the live value stays. |
 | `folder` | string | Folder name or UUID (`kizen automations folders list`). Left out on update, the current folder stays. |
 | `trigger_throttle_seconds` | number | 0–172800 seconds; `0` is off. Create default `0.5`. |
@@ -63,8 +63,7 @@ This page holds the graph and what an update keeps.
 To rejoin branches rather than repeat their tail, make the `condition`, `goal`
 or `branch` step a **branch group initiator** (`is_branch_group_initiator:
 true`) with one `merge_branches` child, which has no `parent_branch`. The steps
-after the merge hang off it. Confirmed live 2026-09-28 (conditions and
-branches) and 2026-09-29 (goals).
+after the merge hang off it. Confirmed live 2026-09-29.
 
 ```json
 { "key": "check", "parent_key": null, "step_type": "condition", "order": 0,
@@ -154,28 +153,31 @@ when it carries its `id` from a live read (`kizen automations show`). Without
 one it's new: it gets a fresh id, orphaning the old one's history (confirmed
 live 2026-08-10), and Kizen's defaults for whatever the spec leaves out.
 
-An update replaces the whole automation, so `automations update` fills in
-what the spec leaves out from the live one: `active` (a spec that doesn't
-mention it never turns a running automation off), `folder`,
+`automations update` fills in what the spec leaves out from the live
+automation: `active` (so a running automation stays on), `folder`,
 `skip_non_working_days`, `repeated_return_behavior`, the throttle, the
 concurrency pair and webhook auth; and on a step or trigger whose `id`
 matches, its descriptions, skip and failure settings, and per-type settings a
 Kizen PUT would reset, such as an LLM step's `merge_field_validation` and MCP
-server, a stop's `action`, a plugin step's `preview_user_id`, an
-`update_variable`'s `value_resolution`, an `initialize_variable`'s
-`is_return_variable`, an `exit_loop`'s target loop, a
+server, an AI step's or `llm_decision`'s `fallback_model_name`, a stop's
+`action`, a code or plugin step's `secrets`, a plugin step's
+`preview_user_id`, an `update_variable`'s `value_resolution`, an
+`initialize_variable`'s `is_return_variable`, an `exit_loop`'s target loop, a
 `schedule_activity`'s `target_variable`, a `find_single_record`'s no-match,
 many-match and conflict choices, a `create_related_entity`'s resolutions
 and existing/archived-record actions, a Return Values step's `after_return`,
-and a goal's Activity Logged `scheduled_activity_variable`.
-`--dry-run` names them as `keeps_live=[<key>, …]`. Kizen gives a goal's
-triggers new ids on every save, so inside a goal step matched by `id`, a
-trigger whose `id` is stale or missing still pairs with the live one of the
-same type (for Activity Logged, the same activity type) when the goal has
-exactly one such trigger in the spec and live. Otherwise its settings aren't
-kept, and `--dry-run` and `diff` warn, naming the trigger. An explicit value always
-wins, `""` and `false` included; `description: ""` gets the type's default
-text. Settings the CLI doesn't model, like an AI step's fallback model, stay.
+and a goal's Activity Logged `scheduled_activity_variable`. `--dry-run` names
+the steps and triggers as `keeps_live=[<key>, …]`. An explicit value always
+wins, `""`, `false` and `[]` included; `description: ""` gets the type's
+default text. Two exceptions: a plugin step pointed at another step gets that
+one's secrets, and a fallback model is removed, with a warning, when
+`model_name` becomes that model.
+
+Kizen gives a goal's triggers new ids on every save. In a goal step matched by
+`id`, a trigger with a stale or missing `id` still pairs with the live one of
+its type (for Activity Logged, its activity type) if the spec and the live goal
+each have exactly one. Otherwise its settings aren't kept, and `--dry-run` and
+`diff` warn, naming the trigger.
 
 ### Where-used
 

@@ -182,7 +182,8 @@ def check_step(
 def block_rule_errors(step: dict[str, Any]) -> list[Finding]:
     """The cross-field rules on a step's config model (a static source's
     source_subtype, a date offset's time and day count, is_advanced for
-    more than one LLM destination), for `steps add`/`edit`. Only those:
+    more than one LLM destination), and a code or plugin step input or output
+    type the step doesn't take, for `steps add`/`edit`. Only those:
     an edit's block may be a `steps get` shape the rest of the model
     refuses, such as an update_variable's variable given by name."""
     cfg_key = _block_field_for(str(step.get("step_type")))
@@ -197,7 +198,10 @@ def block_rule_errors(step: dict[str, Any]) -> list[Finding]:
         return [
             replace(f, index=None)
             for err in e.errors()
-            if err["type"] == "value_error"
+            if (
+                err["type"] == "value_error"
+                or {"unknown input", "unknown output"} & set(err["loc"])
+            )
             and (
                 f := _from_pydantic(
                     {**err, "loc": ("steps", 0, cfg_key, *err["loc"])}, spec

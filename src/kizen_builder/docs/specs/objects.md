@@ -49,6 +49,9 @@ later doesn't move it. `confirmed live 2026-10-14`.
 - If a live object already holds the derived slug, Kizen adds a random
   8-character suffix (`control_things_AHpZedMd`). The plan warns,
   and the result line shows the api_name Kizen actually stored.
+- Objects built in the UI can hold api_names the derivation never produces,
+  with hyphens and an entity suffix (`example-pipeline_project`, confirmed
+  live 2026-12-15). Spec fields that reference an object accept them.
 
 ## Pipeline stages
 
@@ -108,6 +111,24 @@ the archive returned still read 3, and the next, 2 s later, read 0 (confirmed
 live 2026-10-16). A transient 5xx while counting is retried; if an archive
 request fails, the DELETE is skipped. Built-in objects such as `client_client`
 are refused at plan time, before any record is listed.
+
+### Where-used
+
+```
+GET /api/references/custom-objects/{object_pk}/          # trailing slash required
+```
+
+The path takes the UUID only, and needs its trailing slash: an api_name, or the
+path without the slash, gets an HTML 404. It returns lists of the activities,
+forms, surveys, messages, dashboards, homepages, automations (down to the step,
+trigger, condition or variable), filter groups, smart connectors, broadcasts,
+toolbar templates and other objects that use the object. Contacts works by its
+UUID. An object's own automations and its default filter group (`My Records`,
+or `My Contacts` on Contacts) are in the lists too, so an object nothing else
+uses still shows entries. Confirmed live 2026-12-22.
+
+`kizen objects where-used` resolves the api_name and prints it. `objects
+delete` shows the same as `used_by` in its preview and still deletes.
 
 ## See also
 

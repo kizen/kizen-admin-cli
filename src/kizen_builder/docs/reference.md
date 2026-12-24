@@ -83,15 +83,17 @@ and reference the stored name from then on.
 ### Where-used
 
 A resource with a `where-used` verb lists what in Kizen uses it:
-`kizen fields where-used <object> <field>`, `kizen roles where-used <role>`,
-`kizen permissions group-where-used <group>`, `kizen automations where-used
-<api_name>`, `kizen activities where-used <activity>`. The table is
+`kizen objects where-used <object>`, `kizen forms where-used <form>`,
+`kizen surveys where-used <survey>`, `kizen fields where-used <object> <field>`,
+`kizen roles where-used <role>`, `kizen permissions group-where-used <group>`,
+`kizen automations where-used <api_name>`,
+`kizen activities where-used <activity>`. The table is
 `section | name | where | id`, after any counts (such as records holding a
 value or team members holding a role); `-o json` and `-o csv` work as on other
 reads. The resource's `delete` shows the same result as one `used_by` line in
 its dry-run preview. It is a warning, not a refusal: the delete still goes
-ahead. Resources with it: fields, roles, permission groups, automations,
-activity types.
+ahead. Resources with it: objects, forms, surveys, fields, roles, permission
+groups, automations, activity types.
 
 ### Contacts are `client_client`
 
@@ -105,7 +107,8 @@ deprecated.
 
 Several endpoints register only the slashless path and 404 with an HTML page if
 you add one — automation executions and dashboards among them. Don't add
-trailing slashes anywhere.
+trailing slashes, with one known exception: the object where-used endpoint
+404s without its slash (`kizen docs show objects`).
 
 ### Piped JSON drops empty keys
 

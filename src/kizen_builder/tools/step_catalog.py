@@ -773,6 +773,32 @@ _CONDITION = Guide(
             },
         ),
         Variant(
+            "variable_is_true",
+            "Yes when a boolean variable is true.",
+            {
+                "type": "custom_filter",
+                "filter_config": {
+                    "all": [
+                        {
+                            "variable_value": "<boolean variable>",
+                            "op": "=",
+                            "value": True,
+                        }
+                    ]
+                },
+            },
+        ),
+        Variant(
+            "variable_not_blank",
+            "Yes when a variable has a value.",
+            {
+                "type": "custom_filter",
+                "filter_config": {
+                    "all": [{"variable_value": "<variable>", "op": "not_blank"}]
+                },
+            },
+        ),
+        Variant(
             "variable_vs_record_variable_field",
             "Yes when a string variable equals a field of the record in a "
             "record variable.",
@@ -832,7 +858,7 @@ _CONDITION = Guide(
         Lookup(
             "filter_config.all[].field",
             "kizen objects get <object>",
-            "a field api_name on the automation's object",
+            "a field api_name on the automation's object (none on a global automation)",
         ),
         Lookup("group_ids", "kizen filter-groups list <object>", "UUID"),
         Lookup(
@@ -843,23 +869,29 @@ _CONDITION = Guide(
     ),
     notes=(
         *_FILTER_NOTES,
+        "An `llm_decision` takes `fallback_model_name`, a second model marked "
+        "under decision in `kizen automations llm-models`. There's none by "
+        "default, `null` removes it, and an update that leaves it out keeps "
+        "the live one (confirmed live 2026-12-22).",
         "A variable in a clause must be declared by an initialize_variable "
         "step. A text or email field takes a single string variable, with = "
         "or contains; the other field types take an array (a team-member "
         "field also takes a single employee variable). For a dropdown the "
         "array holds option names or option UUIDs.",
         "`variable_value` tests a string, number, date or date-time "
-        "variable against a `value` or a `record_variable_field`, and a date "
-        "or date-time one with the relative date ops. A field "
+        "variable against a `value` or a `record_variable_field`, a date "
+        "or date-time one with the relative date ops, a boolean one with = "
+        "true or false, and any variable with is_blank or not_blank. A field "
         "also takes `record_variable_field` in place of `value`: "
         '"<record variable>.<field>", where the record variable holds one '
         "record. The ops are in `kizen docs show filters`, 'Variable-"
-        "comparison clauses'; a blank check on a variable stays in the wire "
-        "form.",
+        "comparison clauses'.",
         "`record_variable` on a field clause tests that field on the record "
         "in a record variable, with any op and value the field takes "
         "(`kizen docs show filters`, 'Filtering on a record variable's "
         "field').",
+        "On a global automation, a filter_config can test variables "
+        "(variable_value) and record variables' fields (record_variable) only.",
     ),
     concepts=("filter", "variable", "field", "merge-fields"),
     doc="kizen docs show filters",
@@ -1382,6 +1414,22 @@ _CODE_STEP = Guide(
             },
         ),
         Variant(
+            "record_variable_field_in",
+            "Read a field on the record a single-record variable holds.",
+            {
+                "script": "outputs.copy = inputs.found_name",
+                "inputs": [
+                    {
+                        "name": "found_name",
+                        "input_type": "entity_variable_field",
+                        "variable_name": "<record variable>",
+                        "field_ref": "<that variable's object>.<field>",
+                    }
+                ],
+                "outputs": [{"name": "copy", "field_ref": "<object>.<field>"}],
+            },
+        ),
+        Variant(
             "to_many_ids",
             "The ids of the records on a to-many relationship.",
             {
@@ -1404,7 +1452,17 @@ _CODE_STEP = Guide(
             },
         ),
     ),
-    selectors=(_input_types(), _OUTPUT_TYPES, _CODE_OUTPUT_RESOLUTION),
+    selectors=(
+        _input_types(
+            Option(
+                "entity_variable_field",
+                ("variable_name", "field_ref"),
+                "a field on the record a single-record variable holds",
+            )
+        ),
+        _OUTPUT_TYPES,
+        _CODE_OUTPUT_RESOLUTION,
+    ),
     lookups=(
         Lookup("inputs[].field_ref", "kizen objects get <object>", "<object>.<field>"),
         Lookup("outputs[].field_ref", "kizen objects get <object>", "<object>.<field>"),
@@ -1457,7 +1515,9 @@ _PLUGIN_CODE_STEP = Guide(
     ),
     notes=(
         "Inputs and outputs are code_step's: `kizen automations step-types "
-        "show code_step`. Kizen checks them against the plugin's manifest.",
+        "show code_step`, except that Kizen refuses an `entity_variable_field` "
+        "input here (confirmed live 2026-12-22). Kizen checks them against the "
+        "plugin's manifest.",
         _numbered(
             "The install and its manifest:",
             "`plugin_app_api_name` is the **installed** plugin's api_name, as "
@@ -1477,6 +1537,12 @@ _PLUGIN_CODE_STEP = Guide(
             "A non-null `preview_user_id` on a plugin that isn't a business "
             'app is a 400, "Previews are only available for business apps" '
             "(confirmed live 2026-11-11).",
+            "Leave `secrets` out: a new step gets every secret its app declares, "
+            "and `--dry-run` lists them. On update, a step whose id matches "
+            "keeps its live ones; pointed at another step or app, it gets that "
+            "one's instead. A list is sent as given and `[]` clears them "
+            "(confirmed live 2026-12-22). A step from a preview gets none: "
+            "list its secrets (`kizen docs show business-apps`).",
         ),
     ),
     concepts=("field", "variable"),
@@ -1639,11 +1705,31 @@ _AI_STEP_ITEMS = (
     "models are bare. Leave `business_plugin_app_id` out: the CLI fills it, "
     "so the step reads back like one saved in the UI (confirmed live "
     "2026-10-30). A deprecated model is refused at plan time, and `diff` "
-    "warns.",
+    "warns. `fallback_model_name` sets the UI's Fallback Model, any other "
+    "listed model that supports the step; there's none by default. `null` "
+    "removes it; left out, `update` and `steps edit` keep the live one, except "
+    "when `model_name` becomes that same model, which removes it with a "
+    "warning (confirmed live 2026-12-22, on save; when Kizen switches to it "
+    "isn't tested here).",
     "**`merge_field_validation: default_to_unknown`** puts the fixed text "
     '"Unknown" in place of a blank merge field; `error_if_required`, a new '
     "step's default, fails the step instead (confirmed live against the "
     "builder UI).",
+    "**JSON output.** `output_format` takes a JSON Schema object, the UI's "
+    "JSON (JSON Schema) destination, so the prompt needn't describe the "
+    "shape. The top level must be `type: object`, and a nullable property is "
+    '`"anyOf": [{"type": "string"}, {"type": "null"}]`: a list of types 400s. '
+    "The step needs exactly one destination, "
+    "a string variable or a long text field on the record or a related one. "
+    "`null` removes the schema; left out, `update` and `steps edit` keep the "
+    'live one. A transcription-only model 400s with "Transcription models do '
+    'not support an output format": pick one `llm-models` also lists for call '
+    "(all confirmed live 2026-12-22, on save). From Kizen's docs, not tested "
+    "here: an answer that doesn't match the schema is retried once, then the "
+    "step fails; merge fields in a schema aren't filled; and OpenAI models "
+    "expect every property in `required` and `additionalProperties: false` on "
+    "every object. What a schema can hold: https://developer.kizen.com/docs/"
+    "concepts/agentic-workflows/agentic-workflow-ai-agents/json-schema-output",
 )
 _MCP_TOOLS = (
     "**MCP tools** (confirmed live 2026-10-27). Set `mcp_server` and "
@@ -1657,6 +1743,35 @@ _EXTRACTION = Guide(
     notes=(_EXTRACTION_INPUT, _numbered("AI steps:", *_AI_STEP_ITEMS)),
 )
 _CALL_LLM = Guide(
+    variants=(
+        Variant(
+            "minimal",
+            "Write the model's answer to a variable.",
+            {
+                "model_name": "<model_name>",
+                "prompt": "Summarize this record in one sentence.",
+                "destinations": [{"variable": "<variable name>"}],
+            },
+        ),
+        Variant(
+            "json_schema",
+            "Write JSON that follows a schema to a string variable.",
+            {
+                "model_name": "<model_name>",
+                "prompt": "Rate the priority of this record and say why.",
+                "destinations": [{"variable": "<variable name>"}],
+                "output_format": {
+                    "type": "object",
+                    "properties": {
+                        "priority": {"enum": ["low", "medium", "high"]},
+                        "reason": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                    },
+                    "required": ["priority", "reason"],
+                    "additionalProperties": False,
+                },
+            },
+        ),
+    ),
     notes=(_numbered("AI steps:", *_AI_STEP_ITEMS, _MCP_TOOLS), _MERGE_FIELDS_NOTE),
 )
 _SENDS_TEXT = Guide(notes=(_MERGE_FIELDS_NOTE,))

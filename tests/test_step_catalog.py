@@ -352,27 +352,30 @@ _FILLS = {
 }
 
 
-def _built_variants(type_name, target="patients", **fills):
+def _built_variants(type_name, target="patients", before=(), **fills):
     """Each variant of ``type_name`` built by the real builder on a
-    ``target`` automation, once its placeholders name things the fixture
-    env has."""
+    ``target`` automation, after the ``before`` steps, once its placeholders
+    name things the fixture env has."""
     block_key = step_catalog.describe(type_name)["block"]
     for variant in step_catalog._STEP_GUIDES[type_name].variants:
         text = json.dumps(step_catalog.variant_spec(type_name, variant.name))
         for placeholder, value in {**_FILLS, **fills}.items():
             text = text.replace(placeholder, value)
+        step = json.loads(text)
+        if before:
+            step["parent_key"] = before[-1]["key"]
         auto = AutomationDef.model_validate(
             _with_orders(
                 {
                     "name": "t",
                     "api_name": "t",
                     "target_object": target,
-                    "steps": [json.loads(text)],
+                    "steps": [*before, step],
                 }
             )
         )
         payload = _build_automation_payload(auto, LiveContext())
-        yield variant, payload["steps"][0][block_key]
+        yield variant, payload["steps"][-1][block_key]
 
 
 def test_create_related_entity_variants_build_a_payload(patch_live_lookups):
@@ -421,8 +424,24 @@ def test_code_step_variants_build_a_payload(patch_live_lookups):
         "<object>.<field>": "encounters.encounter_priority",
         "<object>.<relationship field>": "encounters.patient_rel",
         "<related object>.<field>": "patients.mrn",
+        "<record variable>": "patient",
+        "<that variable's object>.<field>": "patients.mrn",
     }
-    for variant, block in _built_variants("code_step", "encounters", **fills):
+    patient = {
+        "key": "patient",
+        "step_type": "initialize_variable",
+        "action_initialize_variable": {
+            "variable": {
+                "name": "patient",
+                "data_type": "entity",
+                "data_subtype": "patients",
+            },
+            "sources": [],
+        },
+    }
+    for variant, block in _built_variants(
+        "code_step", "encounters", before=(patient,), **fills
+    ):
         spec = variant.block
         assert [i["name"] for i in block["inputs"]] == [
             i["name"] for i in spec["inputs"]
@@ -434,6 +453,7 @@ def test_code_step_variants_build_a_payload(patch_live_lookups):
                 "variable": "variable",
                 "related_field": "related_field",
                 "static_value": "static_value",
+                "entity_variable_field": "variable",
             }[built["input_type"]]
             assert built[source], (variant.name, built)
         for built in block["outputs"]:
@@ -449,6 +469,12 @@ def test_assign_team_member_variants_build_a_payload(patch_live_lookups):
     for variant, block in _built_variants("assign_team_member", "encounters", **fills):
         assert block["type"] == variant.block["type"]
         assert "field_ref" not in block
+
+
+def test_call_llm_variants_build_a_payload(patch_live_lookups):
+    for variant, block in _built_variants("call_llm", **{"<model_name>": "kizen/pro"}):
+        assert block["destinations"][0]["variable"] == "made"
+        assert block.get("output_format") == variant.block.get("output_format")
 
 
 def test_modify_related_entities_variant_builds_a_payload(patch_live_lookups):
@@ -477,6 +503,10 @@ _MOVED_NOTES = [
     ("audio_transcription", "single-valued"),
     ("call_llm", "is_advanced: true"),
     ("call_llm", "MCP tools"),
+    ("call_llm", "`output_format` takes a JSON Schema object"),
+    ("file_content_extraction", "`output_format` takes a JSON Schema object"),
+    ("call_llm", "`fallback_model_name` sets"),
+    ("condition", "`fallback_model_name`"),
     ("notify_member_via_email", "A template"),
     ("stop_execution", "pause_and_error"),
     ("schedule_activity", "19:48"),

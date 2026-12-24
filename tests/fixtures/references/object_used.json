@@ -1,0 +1,92 @@
+{
+  "activities": [],
+  "forms": [
+    {
+      "id": "19546b05-f5b7-4784-827b-859092f23110",
+      "display_name": "Contact Us",
+      "can_view": true
+    }
+  ],
+  "surveys": [
+    {
+      "id": "42fe6e63-5174-44ce-9c0d-b7259705812a",
+      "display_name": "Customer Survey",
+      "can_view": true
+    }
+  ],
+  "messages": [],
+  "dashboards": [],
+  "automations": [
+    {
+      "id": "0af854d0-87cb-4021-807a-a6b7b68ca791",
+      "display_name": "Welcome new contacts",
+      "can_view": true,
+      "use_types": [
+        "context"
+      ],
+      "triggers": [],
+      "variables": [],
+      "steps": [],
+      "conditions": []
+    },
+    {
+      "id": "28df9ecf-e6ad-4961-a2ae-f42cc1649d11",
+      "display_name": "Extract intake documents",
+      "can_view": true,
+      "use_types": [
+        "other"
+      ],
+      "triggers": [],
+      "variables": [
+        {
+          "id": "fca66ae6-6944-43ef-8036-a3be4a61d3cd",
+          "display_name": "object_single",
+          "type": "entity"
+        },
+        {
+          "id": "20962d57-9c32-484c-ad91-5163148a9700",
+          "display_name": "object_array_all_sources",
+          "type": "entity"
+        }
+      ],
+      "steps": [
+        {
+          "id": "1b89c2fd-7e55-4903-9959-41a86b801b0f",
+          "display_name": "file_content_extraction - 16",
+          "type": "file_content_extraction"
+        },
+        {
+          "id": "3775d3f4-9797-4141-a56e-50cce4fc9d38",
+          "display_name": "modify_related_entities - 19",
+          "type": "modify_related_entities"
+        }
+      ],
+      "conditions": []
+    }
+  ],
+  "filter_groups": [
+    {
+      "id": "38a9f6cc-a994-4fc0-87e4-4943c635e81b",
+      "display_name": "My Contacts",
+      "can_view": true,
+      "type": "records",
+      "object_id": "9305ce04-f8c5-405c-a9fc-5eaa50dcb7ce",
+      "object_name": "Contacts"
+    }
+  ],
+  "smart_connectors": [],
+  "broadcasts": [],
+  "objects": [
+    {
+      "id": "f3e8da5e-b7f1-4bc1-9851-3b76dc0a3eea",
+      "display_name": "Companies",
+      "can_view": true,
+      "use_types": [
+        "additional",
+        "primary"
+      ]
+    }
+  ],
+  "homepages": [],
+  "toolbar_templates": []
+}

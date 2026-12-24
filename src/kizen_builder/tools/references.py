@@ -9,7 +9,7 @@ needs only its API call; nothing here branches on which endpoint answered.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 
 from kizen_builder.api import automations as auto_api
 from kizen_builder.api import references as ref_api
@@ -17,6 +17,7 @@ from kizen_builder.api.client import KizenAPIError, KizenClient
 from kizen_builder.config import load_env_config
 from kizen_builder.tools import permissions as perm_tools
 from kizen_builder.tools.activities import resolve_activity_id
+from kizen_builder.tools.forms import resolve_form_id
 from kizen_builder.tools.objects import get_object
 
 ReferencesCall = Callable[[KizenClient], dict[str, Any]]
@@ -176,19 +177,34 @@ def preview_used_by(call: ReferencesCall, command: str) -> str:
     return used_by_line(normalize(body), command)
 
 
+def _load_object(identifier: str) -> dict[str, Any]:
+    """`get_object`, with its 404 as a `LookupError` naming the object."""
+    try:
+        return get_object(identifier)
+    except KizenAPIError as e:
+        if e.status_code != 404:
+            raise
+        raise LookupError(
+            f"object '{identifier}' not found: {api_error_detail(e)}"
+        ) from e
+
+
+def object_where_used(identifier: str) -> dict[str, Any]:
+    """Everything Kizen reports using one object, custom or built-in."""
+    obj = _load_object(identifier)
+    result = where_used(
+        lambda c: ref_api.object_references(c, obj["id"]),
+        f"object '{obj['api_name']}'",
+    )
+    return {"target": {"object": obj["api_name"], "id": obj["id"]}, **result}
+
+
 def field_where_used(object_api_name: str, field_api_name: str) -> dict[str, Any]:
     """Everything Kizen reports using one custom-object field."""
     # Local import: the field planner imports this module for its preview.
     from kizen_builder.tools.planners.fields import find_field
 
-    try:
-        obj = get_object(object_api_name)
-    except KizenAPIError as e:
-        if e.status_code != 404:
-            raise
-        raise LookupError(
-            f"object '{object_api_name}' not found: {api_error_detail(e)}"
-        ) from e
+    obj = _load_object(object_api_name)
     field = find_field(obj, field_api_name)
     result = where_used(
         lambda c: ref_api.field_references(c, obj["id"], field["id"]),
@@ -253,3 +269,16 @@ def activity_where_used(identifier: str) -> dict[str, Any]:
         lambda c: ref_api.activity_references(c, activity_id), f"activity '{name}'"
     )
     return {"target": {"activity": name, "id": activity_id}, **result}
+
+
+def form_where_used(
+    identifier: str, *, base_path: str, kind: Literal["form", "survey"]
+) -> dict[str, Any]:
+    """Everything Kizen reports using one form or survey (api_name, UUID or
+    name)."""
+    with KizenClient(load_env_config()) as client:
+        form_id, name = resolve_form_id(client, base_path, identifier)
+    result = where_used(
+        lambda c: ref_api.form_references(c, form_id, kind), f"{kind} '{name}'"
+    )
+    return {"target": {kind: name, "id": form_id}, **result}

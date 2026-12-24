@@ -43,11 +43,12 @@ keys it reads with :func:`honours` (or :func:`honours_all`), add it to
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from kizen_builder.api import references as ref_api
@@ -118,6 +119,12 @@ class LiveContext:
         # The live return variables an update keeps when its spec leaves
         # `is_return_variable` out (`_kept_return_variable`), by name.
         self.live_return_variables: set[str] = set()
+        # The live steps an update matches, by id: a plugin step that still
+        # runs the same step keeps its live secrets instead of getting the
+        # declared ones.
+        self.live_steps: dict[str, dict[str, Any]] = {}
+        # Why a plugin step (by key) wasn't granted a secret its app declares.
+        self.secret_warnings: dict[str, list[str]] = {}
 
     def mcp_server_uuid(self, api_name: str) -> str:
         """UUID of an MCP server a call_llm step can attach, by api_name."""
@@ -342,6 +349,16 @@ class LiveContext:
     def integration_secret_description(self, api_name: str) -> str | None:
         """The secret's description, the label the UI gives its merge field.
         An unknown name returns None; the server's 400 names it."""
+        return self._secrets().get(api_name)
+
+    def integration_secret_names(self) -> set[str] | None:
+        """Every secret on the business, or None when the list can't be read."""
+        try:
+            return set(self._secrets())
+        except KizenAPIError:
+            return None
+
+    def _secrets(self) -> dict[str, str]:
         if self._secret_descriptions is None:
             from kizen_builder.api.client import KizenClient
             from kizen_builder.api.integration_secrets import list_integration_secrets
@@ -351,7 +368,7 @@ class LiveContext:
                     s["api_name"]: s.get("description") or s["api_name"]
                     for s in list_integration_secrets(client)
                 }
-        return self._secret_descriptions.get(api_name)
+        return self._secret_descriptions
 
     def filter_group_uuid(self, object_api_name: str, identifier: str) -> str:
         """UUID of a saved filter group on ``object_api_name`` by name or UUID."""
@@ -477,6 +494,7 @@ def plan_update_automation(automation: dict[str, Any] | AutomationDef) -> Plan:
     # payload must carry server-managed state, and the revision must be known
     # at plan time so the previewed payload is exactly what apply sends.
     current = get_automation(auto.api_name)["raw"]
+    mark_recreated_secrets(current, ctx.integration_secret_names)
     if isinstance(automation, dict):
         from kizen_builder.tools.automation_check import refuse_new_merge_fields
 
@@ -492,6 +510,9 @@ def plan_update_automation(automation: dict[str, Any] | AutomationDef) -> Plan:
     auto = auto.model_copy(update={"active": resolved_active})
 
     payload, keeps_live, unkept = _update_payload(auto, ctx, current, checked.warnings)
+    payload["steps"] = omit_unchanged_fallbacks(
+        payload["steps"], current.get("steps") or []
+    )
     preview = _automation_preview(
         env, auto, payload, ctx, checked, live_active=live_active, current=current
     )
@@ -572,6 +593,7 @@ def diff_automation(automation: dict[str, Any] | AutomationDef) -> dict[str, Any
         )
 
     current = get_automation(auto.api_name)["raw"]
+    mark_recreated_secrets(current, ctx.integration_secret_names)
 
     live_active = bool(current.get("active", False))
     resolved_active = auto.active if auto.active is not None else live_active
@@ -635,12 +657,14 @@ def _update_payload(
 ) -> tuple[dict[str, Any], list[str], list[str]]:
     """The PUT body `update` sends and `diff` compares against live, the
     keys of the steps and triggers that keep live settings, and a warning
-    per goal trigger whose live settings couldn't be paired."""
+    per goal trigger whose live settings couldn't be paired and per live
+    fallback model the update removes or secret the write drops."""
     ctx.live_return_variables = {
         v["name"]
         for v in current.get("variables") or []
         if v.get("is_return_variable") is True
     }
+    ctx.live_steps = {s["id"]: s for s in current.get("steps") or [] if s.get("id")}
     payload = _merge_server_state(
         _build_automation_payload(auto, ctx, warnings), current
     )
@@ -656,11 +680,37 @@ def _update_payload(
     if auto.concurrency_limit == "no_limit":
         payload.pop("concurrent_execution_behavior", None)
     payload, kept, unkept = _carry_omitted_step_keys(payload, auto, current)
-    from kizen_builder.translate import exit_loop_problems, resolve_exit_loop_targets
+    # The build checked each schema the spec sets, so this finds only kept ones.
+    for step in payload["steps"]:
+        if step["type"] in _LLM_STEP_TYPES and (
+            problem := _output_format_problem(
+                step["key"], step[_block_field_for(step["type"])], kept=True
+            )
+        ):
+            raise PlanError(problem)
+    live_steps = {s["id"]: s for s in current.get("steps") or [] if s.get("id")}
+    for step in payload["steps"]:
+        field = _block_field_for(step["type"])
+        fallback_kept, removed = _settle_live_fallback(
+            step["type"],
+            step["key"],
+            step.get(field),
+            live_steps.get(step.get("id"), {}).get(field),
+        )
+        if fallback_kept and step["key"] not in kept:
+            kept.append(step["key"])
+        if removed:
+            unkept.append(removed)
+    from kizen_builder.translate import (
+        dropped_secret_warnings,
+        exit_loop_problems,
+        resolve_exit_loop_targets,
+    )
 
     resolve_exit_loop_targets(payload["steps"])
     if problems := exit_loop_problems(payload["steps"], current.get("steps")):
         raise PlanError("invalid automation graph:\n  - " + "\n  - ".join(problems))
+    unkept += dropped_secret_warnings(current, payload["steps"])
     return payload, kept, unkept
 
 
@@ -687,7 +737,7 @@ class _KeptBlockKeys:
     the key out, is carried without naming the step in ``keeps_live``.
     ``within`` names a sub-block holding the keys, used only when the block's
     ``type`` names it, live and built; there "set" means present in the
-    spec's dict."""
+    spec's dict. ``when``, given the built and live blocks, can rule it out."""
 
     keys: tuple[str, ...]
     read: tuple[str, ...] = ()
@@ -695,18 +745,23 @@ class _KeptBlockKeys:
     write: Callable[[Any], Any] = lambda v: v
     within: str | None = None
     default: Any = None
+    when: Callable[[dict[str, Any], dict[str, Any]], bool] = lambda built, live: True
 
 
 _KEPT_LLM_PROMPT_KEYS = (
     _KeptBlockKeys(("merge_field_validation",), default="error_if_required"),
     _KeptBlockKeys(("is_advanced",)),
+    _KeptBlockKeys(("output_format",)),
 )
 
+# A PUT that leaves `secrets` out clears them (confirmed live 2026-12-22).
+_KEPT_SECRETS = _KeptBlockKeys(("secrets",), write=lambda v: _secret_names(v))
+
 # Config-block keys a PUT resets the same way, by step type (confirmed live
-# 2026-10-30). The exceptions are a stop's action and an update_variable's
-# value_resolution, which Kizen keeps when left out (confirmed live 2026-10-30
-# and 2026-11-11). They're carried so `diff` doesn't report them as removed,
-# and so a stop's two keys go together.
+# 2026-10-30). The exceptions are a stop's action, an update_variable's
+# value_resolution and an AI step's output_format, which Kizen keeps when left
+# out (confirmed live 2026-10-30, 2026-11-11 and 2026-12-22). They're carried so
+# `diff` doesn't report them as removed, and so a stop's two keys go together.
 _KEPT_BLOCK_KEYS: dict[str, tuple[_KeptBlockKeys, ...]] = {
     "schedule_activity": (
         _KeptBlockKeys(("target_variable",), write=lambda v: _unwrap_variable_name(v)),
@@ -738,7 +793,12 @@ _KEPT_BLOCK_KEYS: dict[str, tuple[_KeptBlockKeys, ...]] = {
         _KeptBlockKeys(("action",)),
         _KeptBlockKeys(("notify",), default=False),
     ),
-    "plugin_code_step": (_KeptBlockKeys(("preview_user_id",)),),
+    "code_step": (_KEPT_SECRETS,),
+    "plugin_code_step": (
+        # First, so the secrets' check sees a kept pin.
+        _KeptBlockKeys(("preview_user_id",)),
+        replace(_KEPT_SECRETS, when=lambda b, live: runs_same_plugin_step(b, live)),
+    ),
     "update_variable": (_KeptBlockKeys(("value_resolution",)),),
     # Read as the loop's id; `resolve_exit_loop_targets` turns it into the key.
     "exit_loop": (_KeptBlockKeys(("step",), set_by=("loop_to_exit", "step")),),
@@ -807,6 +867,8 @@ def _kept_block(
     block = dict(built.get(field) or {})
     changed = False
     for kept in _KEPT_BLOCK_KEYS[spec.step_type]:
+        if not kept.when(block, live_block):
+            continue
         if kept.within is None:
             values = _kept_values(kept, set_in_spec, live_block)
             changed |= _changes(kept, block, values)
@@ -1350,9 +1412,9 @@ def _automation_preview(
 def _planned_defaults(
     auto: AutomationDef, payload: dict[str, Any], current: dict[str, Any] | None
 ) -> list[str]:
-    """A `defaults` line for each match mode and context_entity_field
-    resolution the planner chose: the spec leaves it out, and the live
-    trigger or step doesn't supply it."""
+    """A `defaults` line for each match mode, context_entity_field
+    resolution and plugin step's secrets the planner chose: the spec leaves
+    it out, and the live trigger or step doesn't supply it."""
     live = current or {}
     live_triggers = {t["id"]: t for t in live.get("triggers") or [] if t.get("id")}
     live_steps = {s["id"]: s for s in live.get("steps") or [] if s.get("id")}
@@ -1367,12 +1429,16 @@ def _planned_defaults(
                 (live_triggers.get(t.id or "") or {}).get(field) or {},
             )
     for step, built in zip(auto.steps, payload["steps"], strict=True):
-        if step.step_type in ("create_related_entity", "goal"):
+        if step.step_type in ("create_related_entity", "goal", "plugin_code_step"):
             cfg = _block_field_for(step.step_type)
+            block = getattr(step, cfg)
+            spec = _to_dict(block)
+            if step.step_type == "plugin_code_step" and not _sets_secrets(block):
+                spec.pop("secrets", None)
             lines += step_planned_defaults(
                 step.key,
                 step.step_type,
-                _to_dict(getattr(step, cfg)),
+                spec,
                 built.get(cfg) or {},
                 (live_steps.get(step.id or "") or {}).get(cfg) or {},
             )
@@ -1399,6 +1465,15 @@ def step_planned_defaults(
                 f"step '{key}' {k}: '{built[k]}' (context_entity_field {many} to-many)"
             ]
         return []
+    if step_type == "plugin_code_step":
+        if (
+            "secrets" in spec
+            or runs_same_plugin_step(built, live)
+            or not built.get("secrets")
+        ):
+            return []
+        names = ", ".join(f"'{s['name']}'" for s in built["secrets"])
+        return [f"step '{key}' secrets: {names} (its app declares them)"]
     if step_type != "goal":
         return []
     field = trigger_config_field("field_updated")
@@ -2527,6 +2602,11 @@ def _build_step_payload(
     cfg_field = _block_field_for(step.step_type)
     spec_block = getattr(step, cfg_field, None)
     block_dict: dict[str, Any] = _to_dict(spec_block)
+    # `_to_dict` drops nulls, but these remove the live schema or fallback.
+    if step.step_type in _LLM_STEP_TYPES and spec_block is not None:
+        for k in ("output_format", "fallback_model_name"):
+            if k in spec_block.model_fields_set:
+                block_dict.setdefault(k, None)
     _reject_unhonoured_keys(builder, block_dict, f"step '{step.key}' {cfg_field}")
     _reject_unhonoured_goal_trigger_keys(
         step.step_type, block_dict, f"step '{step.key}'"
@@ -2552,6 +2632,18 @@ def _build_step_payload(
     problem = _built_block_problem(step.step_type, step.key, wire_block, auto, ctx)
     if problem:
         raise PlanError(problem)
+    if (
+        step.step_type == "plugin_code_step"
+        and spec_block is not None
+        and not _sets_secrets(spec_block)
+    ):
+        live_block = (ctx.live_steps.get(step.id or "") or {}).get(cfg_field) or {}
+        # An update keeps a live pin the spec leaves out.
+        planned = dict(wire_block)
+        if "preview_user_id" not in spec_block.model_fields_set:
+            planned["preview_user_id"] = live_block.get("preview_user_id")
+        if not runs_same_plugin_step(planned, live_block):
+            wire_block["secrets"] = declared_secrets(step.key, planned, ctx)
     p[cfg_field] = wire_block
     return p
 
@@ -2578,16 +2670,16 @@ def _to_dict(block: Any) -> dict[str, Any]:
 def _normalize_llm_decision(ld: Any) -> Any:
     """llm_decision conditions read business_plugin_app expanded (including
     obfuscated secret values — never echo back); write takes
-    business_plugin_app_id. The fallback pair is never sent: it's API-only,
-    its app reads expanded the same way, and a PUT that leaves it out keeps
-    it (confirmed live 2026-11-25). ``is_model_deprecated`` is read-only, and
-    a sent value is ignored (confirmed live 2026-12-08)."""
+    business_plugin_app_id. The fallback's app reads and writes the same way.
+    ``is_model_deprecated`` is read-only, and a sent value is ignored
+    (confirmed live 2026-12-08)."""
     if not isinstance(ld, dict):
         return ld
     unsent = (
         "business_plugin_app",
         "fallback_model_name",
         "fallback_business_plugin_app",
+        "fallback_business_plugin_app_id",
         "is_model_deprecated",
     )
     out = {k: v for k, v in _strip(ld).items() if k not in unsent and v is not None}
@@ -2596,7 +2688,7 @@ def _normalize_llm_decision(ld: Any) -> Any:
     )
     if bpa_id:
         out["business_plugin_app_id"] = bpa_id
-    return out
+    return {**out, **_fallback_keys(ld)}
 
 
 # `yes_steps`/`no_steps` mirror the linkage that `parent_key`/`parent_yes_no`
@@ -2849,14 +2941,81 @@ def _plugin_step_problem(
     )
 
 
+def _sets_secrets(block: Any) -> bool:
+    """Whether a spec's step block has `secrets`, an empty list included."""
+    return block is not None and "secrets" in block.model_fields_set
+
+
+def runs_same_plugin_step(block: dict[str, Any], live: dict[str, Any]) -> bool:
+    """Whether a built plugin step runs what the live one runs. If not, its
+    secrets start over: the old step's are neither what it reads nor its app's
+    to see. Moving from a preview to the published app counts as a change,
+    since a preview step isn't given its secrets."""
+    if live.get("preview_user_id") and not block.get("preview_user_id"):
+        return False
+    keys = ("plugin_app_api_name", "action_step_api_name")
+    return all(block.get(k) == live.get(k) for k in keys)
+
+
+def mark_recreated_secrets(
+    raw: dict[str, Any], names: Callable[[], set[str] | None]
+) -> None:
+    """Clear `deleted` on each step secret in a live read that the business has
+    again. After a delete and recreate under one name the step still reads
+    `deleted: true`, but a write naming it grants the new secret (confirmed
+    live 2026-12-22). ``names`` is called only if a step holds a deleted one."""
+    deleted = [
+        s
+        for step in raw.get("steps") or []
+        for field in ("action_code_step", "action_plugin_code_step")
+        for s in (step.get(field) or {}).get("secrets") or []
+        if s.get("deleted")
+    ]
+    existing = (names() or set()) if deleted else set()
+    for s in deleted:
+        s["deleted"] = s["name"] not in existing
+
+
+def declared_secrets(
+    key: str, block: dict[str, Any], ctx: LiveContext
+) -> list[dict[str, Any]]:
+    """The secrets a built plugin step's app declares for it, as the builder
+    grants them. A marketplace install's secret is named `<install
+    api_name>__<name>`, and Kizen 400s a name that isn't on the business
+    (confirmed live 2026-12-22), so that one is left out, with a line in
+    ``ctx.secret_warnings``. A business app's names are assumed to follow."""
+    manifest = _plugin_step_manifest(block, ctx)
+    if not isinstance(manifest, dict) or not manifest.get("secrets"):
+        return []
+    api_name = block["plugin_app_api_name"]
+    declared = [f"{api_name}__{name}" for name in manifest["secrets"]]
+    existing = ctx.integration_secret_names()
+    if existing is None:
+        ctx.secret_warnings[key] = [
+            f"step '{key}': its app declares {', '.join(declared)}, but the "
+            "business's secrets can't be read, so the step is saved without "
+            "them. Set its `secrets`."
+        ]
+        return []
+    ctx.secret_warnings[key] = [
+        f"step '{key}': its app declares secret '{name}', which isn't on "
+        f"'{ctx.env}', so the step runs without it."
+        for name in declared
+        if name not in existing
+    ]
+    return _secret_names([name for name in declared if name in existing])
+
+
 def plugin_binding_warnings(steps: list[dict[str, Any]], ctx: LiveContext) -> list[str]:
     """One warning per input or output a wire plugin step binds that its
-    manifest doesn't have. Kizen saves it, but the step never receives it
-    (confirmed live 2026-12-03)."""
+    manifest doesn't have, and per declared secret it wasn't granted. Kizen
+    saves such an input or output, but the step never receives it (confirmed
+    live 2026-12-03)."""
     warnings = []
     for wire in steps:
         if wire.get("type") != "plugin_code_step":
             continue
+        warnings += ctx.secret_warnings.get(str(wire.get("key")), [])
         block = wire.get("action_plugin_code_step") or {}
         manifest = _plugin_step_manifest(block, ctx)
         if not isinstance(manifest, dict):
@@ -2916,6 +3075,8 @@ def _built_block_problem(
         return _return_values_problem(key, block, auto, ctx)
     if step_type == "assign_team_member":
         return _assign_team_member_problem(key, block, auto, ctx)
+    if step_type in _LLM_STEP_TYPES and (problem := _output_format_problem(key, block)):
+        return problem
     if step_type == "call_llm":
         return _llm_tools_pairing_problem(key, block)
     if step_type == "create_related_entity":
@@ -2926,6 +3087,12 @@ def _built_block_problem(
         findings = _to_many_related_field_findings(step_type, key, block, auto, ctx)
         if findings:
             raise SpecProblems(findings)
+        for inp in block.get("inputs") or []:
+            if inp["input_type"] != "entity_variable_field":
+                continue
+            problem = _record_variable_problem(inp["variable"]["name"], auto)
+            if problem:
+                return f"step '{key}': {step_type} input '{inp['name']}': {problem}"
     if step_type == "plugin_code_step" and ctx.refuse_unsaveable_steps:
         return _plugin_step_problem(key, block, ctx)
     if step_type == "schedule_activity":
@@ -3090,6 +3257,43 @@ def _llm_tools_pairing_problem(key: str, block: dict[str, Any]) -> str | None:
 _LLM_STEP_TYPES = ("call_llm", "file_content_extraction", "audio_transcription")
 
 
+def _output_format_problem(
+    key: str, block: dict[str, Any], *, kept: bool = False
+) -> str | None:
+    """Why a built AI step's ``output_format`` is wrong, or None. Kizen checks
+    the schema itself and the destination's type, with messages that name the
+    problem; `{}` it stores as no schema (confirmed live 2026-12-22). ``kept``
+    says the schema is the live one, which the author left out."""
+    schema = block.get("output_format")
+    if schema is None:
+        return None
+    if not isinstance(schema, dict):
+        return (
+            f"step '{key}': output_format must be a JSON Schema object, not a "
+            f"{type(schema).__name__}"
+        )
+    if not schema:
+        return (
+            f"step '{key}': output_format is empty, which Kizen stores as no "
+            "schema. Give it a JSON Schema, or null to remove the live one."
+        )
+    count = len(block.get("destinations") or [])
+    if count != 1 and kept:
+        return (
+            f"step '{key}': the live step has an output_format (JSON Schema), "
+            "which stays when it's left out, and it needs exactly one "
+            f"destination; this one has {count}. Give the step one destination, "
+            "or set output_format to null to remove the live schema."
+        )
+    if count != 1:
+        return (
+            f"step '{key}': a step with an output_format needs exactly one "
+            f"destination, and this one has {count}. Set output_format to null "
+            "to remove the schema."
+        )
+    return None
+
+
 def _llm_config(step_type: str, block: Any) -> dict[str, Any] | None:
     """The part of a step's config block that names its model: the block of
     an AI step, or a condition's ``llm_decision``. None for any other step."""
@@ -3102,53 +3306,194 @@ def _llm_config(step_type: str, block: Any) -> dict[str, Any] | None:
     return block if isinstance(block, dict) else None
 
 
-def _deprecated_model_problem(key: str, model_name: str, replacement: Any) -> str:
+def _fallback_pair(llm: dict[str, Any]) -> tuple[Any, str | None]:
+    """The fallback model and its plugin app's id, from a built block or a
+    live read, which expands the app."""
+    return llm.get("fallback_model_name"), (
+        llm.get("fallback_business_plugin_app_id")
+        or _unwrap_id(llm.get("fallback_business_plugin_app"))
+    )
+
+
+def _fallback_keys(block: dict[str, Any]) -> dict[str, Any]:
+    """The fallback keys a built LLM block sends: none when ``block`` leaves
+    the model out, both null for a null model, which removes the live one."""
+    name, app_id = _fallback_pair(block)
+    if "fallback_model_name" not in block:
+        if app_id:
+            raise PlanError("fallback_business_plugin_app_id needs fallback_model_name")
+        return {}
+    if name is None:
+        return {"fallback_model_name": None, "fallback_business_plugin_app_id": None}
+    # A Kizen AI fallback always reads back without its app, and another can
+    # (confirmed live 2026-12-22).
+    app = {"fallback_business_plugin_app_id": app_id} if app_id else {}
+    return {"fallback_model_name": name, **app}
+
+
+def _settle_live_fallback(
+    step_type: str, key: str, block: Any, live_block: Any
+) -> tuple[bool, str | None]:
+    """Put the live fallback on a built block that leaves it out, as Kizen
+    keeps it, and say whether it did. When the edit makes the primary that
+    same model, null the fallback instead and return a warning: Kizen would
+    save both as one model, which is no fallback (confirmed live 2026-12-22)."""
+    llm, live = _llm_config(step_type, block), _llm_config(step_type, live_block)
+    if not llm or not live or "fallback_model_name" in llm:
+        return False, None
+    name, app_id = _fallback_pair(live)
+    if name is None:
+        return False, None
+    if name == llm.get("model_name") != live.get("model_name"):
+        llm.update(fallback_model_name=None, fallback_business_plugin_app_id=None)
+        return False, (
+            f"step '{key}': its new model, {name}, is also its live fallback "
+            "model, so the fallback is removed. Set fallback_model_name to use "
+            "another one."
+        )
+    llm["fallback_model_name"] = name
+    if app_id:
+        llm["fallback_business_plugin_app_id"] = app_id
+    return True, None
+
+
+def omit_unchanged_fallbacks(
+    steps: list[dict[str, Any]], live_steps: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """A PUT's steps without each fallback that is already the live one.
+    Copies, so a preview of ``steps`` still shows what is kept.
+
+    Kizen keeps what's left out but checks what's sent, so a live fallback it
+    no longer accepts would fail an edit of anything else: one that equals the
+    primary does (confirmed live 2026-12-22)."""
+    live_by_id = {s["id"]: s for s in live_steps if s.get("id")}
+    out = []
+    for step in steps:
+        field = _block_field_for(step["type"])
+        live_block = live_by_id.get(step.get("id"), {}).get(field)
+        llm = _llm_config(step["type"], step.get(field))
+        live = _llm_config(step["type"], live_block)
+        if llm and live and _fallback_pair(llm) == _fallback_pair(live):
+            llm = {
+                k: v
+                for k, v in llm.items()
+                if k not in ("fallback_model_name", "fallback_business_plugin_app_id")
+            }
+            if step["type"] == "condition":
+                llm = {**step[field], "llm_decision": llm}
+            step = {**step, field: llm}
+        out.append(step)
+    return out
+
+
+def _deprecated_model_problem(
+    where: str, model_name: str, replacement: Any, *, fallback: bool = False
+) -> str:
     fix = (
         f"Use {replacement} instead."
         if isinstance(replacement, str) and replacement
         else "Pick a current model from kizen automations llm-models."
     )
-    return (
-        f"step '{key}': {model_name} is deprecated, and Kizen refuses to save a "
-        f"step that uses it. {fix}"
-    )
+    refused = "" if fallback else ", and Kizen refuses to save a step that uses it"
+    return f"{where}: {model_name} is deprecated{refused}. {fix}"
+
+
+# The catalog flag a fallback needs on each step type, and its column in
+# `kizen automations llm-models`.
+_LLM_SUPPORT = {
+    "call_llm": ("supports_call", "call"),
+    "file_content_extraction": ("supports_extraction", "extract"),
+    "audio_transcription": ("supports_transcription", "transcribe"),
+    "condition": ("supports_decision", "decision"),
+}
 
 
 def _resolve_llm_plugin_app(
-    step_type: str, key: str, block: dict[str, Any], ctx: LiveContext
+    step_type: str,
+    key: str,
+    block: dict[str, Any],
+    ctx: LiveContext,
+    live_block: dict[str, Any] | None = None,
 ) -> None:
     """Fill an LLM block's ``business_plugin_app_id`` from the business's
-    catalog, as the Kizen UI does. The write accepts a block without one,
-    or with another provider's, and stores it that way.
+    catalog, as the Kizen UI does, and its fallback's. The write accepts a
+    primary without one, or with another provider's, and stores it that way.
 
     Refuses a model the catalog marks deprecated, which Kizen refuses to
-    save; `diff` collects the message in ``ctx.deprecated_models`` instead."""
+    save; `diff` collects the message in ``ctx.deprecated_models`` instead.
+    ``live_block`` is the live step's, in `steps edit`: a fallback that is
+    already live isn't sent, so it isn't checked."""
     llm = _llm_config(step_type, block)
     if not llm or not llm.get("model_name"):
         return
-    model_name, bpa_id = llm["model_name"], llm.get("business_plugin_app_id")
+    _resolve_model_app(step_type, key, llm, ctx)
+    name, app_id = _fallback_pair(llm)
+    if name is None:
+        return
+    live = _llm_config(step_type, live_block) or {}
+    live_name, live_app_id = _fallback_pair(live)
+    unchanged = name == live_name and app_id in (None, live_app_id)
+    if name == llm["model_name"] and not (unchanged and live.get("model_name") == name):
+        raise PlanError(
+            f"step '{key}': fallback_model_name is {name}, the step's own "
+            "model_name. Pick another model, or null for no fallback."
+        )
+    if not unchanged:
+        _resolve_model_app(step_type, key, llm, ctx, fallback=True)
+        # Kizen AI's app isn't stored for a fallback: it saves with or without
+        # the id and reads back null (confirmed live 2026-12-22). Left out, so
+        # `diff` and `omit_unchanged_fallbacks` see it as unchanged.
+        if name.startswith("kizen/"):
+            llm.pop("fallback_business_plugin_app_id", None)
+    elif live_app_id:
+        llm["fallback_business_plugin_app_id"] = live_app_id
+
+
+def _resolve_model_app(
+    step_type: str,
+    key: str,
+    llm: dict[str, Any],
+    ctx: LiveContext,
+    *,
+    fallback: bool = False,
+) -> None:
+    """`_resolve_llm_plugin_app` for one of a block's two models. Only a
+    fallback must be in the catalog, with support for the step type."""
+    prefix = "fallback_" if fallback else ""
+    app_key = f"{prefix}business_plugin_app_id"
+    where = f"step '{key}'" + (" fallback_model_name" if fallback else "")
+    model_name, bpa_id = llm[f"{prefix}model_name"], llm.get(app_key)
     try:
-        if not bpa_id:
-            llm["business_plugin_app_id"] = ctx.llm_plugin_app_id(model_name)
+        if fallback or not bpa_id:
+            catalog_id = ctx.llm_plugin_app_id(model_name)
+            llm[app_key] = bpa_id or catalog_id
         rows = ctx.llm_models()
     except PlanError as e:
-        raise PlanError(f"step '{key}': {e}") from e
+        raise PlanError(f"{where}: {e}") from e
     expected = next((r for r in rows if r["model_value"] == model_name), None)
+    if fallback:
+        flag, column = _LLM_SUPPORT[step_type]
+        if expected is None or not expected.get(flag):
+            raise PlanError(
+                f"{where}: {model_name} can't run this step. Pick a model with a "
+                f"mark under '{column}' in kizen automations llm-models."
+            )
     if expected and expected.get("is_deprecated"):
         problem = _deprecated_model_problem(
-            key, model_name, expected.get("suggested_replacement")
+            where, model_name, expected.get("suggested_replacement"), fallback=fallback
         )
         if ctx.refuse_unsaveable_steps:
             raise PlanError(problem)
-        ctx.deprecated_models[key] = problem
+        # `diff` looks a primary up by its step key.
+        ctx.deprecated_models[where if fallback else key] = problem
     if not bpa_id:
         return
     owner = next((r for r in rows if r["business_plugin_app_id"] == bpa_id), None)
     if owner and expected and expected["business_plugin_app_id"] != bpa_id:
         raise PlanError(
-            f"step '{key}': business_plugin_app_id {bpa_id} is "
+            f"step '{key}': {app_key} {bpa_id} is "
             f"{owner['provider_name']}'s, but {model_name} is a "
-            f"{expected['provider_name']} model. Leave business_plugin_app_id "
+            f"{expected['provider_name']} model. Leave {app_key} "
             "out and the CLI uses this business's own."
         )
 
@@ -3161,8 +3506,7 @@ def _render_filter_config(
     """Accept either a JSON filter spec ({"all"|"any": [...]} — compiled via
     the filtering DSL with field names resolved against ``object_api_name``)
     or a raw filter_config dict (normalized: group ids assigned, null clause
-    values rejected). Raw is the only form for clause types the DSL doesn't
-    cover (e.g. a blank check on a variable).
+    values rejected).
 
     ``variables`` (condition and search steps) are the automation's
     declared variables, which a spec condition's ``"variable"``,
@@ -3178,19 +3522,25 @@ def _render_filter_config(
     ``object_api_name`` is the condition/search step's own target object —
     the automation's ``target_object`` for a condition step, but a search
     step's own ``custom_object`` (which may differ, e.g. on a
-    global automation with no target_object of its own).
+    global automation with no target_object of its own). It's None for a
+    global automation's condition step, whose spec may then test variables
+    and record variables' fields only.
     """
     from kizen_builder import filtering
 
     if "all" in fc or "any" in fc:
         if not object_api_name:
-            raise PlanError(
-                "a filter spec ({'all'|'any': ...}) in filter_config needs a "
-                "resolvable object to resolve field names against; global "
-                "automations must provide a raw filter_config instead."
-            )
+            clause = _record_field_clause(fc)
+            if clause is not None:
+                raise PlanError(
+                    f"filter_config clause {json.dumps(clause)} tests a field of "
+                    "the automation's record, and a global automation has none. "
+                    "On a global automation a condition can test a variable "
+                    '("variable_value") or a record variable\'s field '
+                    '("record_variable" with "field"); see kizen docs show filters.'
+                )
         try:
-            with filtering.filter_context(object_api_name):
+            with filtering.filter_context(object_api_name or None):
                 return filtering.as_filter_config(filtering.from_spec(fc, variables))
         except filtering.VariableReferenceError:
             raise
@@ -3200,6 +3550,20 @@ def _render_filter_config(
         return filtering.normalize_filter_config(fc)
     except ValueError as e:
         raise PlanError(f"invalid filter_config: {e}") from e
+
+
+def _record_field_clause(spec: Any) -> dict[str, Any] | None:
+    """The first clause in a filter spec that tests a field of the filtered
+    record (a ``"field"`` with no ``"record_variable"``), or None."""
+    if not isinstance(spec, dict):
+        return None
+    if "field" in spec and "record_variable" not in spec:
+        return spec
+    for children in (spec.get("all"), spec.get("any")):
+        for child in children if isinstance(children, list) else ():
+            if (clause := _record_field_clause(child)) is not None:
+                return clause
+    return None
 
 
 @honours_all
@@ -4183,7 +4547,7 @@ def _searched_records(
     if fc is not None:
         _refuse_merge_fields(fc)
         out["filter_config"] = _render_filter_config(
-            fc, object_api, _declared_variables(auto.steps)
+            fc, object_api or object_id, _declared_variables(auto.steps)
         )
     else:
         out["filter_config"] = None
@@ -4454,12 +4818,13 @@ def _normalize_variable(v: Any) -> Any:
     "run_tools_as_id",
     "max_sequential_turns",
     "tool_failure_policy",
+    "output_format",
+    "fallback_model_name",
+    "fallback_business_plugin_app_id",
+    "fallback_business_plugin_app",
     unsent_on_read=(
-        # API-only, and a PUT that leaves them out keeps them (confirmed live
+        # API-only, and a PUT that leaves it out keeps it (confirmed live
         # 2026-11-25).
-        "fallback_model_name",
-        "fallback_business_plugin_app",
-        "output_format",
         "input_value_source",
         # Read-only; a sent value is ignored (confirmed live 2026-12-08).
         "is_model_deprecated",
@@ -4507,7 +4872,9 @@ def _step_call_llm(
     turns = block.get("max_sequential_turns")
     out["max_sequential_turns"] = 25 if turns is None else turns
     out["tool_failure_policy"] = block.get("tool_failure_policy") or "never_fail"
-    return out
+    if "output_format" in block:
+        out["output_format"] = block["output_format"]
+    return {**out, **_fallback_keys(block)}
 
 
 def _tool_ref_uuid(
@@ -4571,13 +4938,12 @@ _LLM_FILE_STEP_KEYS = (
     "is_advanced",
     "data_type",
     "merge_field_validation",
+    "output_format",
+    "fallback_model_name",
+    "fallback_business_plugin_app_id",
+    "fallback_business_plugin_app",
 )
 _LLM_FILE_STEP_UNSENT = (
-    # API-only, and a PUT that leaves them out keeps them (confirmed live
-    # 2026-11-25).
-    "fallback_model_name",
-    "fallback_business_plugin_app",
-    "output_format",
     # Read-only; a sent value is ignored (confirmed live 2026-12-08).
     "is_model_deprecated",
 )
@@ -4660,7 +5026,10 @@ def _llm_file_step(
     if block.get("is_advanced") is not None:
         out["is_advanced"] = block["is_advanced"]
     out["data_type"] = FIXED_DATA_TYPES[step_type]
-    return {k: v for k, v in out.items() if v is not None}
+    out = {k: v for k, v in out.items() if v is not None}
+    if "output_format" in block:
+        out["output_format"] = block["output_format"]
+    return {**out, **_fallback_keys(block)}
 
 
 def _resolve_llm_destinations(
@@ -5272,9 +5641,16 @@ def _step_plugin_code_step(
 
 
 def _secret_names(secrets: list[Any] | None) -> list[dict[str, Any]]:
-    """Secrets as `[{name}]`, from bare names, spec dicts or expanded reads."""
+    """Secrets as `[{name}]`, from bare names, spec dicts or expanded reads.
+    A step still reads a secret deleted from the business, as `deleted: true`,
+    but naming it in a write is a 400, "Object does not exist." (confirmed
+    live 2026-12-22), so it's dropped, with a warning
+    (`translate.dropped_secret_warnings`). A recreated one is no longer marked
+    deleted here (`mark_recreated_secrets`)."""
     return [
-        {"name": s.get("name") if isinstance(s, dict) else s} for s in (secrets or [])
+        {"name": s.get("name") if isinstance(s, dict) else s}
+        for s in (secrets or [])
+        if not (isinstance(s, dict) and s.get("deleted"))
     ]
 
 
@@ -5328,6 +5704,10 @@ def _code_input(
             out["static_value"] = {"value": sv, "entity_record": None, "employee": None}
     elif it == "related_field":
         out |= _related_field_binding(inp, f"{where} input", auto, ctx)
+    elif it == "entity_variable_field":
+        out |= _record_variable_binding(inp, f"{where} input", auto, ctx)
+    elif it != "business_plugin_config":
+        raise _unread_binding(f"{where} input", inp["name"], "input_type", it)
     if inp.get("data_type"):
         out["data_type"] = inp["data_type"]
     if inp.get("is_list") is not None:
@@ -5375,6 +5755,8 @@ def _code_output(
         out["variable"] = {"name": name}
     elif ot == "related_field":
         out |= _related_field_binding(o, f"{where} output", auto, ctx)
+    else:
+        raise _unread_binding(f"{where} output", o["name"], "output_type", ot)
     if o.get("conflict_resolution"):
         out["conflict_resolution"] = o["conflict_resolution"]
     if o.get("create_missing_option") is not None:
@@ -5384,6 +5766,14 @@ def _code_output(
     if o.get("is_list") is not None:
         out["is_list"] = o["is_list"]
     return out
+
+
+def _unread_binding(what: str, name: str, key: str, value: Any) -> PlanError:
+    end = "source" if key == "input_type" else "destination"
+    return PlanError(
+        f"{what} '{name}' has {key} '{value}', which the CLI doesn't read, so "
+        f"its {end} would be lost"
+    )
 
 
 def _related_field_binding(
@@ -5423,6 +5813,54 @@ def _related_field_binding(
             "`object.field` or a field UUID"
         )
     return {"field": {"id": fld_id}, "related_field": {"id": rf_id}}
+
+
+def _record_variable_binding(
+    inp: dict[str, Any], what: str, auto: AutomationDef, ctx: LiveContext
+) -> dict[str, Any]:
+    """The wire ``variable`` and ``field`` of an ``entity_variable_field``
+    input. A field name is looked up on the variable's object."""
+    what = f"{what} '{inp['name']}'"
+    name = _unwrap_variable_name(inp.get("variable")) or inp.get("variable_name")
+    ref = inp.get("field_id") or _unwrap_id(inp.get("field")) or inp.get("field_ref")
+    if not name or not ref:
+        raise PlanError(
+            f"{what} is type 'entity_variable_field' and needs both "
+            "variable_name and field_ref"
+        )
+    if not is_uuid(ref):
+        problem = _record_variable_problem(name, auto)
+        if problem:
+            raise PlanError(f"{what}: {problem}")
+        subtype = _declared_variables(auto.steps)[name]["data_subtype"]
+        if not subtype:
+            raise PlanError(
+                f"{what}: variable '{name}' has no object; set its data_subtype"
+            )
+        obj, _, field = ref.rpartition(".")
+        if obj and _resolve_object(obj, ctx) != _resolve_object(subtype, ctx):
+            raise PlanError(
+                f"{what}: field_ref '{ref}' isn't on the object variable '{name}' holds"
+            )
+        if not obj:
+            obj = ctx.object_data(subtype).get("api_name") or subtype
+        try:
+            ref = ctx.field_uuid(obj, field)
+        except PlanError as e:
+            raise PlanError(f"{what}: {e}") from e
+    return {"variable": {"name": name}, "field": {"id": ref}}
+
+
+def _record_variable_problem(name: str, auto: AutomationDef) -> str | None:
+    """Why variable ``name`` has no fields to read, or None. Kizen 400s each
+    (confirmed live 2026-12-22)."""
+    declared = _declared_variables(auto.steps).get(name)
+    if declared is None:
+        return f"variable '{name}' isn't declared by an initialize_variable step"
+    if declared["data_type"] != "entity" or declared["is_array"]:
+        kind = f"{declared['data_type']}{' array' if declared['is_array'] else ''}"
+        return f"variable '{name}' must hold one record; it is declared as {kind}"
+    return None
 
 
 def _date_field_finding(

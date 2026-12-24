@@ -1,5 +1,5 @@
 """Where-used: the shared normalizer, the delete-preview line, and
-`kizen fields|roles|automations|activities where-used` and
+`kizen objects|forms|surveys|fields|roles|automations|activities where-used` and
 `kizen permissions group-where-used`.
 
 The normalizer is fed every response shape captured live on 2026-11-11 —
@@ -22,6 +22,7 @@ from kizen_builder.api.client import KizenAPIError
 from kizen_builder.tools import references as ref_tools
 from kizen_builder.tools.planners.automations import plan_delete_automation
 from kizen_builder.tools.planners.fields import plan_delete_field
+from kizen_builder.tools.planners.objects import plan_delete_object
 from kizen_builder.tools.plans import PlanError
 from kizen_builder.tools.references import normalize, preview_used_by, used_by_line
 from tests.conftest import (
@@ -641,6 +642,17 @@ def test_group_where_used_csv(roles_and_groups):
 
 
 @respx.mock
+def test_group_where_used_role_row_with_only_name(roles_and_groups):
+    body = load_fixture("references/group_used.json")
+    (role,) = body["roles"]
+    role["name"] = role.pop("display_name")
+    respx.get(GROUP_REFS).respond(json=body)
+    result = runner.invoke(cli.app, ["permissions", "group-where-used", "Sample Group"])
+    assert result.exit_code == 0, result.output
+    assert "| roles | Admin |" in _plain(result.stdout)
+
+
+@respx.mock
 def test_group_where_used_unknown_name_lists_groups(roles_and_groups):
     result = runner.invoke(cli.app, ["permissions", "group-where-used", "Nope"])
     assert result.exit_code == 1
@@ -943,3 +955,166 @@ def test_activities_where_used_unknown(activity_lookup):
     result = runner.invoke(cli.app, ["activities", "where-used", "nope"])
     assert result.exit_code == 1
     assert _plain(result.stderr) == "error: activity 'nope' not found"
+
+
+# ---------------------------------------------------------------------------
+# kizen objects where-used / objects delete
+# ---------------------------------------------------------------------------
+
+# The trailing slash is part of the route: without it Kizen answers an HTML
+# 404, and respx leaves the request unmatched.
+OBJECT_REFS = f"{FAKE_BASE_URL}/api/references/custom-objects/{PATIENTS_ID}/"
+
+
+@respx.mock
+def test_objects_where_used_table(objects_from_fixtures):
+    route = respx.get(OBJECT_REFS).respond(
+        json=load_fixture("references/object_used.json")
+    )
+    result = runner.invoke(cli.app, ["objects", "where-used", "patients"])
+    assert result.exit_code == 0, result.output
+    assert route.calls[0].request.url.path.endswith(f"/{PATIENTS_ID}/")
+    text = _plain(result.stdout)
+    assert "| forms | Contact Us |" in text
+    assert "| surveys | Customer Survey |" in text
+    assert "| automations | Welcome new contacts | use types: context |" in text
+    assert "| objects | Companies | use types: additional, primary |" in text
+
+
+@respx.mock
+def test_objects_where_used_json(objects_from_fixtures):
+    respx.get(OBJECT_REFS).respond(json=load_fixture("references/object_used.json"))
+    result = runner.invoke(cli.app, ["objects", "where-used", "patients", "-o", "json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert data["target"] == {"object": "patients", "id": PATIENTS_ID}
+    assert [r["section"] for r in data["used_by"]] == [
+        "forms",
+        "surveys",
+        "automations",
+        "automations",
+        "filter groups",
+        "objects",
+    ]
+
+
+@respx.mock
+def test_objects_where_used_csv(objects_from_fixtures):
+    respx.get(OBJECT_REFS).respond(json=load_fixture("references/object_used.json"))
+    result = runner.invoke(cli.app, ["objects", "where-used", "patients", "-o", "csv"])
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.splitlines()
+    assert lines[:2] == [
+        "section,name,where,id",
+        "forms,Contact Us,,19546b05-f5b7-4784-827b-859092f23110",
+    ]
+    assert len(lines) == 7
+
+
+def test_objects_where_used_unknown_object(monkeypatch):
+    def not_found(api_name):
+        raise KizenAPIError(404, "x", body={"detail": "No CustomObject matches."})
+
+    monkeypatch.setattr(ref_tools, "get_object", not_found)
+    result = runner.invoke(cli.app, ["objects", "where-used", "nope"])
+    assert result.exit_code == 1
+    assert _plain(result.stderr) == (
+        "error: object 'nope' not found: No CustomObject matches."
+    )
+
+
+@pytest.fixture
+def deletable_object(monkeypatch):
+    monkeypatch.setattr(
+        "kizen_builder.tools.planners.objects.get_object",
+        lambda name: {**fake_get_object(name), "is_custom": True},
+    )
+    monkeypatch.setattr(
+        "kizen_builder.tools.planners.objects.active_record_ids", lambda name: ["r1"]
+    )
+
+
+@respx.mock
+def test_plan_delete_object_shows_used_by_on_the_delete(deletable_object):
+    respx.get(OBJECT_REFS).respond(json=load_fixture("references/object_used.json"))
+    archive, delete = plan_delete_object("patients").operations
+    assert "used_by" not in archive.preview
+    assert delete.preview["used_by"] == (
+        "forms: 1 (Contact Us); surveys: 1 (Customer Survey); "
+        "automations: 2 (Welcome new contacts, Extract intake documents); "
+        "filter groups: 1 (My Contacts); objects: 1 (Companies)"
+        " — run `kizen objects where-used patients` for the list"
+    )
+
+
+@respx.mock
+def test_plan_delete_object_still_plans_when_the_lookup_fails(deletable_object):
+    respx.get(OBJECT_REFS).respond(500, json={"detail": "boom"})
+    archive, delete = plan_delete_object("patients").operations
+    assert archive.kind == "record_archive"
+    assert delete.preview["used_by"] == "unknown (HTTP 500: boom)"
+    assert (delete.action, delete.existing_uuid) == ("delete", PATIENTS_ID)
+
+
+# ---------------------------------------------------------------------------
+# kizen forms where-used / kizen surveys where-used
+# ---------------------------------------------------------------------------
+
+FORM_ID = "00000000-0000-4000-8000-000000000f01"
+FORM_KINDS = pytest.mark.parametrize("kind", ["form", "survey"])
+
+
+def _mock_form(kind: str) -> None:
+    row = {"id": FORM_ID, "name": "Contact Us", "api_name": "contact_us"}
+    base = f"{FAKE_BASE_URL}/api/{kind}s"
+    respx.get(f"{base}/contact_us").respond(json=row)
+    respx.get(f"{base}/nope").respond(404, json={"detail": "Not found."})
+    respx.get(base).respond(json={"results": [row], "next": None})
+    respx.get(f"{FAKE_BASE_URL}/api/references/{kind}s/{FORM_ID}").respond(
+        json=load_fixture(f"references/{kind}_used.json")
+    )
+
+
+@FORM_KINDS
+@respx.mock
+def test_forms_where_used_table(kind):
+    _mock_form(kind)
+    result = runner.invoke(cli.app, [f"{kind}s", "where-used", "contact_us"])
+    assert result.exit_code == 0, result.output
+    text = _plain(result.stdout)
+    assert f"| automations | Route new submissions | triggers: {kind}_submitted" in text
+
+
+@FORM_KINDS
+@respx.mock
+def test_forms_where_used_json(kind):
+    _mock_form(kind)
+    result = runner.invoke(
+        cli.app, [f"{kind}s", "where-used", "contact_us", "-o", "json"]
+    )
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert data["target"] == {kind: "Contact Us", "id": FORM_ID}
+    assert len(data["used_by"]) == 1
+
+
+@FORM_KINDS
+@respx.mock
+def test_forms_where_used_csv(kind):
+    _mock_form(kind)
+    result = runner.invoke(
+        cli.app, [f"{kind}s", "where-used", "contact_us", "-o", "csv"]
+    )
+    assert result.exit_code == 0, result.output
+    header, row = result.stdout.splitlines()
+    assert header == "section,name,where,id"
+    assert row.startswith(f"automations,Route new submissions,triggers: {kind}_")
+
+
+@FORM_KINDS
+@respx.mock
+def test_forms_where_used_unknown(kind):
+    _mock_form(kind)
+    result = runner.invoke(cli.app, [f"{kind}s", "where-used", "nope"])
+    assert result.exit_code == 1
+    assert _plain(result.stderr) == f"error: 'nope' not found under /api/{kind}s"

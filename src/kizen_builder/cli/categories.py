@@ -52,7 +52,7 @@ def categories_create(
 def categories_update(
     object_api_name: str = typer.Argument(..., help="Parent object api_name."),
     category_name: str = typer.Argument(
-        ..., help="Current display name of the category."
+        ..., help="Current display name or UUID of the category."
     ),
     name: str = typer.Option(..., "--name", help="New display name."),
     dry_run: bool = typer.Option(
@@ -80,7 +80,7 @@ def categories_update(
 def categories_delete(
     object_api_name: str = typer.Argument(..., help="Parent object api_name."),
     category_name: str = typer.Argument(
-        ..., help="Display name of the category to delete."
+        ..., help="Display name or UUID of the category to delete."
     ),
     dry_run: bool = typer.Option(
         False, "--dry-run", help="Show the plan without applying."

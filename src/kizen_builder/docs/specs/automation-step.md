@@ -8,7 +8,7 @@ operation.
 
 **Consumed by:**
 - `kizen automations steps edit <api> <key> --spec-file <f>` — a **patch**.
-- `kizen automations steps add <api> (--parent <key>|--root) [--branch yes|no] [--leaf] --spec-file <f>` — a **new step**.
+- `kizen automations steps add <api> (--parent <key>|--root) [--branch yes|no] [--adopt-branch yes|no] [--leaf] --spec-file <f>` — a **new step**.
 
 Step blocks are the same as in a whole automation: `kizen automations
 step-types show <type>` prints one, and `kizen docs show automation` has the
@@ -50,7 +50,10 @@ welcome). `kizen automations step-types show <type> --variant <name>` prints
 one to start from. **Placement comes from the flags, not the spec:**
 
 - `--parent <key>` — attach under that step (or `--root` to become the new first step).
-- `--branch yes|no` — required when the parent is a `condition`/`goal`.
+- `--branch yes|no` — required when the parent is a `condition`/`goal` (refused without it).
+- `--adopt-branch yes|no` — when the new step is a `condition`/`goal`, the branch
+  its adopted children continue on; required unless `--leaf` or there is nothing
+  to adopt.
 - `--leaf` — append as a leaf; **without it, the parent's existing children move
   under the new step** (the default "insert into the chain" behavior).
 
@@ -80,7 +83,7 @@ report the before/after semantic diff as evidence.
 kizen automations show <name>                # step tree with synthesized keys (the handles)
 kizen automations steps get <name> <key>     # one step's wire JSON — the starting point for an edit
 kizen automations steps edit <name> <key> [--spec-file|stdin]
-kizen automations steps add <name> --parent <key> [--branch yes|no] [--leaf] [--root]
+kizen automations steps add <name> --parent <key> [--branch yes|no] [--adopt-branch yes|no] [--leaf] [--root]
 kizen automations steps remove <name> <key> [--cascade]
 kizen automations roundtrip <name> [--execute]   # translator fidelity check
 ```
@@ -92,17 +95,22 @@ Consequences worth knowing:
   keys it leaves (`keys now:`); use those, or re-run `show`, before the next
   step operation.
 - **`edit` is a merge patch, but config blocks replace wholesale.** Send a
-  complete config block, not a partial one. Two exceptions: a
+  complete config block, not a partial one. The exceptions: a
   `stop_execution` block keeps the live `action` and `notify` it leaves
-  out, and gets `stop_and_complete` when the step has no action; an
+  out, and gets `stop_and_complete` when the step has no action; an AI step
+  keeps its live `output_format`, and an AI step or `llm_decision` its live
+  `fallback_model_name`, which `null` removes; an
   `initialize_variable` keeps its variable's live `is_return_variable`
-  when the patch leaves it out.
+  when the patch leaves it out; a `code_step` or `plugin_code_step` keeps
+  its live `secrets` when the patch leaves them out (`[]` clears them). A
+  `plugin_code_step` pointed at another step gets that one's instead.
 - **`add` inserts into the chain by default** — the parent's children move under
   the new step. `--leaf` appends without adopting them, `--branch yes|no` targets
   a condition/goal branch, `--root` puts the new step first. A
   `next_or_finish` or `merge_branches` child is never adopted, so `--parent
   <loop>` puts the new step at the head of the loop body, and `--parent
-  <next_or_finish>` puts it right after the loop.
+  <next_or_finish>` puts it right after the loop. A new condition or goal needs
+  `--adopt-branch yes|no` to say which of its branches the adopted steps go on.
 - **`add` of a `loop` adds its `next_or_finish` and its item variable too**, as
   Kizen's builder does. The spec is `{"step_type": "loop", "step_loop":
   {"array_variable": "<array>"}}`, and the array must already be declared by

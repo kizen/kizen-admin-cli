@@ -54,6 +54,7 @@ from kizen_builder.tools.planners.automations import (
     _reject_unhonoured_keys,
     _strip,
     _unwrap_id,
+    runs_same_plugin_step,
 )
 from kizen_builder.tools.plans import PlanError
 
@@ -253,14 +254,31 @@ def _live_step_to_wire(
     if step_type == "go_to_automation_step":
         block = _rewire_go_to(block, step_keys, trigger_keys, where)
 
+    # Every AI step reads back an output_format and a fallback, null when
+    # unset. Sent, a null removes them, so an unset one stays out of the payload.
+    if step_type in _LLM_STEP_TYPES:
+        block = _without_unset_ai_keys(block)
+    elif step_type == "condition" and isinstance(block.get("llm_decision"), dict):
+        block["llm_decision"] = _without_unset_ai_keys(block["llm_decision"])
+
     builder = _STEP_BUILDERS.get(step_type)
     if builder is not None:
         _reject_unhonoured_keys(builder, block, where, live=True)
         _reject_unhonoured_goal_trigger_keys(step_type, block, step_where, live=True)
-        p[cfg_key] = builder(block, _SHIM_AUTO, _SHIM_CTX)
+        try:
+            p[cfg_key] = builder(block, _SHIM_AUTO, _SHIM_CTX)
+        except PlanError as e:
+            raise PlanError(f"{step_where}: {e}") from e
     else:
         p[cfg_key] = _generic_block(block)
     return p
+
+
+def _without_unset_ai_keys(llm: dict[str, Any]) -> dict[str, Any]:
+    unset = {k for k in ("output_format", "fallback_model_name") if llm.get(k) is None}
+    if "fallback_model_name" in unset:
+        unset.add("fallback_business_plugin_app")
+    return {k: v for k, v in llm.items() if k not in unset}
 
 
 def _rewire_go_to(
@@ -399,6 +417,17 @@ def validate_payload(payload: dict[str, Any]) -> list[str]:
                 problems.append(
                     f"step '{s.get('key')}' sets parent_yes_no='{branch}' but its "
                     f"parent '{pk}' is a '{parent.get('type')}', not condition/goal"
+                )
+        elif pk:
+            parent = by_key.get(pk)
+            if (
+                parent is not None
+                and parent.get("type") in ("condition", "goal")
+                and s.get("type") != "merge_branches"
+            ):
+                problems.append(
+                    f"step '{s.get('key')}' sits under {parent.get('type')} '{pk}' "
+                    "with no branch; give it 'yes' or 'no' (parent_branch in a spec)"
                 )
         goto = s.get("action_go_to_automation_step")
         if goto and goto.get("step_key"):
@@ -732,6 +761,44 @@ def resolve_exit_loop_targets(steps: list[dict[str, Any]]) -> None:
                 block["step"] = around[0].get("key")
 
 
+def dropped_secret_warnings(
+    raw: dict[str, Any], steps: list[dict[str, Any]]
+) -> list[str]:
+    """One warning per secret deleted from the business that a live step still
+    holds and the write leaves out (`_secret_names`), and one per plugin step
+    that loses secrets because it now runs another step. ``steps`` is the
+    payload's; a step it drops is skipped."""
+    written = {s["id"]: s for s in steps if s.get("id")}
+    warnings = []
+    for live in raw.get("steps") or []:
+        step = written.get(live.get("id"))
+        step_type = live.get("step_type")
+        if (
+            step is None
+            or step_type not in ("code_step", "plugin_code_step")
+            or step["type"] != step_type
+        ):
+            continue
+        field = _block_field_for(step_type)
+        block, live_block = step.get(field) or {}, live.get(field) or {}
+        sent = {s["name"] for s in block.get("secrets") or []}
+        if not runs_same_plugin_step(block, live_block):
+            lost = [s["name"] for s in live_block.get("secrets") or []]
+            if lost := [f"'{name}'" for name in lost if name not in sent]:
+                warnings.append(
+                    f"step '{step['key']}': it now runs another plugin step or "
+                    f"version, so it loses secrets {', '.join(lost)}."
+                )
+            continue
+        warnings += [
+            f"step '{step['key']}': secret '{s['name']}' was deleted from the "
+            "business, so a write leaves it out."
+            for s in live_block.get("secrets") or []
+            if s.get("deleted") and s["name"] not in sent
+        ]
+    return warnings
+
+
 def exit_loop_dead_end_warnings(steps: list[dict[str, Any]]) -> list[str]:
     """One warning per exit_loop with steps hung under it: Kizen saves them,
     but a run never reaches them (confirmed live 2026-11-11)."""
@@ -821,6 +888,8 @@ _VOLATILE_NESTED_KEYS = {"stats", "has_error", "step_error", "created"}
 # Derived mirrors of the parent linkage; stale copies corrupt UI rendering
 # and their ids rotate, so they are excluded from comparison.
 _DERIVED_CONDITION_KEYS = {"yes_steps", "no_steps", "groups"}
+# Read expanded, with the app's masked secrets, which a diff must not print.
+_EXPANDED_APP_KEYS = {"business_plugin_app", "fallback_business_plugin_app"}
 
 
 def canonicalize(raw: dict[str, Any]) -> dict[str, Any]:
@@ -830,7 +899,9 @@ def canonicalize(raw: dict[str, Any]) -> dict[str, Any]:
     position in order-sorted sequence and id-based cross-references become
     ``<step:N>`` markers. Nested object ids are dropped (compared by their
     remaining keys) except singleton ``{id: …}`` dicts, which have nothing
-    else to compare by.
+    else to compare by. An AI step's ``output_format`` is compared whole: its
+    schema can have a property named ``id`` or ``created``. The plugin app of
+    each of its models is compared by id.
     """
     steps = _sorted_steps(raw)
     idx = {s["id"]: n for n, s in enumerate(steps)}
@@ -847,7 +918,9 @@ def canonicalize(raw: dict[str, Any]) -> dict[str, Any]:
                     elif len(v) == 1:
                         out[k] = val
                     continue
-                out[k] = walk(val)
+                if k in _EXPANDED_APP_KEYS:
+                    val = _unwrap_id(val)
+                out[k] = val if k == "output_format" else walk(val)
             return out
         if isinstance(v, list):
             return [walk(x) for x in v]
@@ -1131,6 +1204,7 @@ def _normalize_wire_triggers(
     return out
 
 
+_NO_FALLBACK = {"fallback_model_name": None, "fallback_business_plugin_app_id": None}
 _GO_TO_BLOCK_FIELD = _block_field_for("go_to_automation_step")
 
 
@@ -1185,6 +1259,15 @@ def _normalize_wire_steps(
             field = _block_field_for(step_type)
             if isinstance(norm.get(field), dict):
                 norm[field] = _diffable_variable_block(step_type, norm[field])
+        field = _block_field_for(item["type"])
+        # A left-out schema or fallback reads the same as a null one.
+        if item["type"] in _LLM_STEP_TYPES and isinstance(norm.get(field), dict):
+            norm[field] = {"output_format": None, **_NO_FALLBACK, **norm[field]}
+        elif decision := _llm_config(item["type"], norm.get(field)):
+            norm[field] = {
+                **norm[field],
+                "llm_decision": {**_NO_FALLBACK, **decision},
+            }
         out[_wire_pair_label(pair)] = _with_default_description(norm)
     return out
 

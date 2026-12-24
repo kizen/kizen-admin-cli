@@ -103,6 +103,12 @@ MESSAGING_STEPS = frozenset(
 )
 
 AI_STEPS = frozenset({"call_llm", "file_content_extraction", "audio_transcription"})
+AI_OUTPUT_FORMAT = {
+    "type": "object",
+    "properties": {"summary": {"type": "string"}},
+    "required": ["summary"],
+    "additionalProperties": False,
+}
 
 ACTIVITY_STEPS = frozenset({"schedule_activity"})
 
@@ -411,8 +417,15 @@ def drift_llm_models(drift_config) -> dict[str, dict[str, Any]]:
         kizen = [r for r in usable if r["provider_name"] == "kizen"]
         return (kizen or usable)[0]
 
+    call = pick("supports_call")
+    fallbacks = sorted(
+        (r for r in rows if r.get("supports_call") and r != call),
+        key=lambda r: r["provider_name"] == "kizen",
+    )
+    assert fallbacks, "the business has one model, so none can be a fallback"
     return {
-        "call": pick("supports_call"),
+        "fallback": fallbacks[0],
+        "call": call,
         "extraction": pick("supports_extraction"),
         "transcription": pick("supports_transcription"),
     }
@@ -1273,6 +1286,7 @@ def drift_control_flow(
             "step_type": "condition",
             "order": 8,
             "parent_key": "goal",
+            "parent_branch": "yes",
             "step_condition": {
                 "type": "custom_filter",
                 "filter_config": {"all": [{"field": "name", "op": "not_blank"}]},
@@ -2477,6 +2491,8 @@ def drift_ai_steps(
                 drift_llm_models["call"],
                 prompt="Summarize {{ custom_objects.name }} in one sentence.",
                 destinations=[{"field": summary_id}],
+                output_format=AI_OUTPUT_FORMAT,
+                fallback_model_name=drift_llm_models["fallback"]["model_value"],
             ),
         },
         {
@@ -2526,6 +2542,42 @@ def test_ai_steps_carry_the_catalogs_plugin_app(drift_ai_steps, drift_llm_models
         (step,) = live[step_type]
         stored = step[f"action_{step_type}"]["business_plugin_app"]
         assert stored["id"] == model["business_plugin_app_id"], step_type
+
+
+def test_ai_step_output_format_reads_back_as_sent(drift_ai_steps):
+    """Kizen may reorder the schema's keys; a step without one reads null."""
+    live = _live_steps_by_type(drift_ai_steps)
+    (llm,) = live["call_llm"]
+    assert llm["action_call_llm"]["output_format"] == AI_OUTPUT_FORMAT
+    (extract,) = live["file_content_extraction"]
+    assert extract["action_file_content_extraction"]["output_format"] is None
+
+
+def test_ai_step_fallback_reads_back_and_survives_a_put_without_it(
+    drift_client, drift_ai_steps, drift_llm_models
+):
+    """`roundtrip` leaves an unchanged fallback out of its PUT. A Kizen AI
+    fallback's app reads back null."""
+    from kizen_builder.tools.automations import roundtrip_automation
+
+    fallback = drift_llm_models["fallback"]
+    kizen = fallback["provider_name"] == "kizen"
+    app_id = None if kizen else fallback["business_plugin_app_id"]
+    expected = (fallback["model_value"], app_id)
+
+    def stored(raw: dict[str, Any]) -> tuple[Any, Any]:
+        (step,) = [s for s in raw["steps"] if s["step_type"] == "call_llm"]
+        block = step["action_call_llm"]
+        app = block["fallback_business_plugin_app"] or {}
+        return block["fallback_model_name"], app.get("id")
+
+    assert stored(drift_ai_steps["live"]) == expected
+    result = roundtrip_automation(drift_ai_steps["live"]["api_name"], execute=True)
+    assert result["executed"] and result["drift"] == []
+    after = drift_client.get(
+        f"/api/automation2/automations/{drift_ai_steps['live']['id']}"
+    )
+    assert stored(after) == expected
 
 
 def test_call_llm_block_is_action_call_llm(drift_ai_steps):

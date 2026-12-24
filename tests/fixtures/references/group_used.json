@@ -19,7 +19,7 @@
   "roles": [
     {
       "id": "937c92bb-d5dd-4990-bcfc-437757e28070",
-      "name": "Admin",
+      "display_name": "Admin",
       "can_view": true
     }
   ]

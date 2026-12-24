@@ -1025,3 +1025,159 @@ def test_for_404_names_the_asset(related):
     assert "error: object 'pets' not found: Not found." in " ".join(
         result.output.split()
     )
+# --- secrets ---------------------------------------------------------------
+
+_BOTH = [{"name": "example_plugin__api_id"}, {"name": "example_plugin__api_key"}]
+
+
+@pytest.fixture
+def declares_secrets(patch_live_lookups, monkeypatch):
+    """`post_note` declares two secrets, both on the business. Returns the
+    names on the business, for a test to change."""
+    bootstrap = load_fixture("business_apps/bootstrap.json")
+    for step in bootstrap["example_plugin"]["automation_action_configs"]:
+        if step["action_step_api_name"] == "post_note":
+            step["secrets"] = ["api_id", "api_key"]
+    names = {s["name"] for s in _BOTH} | {"other"}
+    monkeypatch.setattr(LiveContext, "plugin_installs", lambda self: bootstrap)
+    monkeypatch.setattr(LiveContext, "integration_secret_names", lambda self: names)
+    return names
+
+
+def _bound(**block) -> dict:
+    return _spec({"inputs": [NOTE_IN], "outputs": [NOTE_OUT], **block})
+
+
+def _planned_secrets(spec: dict) -> tuple[list, dict]:
+    (op,) = plan_create_automation(spec).operations
+    return op.payload["steps"][1]["action_plugin_code_step"]["secrets"], op.preview
+
+
+def test_a_new_plugin_step_gets_its_declared_secrets(declares_secrets):
+    secrets, preview = _planned_secrets(_bound())
+    assert secrets == _BOTH
+    assert preview["defaults"] == [
+        "step 'post' secrets: 'example_plugin__api_id', 'example_plugin__api_key' "
+        "(its app declares them)"
+    ]
+    assert "warnings" not in preview
+
+
+def test_a_declared_secret_not_on_the_business_is_a_warning(declares_secrets):
+    declares_secrets.discard("example_plugin__api_key")
+    secrets, preview = _planned_secrets(_bound())
+    assert secrets == _BOTH[:1]
+    assert preview["warnings"] == [
+        "step 'post': its app declares secret 'example_plugin__api_key', which "
+        "isn't on 'testenv', so the step runs without it."
+    ]
+
+
+def test_unreadable_business_secrets_are_a_warning(declares_secrets, monkeypatch):
+    monkeypatch.setattr(LiveContext, "integration_secret_names", lambda self: None)
+    secrets, preview = _planned_secrets(_bound())
+    assert secrets == []
+    assert "can't be read" in preview["warnings"][0]
+
+
+@pytest.mark.parametrize("given", [[], ["other"]])
+def test_an_explicit_secrets_list_is_sent_as_given(declares_secrets, given):
+    secrets, preview = _planned_secrets(_bound(secrets=given))
+    assert secrets == [{"name": n} for n in given]
+    assert "defaults" not in preview
+
+
+def test_a_step_pinned_to_a_preview_gets_no_secrets(declares_secrets):
+    secrets, _ = _planned_secrets(_bound(preview_user_id="u-1"))
+    assert secrets == []
+
+
+def test_steps_add_fills_secrets_and_warns(declares_secrets):
+    from kizen_builder.tools.automations import build_wire_step
+
+    declares_secrets.discard("example_plugin__api_key")
+    payload = _build(_bound())
+    step = {k: v for k, v in _bound()["steps"][1].items() if k != "key"}
+    warnings: list[str] = []
+    wire = build_wire_step(step, payload, None, warnings)
+    assert wire["action_plugin_code_step"]["secrets"] == _BOTH[:1]
+    assert "'example_plugin__api_key'" in warnings[0]
+
+
+@pytest.mark.parametrize(
+    ("block", "sent"), [({}, [{"name": "other"}]), ({"secrets": []}, [])]
+)
+def test_steps_edit_keeps_live_secrets_left_out(declares_secrets, block, sent):
+    from kizen_builder.tools.automations import normalize_step_patch
+
+    payload = _build(_bound(secrets=["other"]))
+    cfg = "action_plugin_code_step"
+    patch = {cfg: {**_bound()["steps"][1][cfg], **block}}
+    out = normalize_step_patch(patch, "post", "plugin_code_step", payload, None)
+    assert out[cfg]["secrets"] == sent
+
+
+@pytest.mark.parametrize(
+    ("live", "sent"),
+    [
+        ({"action_step_api_name": "convert_to_pdf"}, _BOTH),
+        ({"plugin_app_api_name": "field_tools_a1b2c3"}, _BOTH),
+        ({"preview_user_id": "u-1"}, _BOTH),
+        ({}, [{"name": "other"}]),
+    ],
+    ids=["step", "app", "from_preview", "same"],
+)
+def test_steps_edit_fills_a_step_pointed_at_another(declares_secrets, live, sent):
+    """Only the same step of the same app keeps its live secrets."""
+    from kizen_builder.tools.automations import normalize_step_patch
+
+    cfg = "action_plugin_code_step"
+    payload = _build(_bound(secrets=["other"]))
+    payload["steps"][1][cfg].update(live)
+    patch = {cfg: _bound()["steps"][1][cfg]}
+    out = normalize_step_patch(patch, "post", "plugin_code_step", payload, None)
+    assert out[cfg]["secrets"] == sent
+
+
+@pytest.fixture
+def served_arrays() -> respx.MockRouter:
+    """`post_note` with an array input and output, and a declared secret."""
+    bootstrap = load_fixture("business_apps/bootstrap.json")
+    step = next(
+        s
+        for s in bootstrap["example_plugin"]["automation_action_configs"]
+        if s["action_step_api_name"] == "post_note"
+    )
+    step["secrets"] = ["api_key"]
+    step["inputs"][0]["is_list"] = step["outputs"][0]["is_list"] = True
+    step["inputs"][1]["required"] = True
+    with respx.mock as router:
+        router.get(BOOTSTRAP_URL).respond(json=bootstrap)
+        yield router
+
+
+def test_step_detail_shows_secrets_and_arrays(served_arrays):
+    result = _invoke("steps", "example_plugin", "post_note", "--json")
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert data["step"]["secrets"] == ["api_key"]
+    assert data["step"]["outputs"][0]["is_list"] is True
+    note, tone = data["spec_block"]["inputs"]
+    assert note["is_list"] is True
+    assert "is_list" not in tone
+    assert data["spec_block"]["outputs"][0]["is_list"] is True
+
+    table = _invoke("steps", "example_plugin", "post_note")
+    assert "secrets: api_key" in table.stdout
+    assert table.stdout.count("is_list") == 4  # two table headers, two bindings
+
+
+def test_steps_list_json_carries_secrets_and_output_arrays(served_arrays):
+    result = _invoke("steps", "example_plugin", "--json")
+    post = next(
+        s
+        for s in json.loads(result.stdout)["steps"]
+        if s["action_step_api_name"] == "post_note"
+    )
+    assert post["secrets"] == ["api_key"]
+    assert post["outputs"][0]["is_list"] is True

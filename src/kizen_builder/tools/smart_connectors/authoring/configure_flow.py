@@ -220,7 +220,25 @@ def _resolve_execution_variables(
                 f"field is a native date/datetime type."
             )
         variables_payload.append(row)
+    seen: dict[int, str] = {}
+    for row in variables_payload:
+        if (first := seen.setdefault(row["display_order"], row["name"])) != row["name"]:
+            raise PlanError(
+                f"execution variables '{first}' and '{row['name']}' both have "
+                f"display_order {row['display_order']} — Kizen requires each to "
+                f"be unique"
+            )
     return variables_payload, date_format_warnings
+
+
+def _column_gone(row: dict[str, Any], scopes: dict[str, list[str]]) -> bool:
+    """Whether a live variable reads a column the published output no longer
+    has. Kizen validates every row it's sent against the output columns, even
+    one sent back by id, so such a variable can't be re-sent at all."""
+    source = row.get("data_source")
+    if row.get("type") != "data_source" or not source:
+        return False
+    return source not in scopes.get(row.get("scope") or "", [])
 
 
 def _resolve_load(
@@ -374,13 +392,25 @@ def plan_configure_flow(
 
         # The data-source set is replaced wholesale, so anything live but not
         # re-declared is dropped. The drop is the save's last write, once no
-        # load step the spec keeps can still reference it.
+        # load step the spec keeps can still reference it — except for a
+        # variable whose column is gone: it can't be re-sent, so the first write
+        # leaves it out and the server removes it with the rules that read it.
         declared = {v.name for v in flow_def.execution_variables}
         dropped_rows = (
             [v for name, v in live_vars.items() if name not in declared]
             if variables_payload
             else []
         )
+        dropped_now = [v for v in dropped_rows if _column_gone(v, scopes)]
+        # display_order must be unique within one write, so the rows re-sent
+        # alongside the declared ones go after them.
+        after_declared = max((r["display_order"] for r in variables_payload), default=0)
+        resent_rows = [
+            {**v, "display_order": after_declared + n}
+            for n, v in enumerate(
+                (v for v in dropped_rows if v not in dropped_now), start=1
+            )
+        ]
 
         # --- load steps ---------------------------------------------------
         by_api, by_id = _object_lookup(client)
@@ -504,7 +534,8 @@ def plan_configure_flow(
         "scopes": {scope: len(cols) for scope, cols in scopes.items()},
         "execution_variables": variables_payload,
         "dropped_variables": [v["name"] for v in dropped_rows],
-        "dropped_variable_rows": dropped_rows,
+        "dropped_variable_rows": resent_rows,
+        "dropped_with_first_write": [v["name"] for v in dropped_now],
         "date_format_warnings": date_format_warnings,
         "loads": resolved_loads,
         "load_changes": {
@@ -616,7 +647,8 @@ def apply_configure_flow(plan: dict[str, Any]) -> dict[str, Any]:
 
     The writes run so that none of them removes a rule the spec keeps:
 
-    1. the variables, declared ones plus any the plan drops, by id where live;
+    1. the variables, declared ones plus any the plan drops whose column still
+       exists, by id where live;
     2. the load steps, in rounds, because a step that populates a relationship
        field references a variable that only exists once the *earlier* step has
        been saved and the server has assigned it a uuid. ``flow.loads`` is a set
@@ -720,7 +752,7 @@ def apply_configure_flow(plan: dict[str, Any]) -> dict[str, Any]:
             if plan["dropped_variable_rows"]:
                 step = (
                     "the final execution-variables write (dropping "
-                    + ", ".join(plan["dropped_variables"])
+                    + ", ".join(row["name"] for row in plan["dropped_variable_rows"])
                     + ")"
                 )
                 live_ids = {

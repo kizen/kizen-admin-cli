@@ -152,6 +152,26 @@ def test_resolve_form_id_fallback_matches_by_display_name(client):
 
 
 @respx.mock
+def test_resolve_form_id_prefers_an_api_name_over_a_display_name(client):
+    respx.get(f"{FAKE_BASE_URL}/api/forms/contact_us").respond(
+        404, json={"detail": "x"}
+    )
+    respx.get(f"{FAKE_BASE_URL}/api/forms").respond(
+        json={
+            "results": [
+                {"id": "other", "api_name": "old_contact", "name": "contact_us"},
+                {"id": FORM_ID, "api_name": "contact_us", "name": "Contact Us"},
+            ],
+            "next": None,
+        }
+    )
+
+    form_id, name = form_tools.resolve_form_id(client, "/api/forms", "contact_us")
+
+    assert (form_id, name) == (FORM_ID, "Contact Us")
+
+
+@respx.mock
 def test_resolve_form_id_raises_lookup_error_when_nowhere_found(client):
     respx.get(f"{FAKE_BASE_URL}/api/forms/nope").mock(
         return_value=Response(404, json={})

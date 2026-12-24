@@ -1309,7 +1309,9 @@
 │         by default the parent's existing children move under the new step, except                │
 │         a next_or_finish or merge_branches, which stays on its loop or group. A                  │
 │         loop comes with its next_or_finish and a new `<array>_item` variable, and                │
-│         the parent's children follow the next_or_finish.                                         │
+│         the parent's children follow the next_or_finish. A new condition or goal                 │
+│         that adopts children needs --adopt-branch yes|no for the branch they                     │
+│         continue on.                                                                             │
 │ remove  Splice one step out of the graph (children adopt its parent, go_to                       │
 │         references retarget). A condition or goal with children, or a loop with a                │
 │         body, needs --cascade. A loop with an empty body goes with its                           │
@@ -1322,22 +1324,25 @@
  welcome); placement comes from the flags, and by default the parent's existing children move under 
  the new step, except a next_or_finish or merge_branches, which stays on its loop or group. A loop  
  comes with its next_or_finish and a new `<array>_item` variable, and the parent's children follow  
- the next_or_finish.                                                                                
+ the next_or_finish. A new condition or goal that adopts children needs --adopt-branch yes|no for   
+ the branch they continue on.                                                                       
                                                                                                     
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    api_name      <str>  Automation api_name. [required]                                        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --parent             <str>  Step key to attach under. Omit with --root.                          │
-│ --root                      Insert as the new first step (old root becomes its child).           │
-│ --branch             <str>  'yes' or 'no' — required branch when parent is a condition/goal.     │
-│ --leaf                      Append as a leaf instead of inserting into the chain (parent's       │
-│                             existing children stay put).                                         │
-│ --spec-file          <str>  JSON step spec file. Default: read from stdin.                       │
-│ --dry-run                   Preview without applying.                                            │
-│ --yes        -y             Skip the y/N confirmation.                                           │
-│ --json                      Emit JSON.                                                           │
-│ --help                      Show this message and exit.                                          │
+│ --parent                <str>  Step key to attach under. Omit with --root.                       │
+│ --root                         Insert as the new first step (old root becomes its child).        │
+│ --branch                <str>  'yes' or 'no' — required branch when parent is a condition/goal.  │
+│ --leaf                         Append as a leaf instead of inserting into the chain (parent's    │
+│                                existing children stay put).                                      │
+│ --adopt-branch          <str>  'yes' or 'no' — the branch the parent's existing children         │
+│                                continue on when the new step is a condition or goal.             │
+│ --spec-file             <str>  JSON step spec file. Default: read from stdin.                    │
+│ --dry-run                      Preview without applying.                                         │
+│ --yes           -y             Skip the y/N confirmation.                                        │
+│ --json                         Emit JSON.                                                        │
+│ --help                         Show this message and exit.                                       │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                                                     
  Step spec shape (one AutomationDef step): see `kizen docs show automation-step`. A step to start   
@@ -1349,10 +1354,13 @@
  Patch one step: top-level keys in the JSON replace the step's.                                     
                                                                                                     
  A config block (`action_*` / `step_*`) replaces wholesale — start                                  
- from `steps get` output and modify. The one exception is a                                         
- `stop_execution` block: a key it leaves out keeps the live value, and a                            
- stop with no action gets `stop_and_complete`. Blocks accept the same authoring                     
- shapes as create specs (field_refs resolve against the live env).                                  
+ from `steps get` output and modify. The exceptions: a `stop_execution`                             
+ block keeps the live value of a key it leaves out, and a stop with no                              
+ action gets `stop_and_complete`; an AI step keeps its `output_format` and                          
+ `fallback_model_name` unless you set them to null; a code or plugin step                           
+ keeps its live `secrets` when the block leaves them out. Blocks accept the                         
+ same authoring shapes as create specs (field_refs resolve against the live                         
+ env).                                                                                              
  `key` and `type` are immutable; re-parenting via `parent_key` /                                    
  `parent_yes_no` is allowed and graph-validated.                                                    
                                                                                                     
@@ -1723,7 +1731,7 @@
                                                                                                     
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    object_api_name      <str>  Parent object api_name. [required]                              │
-│ *    category_name        <str>  Display name of the category to delete. [required]              │
+│ *    category_name        <str>  Display name or UUID of the category to delete. [required]      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --dry-run            Show the plan without applying.                                             │
@@ -1740,7 +1748,7 @@
                                                                                                     
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    object_api_name      <str>  Parent object api_name. [required]                              │
-│ *    category_name        <str>  Current display name of the category. [required]                │
+│ *    category_name        <str>  Current display name or UUID of the category. [required]        │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ *  --name             <str>  New display name. [required]                                        │
@@ -1777,10 +1785,10 @@
  `/custom-objects`, not `/api/custom-objects`).                                                     
                                                                                                     
  Inputs and outputs are typed by a data_type **name** (`number`,                                    
- `datetime`, …) or its short code (`n`, `dt`, …) — both work, and                                   
- anything unrecognized defaults to `string` (it is NOT a raw                                        
- `field_type`: `integer` maps to number for you). See `--input` for                                 
- the full code table. For many inputs, use `--inputs-file` /                                        
+ `datetime`, …) or its short code (`n`, `dt`, …), not a raw                                         
+ `field_type` (`integer` maps to number for you). With no type it's a                               
+ `string`. See `--input` for the full code table and how a value                                    
+ containing ':' is read. For many inputs, use `--inputs-file` /                                     
  `--outputs-file` (JSON); `--input`/`--declare-output` flags override                               
  same-named file entries. Add `--http-detail` / `-v` to see each                                    
  `kizen.api` call's request and response bodies when debugging.                                     
@@ -1795,9 +1803,13 @@
 │ --input                   <str>  An input: name=value:type (repeatable). type is a data_type     │
 │                                  name or its short code — string/s, number/n, boolean/b,         │
 │                                  phone/p, uuid/u (bare id), list/l ([{t,v},…] JSON), date/d      │
-│                                  (YYYY-MM-DD), datetime/dt (ISO 8601), file/f (uuid); defaults   │
-│                                  to string. e.g. --input n=21:number --input who=world:string.   │
-│                                  Overrides same-named entries in --inputs-file.                  │
+│                                  (YYYY-MM-DD), datetime/dt (ISO 8601), file/f (uuid). A step's   │
+│                                  email, phone_number, employee and entity are sent as string.    │
+│                                  Text after the last ':' is a type only if it's a known name or  │
+│                                  short code; otherwise the whole text is the value, as a string. │
+│                                  C:d reads as a date; C:d:string keeps it whole. e.g. --input    │
+│                                  n=21:number --input who=world:string. Overrides same-named      │
+│                                  entries in --inputs-file.                                       │
 │ --declare-output          <str>  An output: name:type (repeatable). Declares the expected output │
 │                                  type (same names/codes as --input). e.g. --declare-output       │
 │                                  doubled:number --declare-output greeting:string. Overrides      │
@@ -2274,7 +2286,7 @@
 │ --api-name                       <str>  New field api_name (single-field mode).                  │
 │ --name                           <str>  Human display name (single-field mode).                  │
 │ --type                           <str>  Field type (text, dropdown, rating, etc.).               │
-│ --category                       <str>  Display name of the target category.                     │
+│ --category                       <str>  Display name or UUID of the target category.             │
 │ --spec-file                      <str>  Bulk mode: path to a JSON list of field objects (or an   │
 │                                         object with a "fields" list). Omit with stdin to read    │
 │                                         the spec from stdin. One plan/confirm/apply for the      │
@@ -2393,7 +2405,7 @@
 │ --name                          <str>  New display name (optional).                              │
 │ --description                   <str>  New description (use empty string to clear).              │
 │ --hidden           --visible           Set hidden flag.                                          │
-│ --category                      <str>  Move to a different category (display name).              │
+│ --category                      <str>  Move to a different category (display name or UUID).      │
 │ --dry-run                              Show the plan without applying.                           │
 │ --yes          -y                      Skip the y/N confirmation prompt.                         │
 │ --json                                 Emit JSON (plan with --dry-run, results otherwise). `raw` │
@@ -2577,14 +2589,15 @@
 │ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ list       List forms/surveys in the configured env.                                             │
-│ get        Show one form/survey: metadata and fields.                                            │
-│ create     Create one form/survey from flags, or a JSON FormDef (--spec-file/stdin).             │
-│ update     Update one form/survey. Only the flags you set are changed.                           │
-│ set-ui     Set the visual page layout (form_ui) for one form/survey from a JSON page spec.       │
-│ delete     Delete one form/survey.                                                               │
-│ duplicate  Duplicate one form/survey.                                                            │
-│ fields     Manage the fields on a form.                                                          │
+│ list        List forms/surveys in the configured env.                                            │
+│ get         Show one form/survey: metadata and fields.                                           │
+│ where-used  List what uses a form/survey: automations, dashboards and more.                      │
+│ create      Create one form/survey from flags, or a JSON FormDef (--spec-file/stdin).            │
+│ update      Update one form/survey. Only the flags you set are changed.                          │
+│ set-ui      Set the visual page layout (form_ui) for one form/survey from a JSON page spec.      │
+│ delete      Delete one form/survey.                                                              │
+│ duplicate   Duplicate one form/survey.                                                           │
+│ fields      Manage the fields on a form.                                                         │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                                                     
  Usage: forms create [OPTIONS]                                                                      
@@ -2881,6 +2894,24 @@
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                                                     
  Spec shape (FormDef changes; pair with set-ui to render): see `kizen docs show form`               
+                                                                                                    
+                                                                                                    
+ Usage: forms where-used [OPTIONS] {identifier}                                                     
+                                                                                                    
+ List what uses a form/survey: automations, dashboards and more.                                    
+                                                                                                    
+ `delete` shows the same in its preview as `used_by`, and still deletes.                            
+                                                                                                    
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    identifier      <str>  Form api_name or UUID. [required]                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --output  -o      <str>  Output format: table (default), json, or csv.                           │
+│ --json                   Alias for --output json.                                                │
+│ --help                   Show this message and exit.                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                    
+ Where-used endpoint and what it reports: see `kizen docs show form`                                
                                                                                                     
                                                                                                     
  Usage: init [OPTIONS]                                                                              
@@ -3374,14 +3405,16 @@
 │ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ list    List objects in the configured env, custom and built-in (e.g. Contacts).                 │
-│ get     Show one object plus its categories and fields.                                          │
-│ create  Create one custom object (no fields/categories yet).                                     │
-│ update  Update one custom object. Only the flags you set are changed.                            │
-│ delete  Delete one custom object. Archives its active records first, with no email.              │
-│ stages  Manage a pipeline's stages — status, chance-to-close, order. These live at a dedicated   │
-│         endpoint distinct from the object's mirrored 'stage' field; `fields options` cannot      │
-│         manage them (see `objects get` for a read-only view of the same data).                   │
+│ list        List objects in the configured env, custom and built-in (e.g. Contacts).             │
+│ get         Show one object plus its categories and fields.                                      │
+│ create      Create one custom object (no fields/categories yet).                                 │
+│ update      Update one custom object. Only the flags you set are changed.                        │
+│ where-used  List what uses an object: automations, forms, other objects and more.                │
+│ delete      Delete one custom object. Archives its active records first, with no email.          │
+│ stages      Manage a pipeline's stages — status, chance-to-close, order. These live at a         │
+│             dedicated endpoint distinct from the object's mirrored 'stage' field; `fields        │
+│             options` cannot manage them (see `objects get` for a read-only view of the same      │
+│             data).                                                                               │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                                                     
  Usage: objects create [OPTIONS]                                                                    
@@ -3573,6 +3606,26 @@
 │                                                       response in `raw`.                         │
 │ --help                                                Show this message and exit.                │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                    
+ Usage: objects where-used [OPTIONS] {object_api_name}                                              
+                                                                                                    
+ List what uses an object: automations, forms, other objects and more.                              
+                                                                                                    
+ `objects delete` shows the same in its preview as `used_by`, and still                             
+ deletes.                                                                                           
+                                                                                                    
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    object_api_name      <str>  Object api_name (e.g. `client_client` for Contacts) or UUID.    │
+│                                  [required]                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --output  -o      <str>  Output format: table (default), json, or csv.                           │
+│ --json                   Alias for --output json.                                                │
+│ --help                   Show this message and exit.                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                    
+ Where-used endpoint and what it reports: see `kizen docs show objects`                             
+                                                                                                    
                                                                                                     
  Usage: permissions [OPTIONS] COMMAND [ARGS]...                                                     
                                                                                                     
@@ -3948,15 +4001,17 @@
  Create one record (via --field) or many (via CSV/JSON spec).                                       
                                                                                                     
  Field values are resolved against the live object schema: dropdown/status                          
- option labels become option ids, relationship values become record refs,                           
- and booleans/numbers are coerced. Provide a full wire `fields` list per                            
- record in a JSON spec if you need exact control.                                                   
+ option labels become option ids, relationship values (a UUID, or the                               
+ related record's name, email for contacts) become record refs, and                                 
+ booleans/numbers are coerced. Add a raw wire `fields` list to a record                             
+ in a JSON spec where you need exact control.                                                       
                                                                                                     
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    object_api_name      <str>  Object api_name (e.g. client_client). [required]                │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --field      -f      <str>  Set a field: --field api_name=value (repeatable). One record.        │
+│ --field      -f      <str>  Set a field: --field api_name=value (repeatable). One record. An     │
+│                             empty value (api_name=) clears the field.                            │
 │ --spec-file          <str>  Path to a CSV or JSON file of records for a bulk create (or pipe to  │
 │                             stdin).                                                              │
 │ --dry-run                   Show the plan without applying.                                      │
@@ -4129,7 +4184,8 @@
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --field       -f      <str>  The field to set: --field api_name=value (exactly one; value        │
-│                              coerced as in `records update`).                                    │
+│                              coerced as in `records update`). An empty value (api_name=) clears  │
+│                              the field.                                                          │
 │ --resolution          <str>  overwrite | add_only | remove_only | update_if_blank |              │
 │                              overwrite_except_null (add_only/remove_only apply to multi-select   │
 │                              fields).                                                            │
@@ -4174,7 +4230,8 @@
 │      record_id            <str>  Record UUID (single update). Omit for a bulk spec.              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --field      -f      <str>  Set a field: --field api_name=value (repeatable).                    │
+│ --field      -f      <str>  Set a field: --field api_name=value (repeatable). An empty value     │
+│                             (api_name=) clears the field.                                        │
 │ --spec-file          <str>  Path to a CSV or JSON file of records (each with an 'id') for a bulk │
 │                             update (or stdin).                                                   │
 │ --dry-run                   Show the plan without applying.                                      │
@@ -4204,7 +4261,7 @@
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
 │ --field               -f      <str>  Set a field: --field api_name=value (repeatable). One       │
-│                                      record.                                                     │
+│                                      record. An empty value (api_name=) clears the field.        │
 │ --spec-file                   <str>  Path to a CSV or JSON file of records (each with a          │
 │                                      'lookup_value') for a bulk upsert (or stdin).               │
 │ --oncreate-unarchive          <str>  On create, if an archived record matches:                   │
@@ -4883,7 +4940,7 @@
 │ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ list    List a connector's seeded objects and the columns each one exposes.                      │
+│ list    List a connector's seeded objects and the fields each one is saved with.                 │
 │ add     Seed a connector from another Kizen object's records.                                    │
 │ remove  Stop seeding a connector from an object.                                                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
@@ -4918,11 +4975,13 @@
                                                                                                     
  Usage: smart-connectors seeds list [OPTIONS] {connector}                                           
                                                                                                     
- List a connector's seeded objects and the columns each one exposes.                                
+ List a connector's seeded objects and the fields each one is saved with.                           
                                                                                                     
  `in_script` is the one to check: a seed that isn't in the script yet is                            
  inert — the `kizen.<object>` view doesn't exist until the config is                                
- refreshed (which `seeds add` does by default).                                                     
+ refreshed (which `seeds add` does by default). A seed can also be in the                           
+ script but out of date (`stale`): its view's columns lag behind its saved                          
+ fields until the next refresh.                                                                     
                                                                                                     
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    connector      <str>  Connector UUID or api_name. [required]                                │
@@ -5107,14 +5166,15 @@
 │ --help          Show this message and exit.                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Commands ───────────────────────────────────────────────────────────────────────────────────────╮
-│ list       List forms/surveys in the configured env.                                             │
-│ get        Show one form/survey: metadata and fields.                                            │
-│ create     Create one form/survey from flags, or a JSON FormDef (--spec-file/stdin).             │
-│ update     Update one form/survey. Only the flags you set are changed.                           │
-│ set-ui     Set the visual page layout (form_ui) for one form/survey from a JSON page spec.       │
-│ delete     Delete one form/survey.                                                               │
-│ duplicate  Duplicate one form/survey.                                                            │
-│ fields     Manage the fields on a survey.                                                        │
+│ list        List forms/surveys in the configured env.                                            │
+│ get         Show one form/survey: metadata and fields.                                           │
+│ where-used  List what uses a form/survey: automations, dashboards and more.                      │
+│ create      Create one form/survey from flags, or a JSON FormDef (--spec-file/stdin).            │
+│ update      Update one form/survey. Only the flags you set are changed.                          │
+│ set-ui      Set the visual page layout (form_ui) for one form/survey from a JSON page spec.      │
+│ delete      Delete one form/survey.                                                              │
+│ duplicate   Duplicate one form/survey.                                                           │
+│ fields      Manage the fields on a survey.                                                       │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                                                     
  Usage: surveys create [OPTIONS]                                                                    
@@ -5411,6 +5471,24 @@
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
                                                                                                     
  Spec shape (FormDef changes; pair with set-ui to render): see `kizen docs show form`               
+                                                                                                    
+                                                                                                    
+ Usage: surveys where-used [OPTIONS] {identifier}                                                   
+                                                                                                    
+ List what uses a form/survey: automations, dashboards and more.                                    
+                                                                                                    
+ `delete` shows the same in its preview as `used_by`, and still deletes.                            
+                                                                                                    
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    identifier      <str>  Survey api_name or UUID. [required]                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --output  -o      <str>  Output format: table (default), json, or csv.                           │
+│ --json                   Alias for --output json.                                                │
+│ --help                   Show this message and exit.                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+                                                                                                    
+ Where-used endpoint and what it reports: see `kizen docs show form`                                
                                                                                                     
                                                                                                     
  Usage: team [OPTIONS] COMMAND [ARGS]...                                                            
@@ -6046,6 +6124,9 @@
 ===== forms update =====
 
 
+===== forms where-used =====
+
+
 ===== init =====
 
 
@@ -6149,6 +6230,9 @@
 
 
 ===== objects update =====
+
+
+===== objects where-used =====
 
 
 ===== permissions =====
@@ -6425,6 +6509,9 @@
 
 
 ===== surveys update =====
+
+
+===== surveys where-used =====
 
 
 ===== team =====

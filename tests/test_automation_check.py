@@ -1753,7 +1753,13 @@ def test_a_wrong_input_type_names_the_types_and_the_nearest():
     step = _bound([{"name": "score", "input_type": "varible", "variable_name": "v"}])
     f = _only(_errors(_spec(step)), path="action_code_step.inputs.0.input_type")
     assert f.suggestion == "variable"
-    assert f.allowed == ["field", "variable", "related_field", "static_value"]
+    assert f.allowed == [
+        "field",
+        "variable",
+        "related_field",
+        "static_value",
+        "entity_variable_field",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1770,6 +1776,19 @@ def test_a_wrong_input_type_names_the_types_and_the_nearest():
             "business_plugin_config",
         ),
         (
+            _bound(
+                [{"name": "in", "input_type": "entity_variable_field"}],
+                step_type="plugin_code_step",
+            ),
+            "action_plugin_code_step.inputs.0.input_type",
+            "entity_variable_field",
+        ),
+        (
+            _bound(outputs=[{"name": "out", "output_type": "entity_variable_field"}]),
+            "action_code_step.outputs.0.output_type",
+            "entity_variable_field",
+        ),
+        (
             _bound(outputs=[{"name": "out", "conflict_resolution": "replace"}]),
             "action_code_step.outputs.0.conflict_resolution",
             "replace",
@@ -1780,10 +1799,42 @@ def test_a_wrong_input_type_names_the_types_and_the_nearest():
             "text",
         ),
     ],
-    ids=["static-output", "plugin-config-on-code", "resolution", "data-type"],
+    ids=[
+        "static-output",
+        "plugin-config-on-code",
+        "record-variable-field-on-plugin",
+        "record-variable-field-output",
+        "resolution",
+        "data-type",
+    ],
 )
 def test_a_wrong_code_binding_choice_is_a_finding(step, path, got):
     assert _only(_errors(_spec(step)), path=path).got == got
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        _bound(
+            [{"name": "in", "input_type": "entity_variable_field"}],
+            step_type="plugin_code_step",
+        ),
+        _bound(outputs=[{"name": "out", "output_type": "entity_variable_field"}]),
+    ],
+    ids=["plugin-input", "code-output"],
+)
+def test_steps_add_and_edit_refuse_a_binding_type_as_create_does(step):
+    from kizen_builder.tools.automations import check_step_spec
+
+    (created,) = _errors(_spec(step))
+    with pytest.raises(SpecProblems) as e:
+        check_step_spec(step, {"type": "record_based", "steps": []}, "deals")
+    (edited,) = e.value.errors
+    assert (edited.path, edited.message, edited.allowed) == (
+        created.path,
+        created.message,
+        created.allowed,
+    )
 
 
 def test_a_code_binding_that_is_not_an_object_is_a_finding():

@@ -30,7 +30,12 @@ from kizen_builder.tools.planners.automations import (
     plan_update_automation,
 )
 from kizen_builder.tools.plans import PlanError
-from kizen_builder.translate import _NoLookupContext, synthesize_step_keys
+from kizen_builder.translate import (
+    _NoLookupContext,
+    live_to_payload,
+    semantic_diff,
+    synthesize_step_keys,
+)
 from tests import builder_keys
 from tests.conftest import FIXTURES, fake_get_automation, load_fixture
 
@@ -1160,10 +1165,8 @@ def test_diff_unchanged_spec_shows_no_return_variable_change(
     assert [d for d in diff if "is_return_variable" in d["path"]] == []
 
 
-def test_llm_decision_fallback_is_never_sent():
-    """Its app reads expanded with obfuscated secrets, like
-    business_plugin_app, and Kizen keeps the pair when a PUT leaves it out
-    (confirmed live 2026-11-25)."""
+def test_llm_decision_fallback_app_is_sent_as_its_id():
+    """The app reads expanded with obfuscated secrets."""
     from kizen_builder.tools.planners.automations import _normalize_llm_decision
 
     app = {
@@ -1182,8 +1185,12 @@ def test_llm_decision_fallback_is_never_sent():
             "is_model_deprecated": False,
         }
     )
-    assert block == {"model_name": "kizen/pro", "prompt": "Is this urgent?"}
-    assert "secrets" not in json.dumps(block)
+    assert block == {
+        "model_name": "kizen/pro",
+        "prompt": "Is this urgent?",
+        "fallback_model_name": "openai/gpt-5.4-mini",
+        "fallback_business_plugin_app_id": app["id"],
+    }
 
 
 def _data_types(payload: dict) -> dict[str, str]:
@@ -1324,6 +1331,188 @@ def test_steps_edit_call_llm_names_the_server_by_api_name(
         10,
         "never_fail",
     )
+
+
+_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "id": {"type": "string"},
+        "deleted": {"anyOf": [{"type": "boolean"}, {"type": "null"}], "default": None},
+    },
+    "required": ["id"],
+    "additionalProperties": False,
+}
+_ONE_DESTINATION = [{"field": "66666666-6666-4666-8666-666666666666"}]
+_TWO_DESTINATIONS = [
+    *_ONE_DESTINATION,
+    {"field": "77777777-7777-4777-8777-777777777777"},
+]
+_AI_STEP_TYPES = ["call_llm", "file_content_extraction", "audio_transcription"]
+
+
+def _schema_spec(step_type: str, **block) -> dict:
+    spec = _llm_spec({})
+    (step,) = spec["steps"]
+    del step["action_call_llm"]
+    step["step_type"] = step_type
+    step[f"action_{step_type}"] = {
+        "model_name": "kizen/pro",
+        "prompt": "Hi",
+        "destinations": _ONE_DESTINATION,
+        **({} if step_type == "call_llm" else {"input_field_id": _KIZEN_AI}),
+        **block,
+    }
+    return spec
+
+
+@pytest.mark.parametrize("step_type", _AI_STEP_TYPES)
+def test_ai_step_output_format_is_sent_as_given(patch_live_lookups, step_type):
+    def block(**kw):
+        payload = _build(_schema_spec(step_type, **kw))
+        return payload["steps"][0][f"action_{step_type}"]
+
+    assert block(output_format=_SCHEMA)["output_format"] == _SCHEMA
+    assert block(output_format=None)["output_format"] is None
+    assert "output_format" not in block()
+
+
+@pytest.mark.parametrize("step_type", _AI_STEP_TYPES)
+@pytest.mark.parametrize(
+    "block, message",
+    [
+        ({"output_format": {}}, "output_format is empty"),
+        ({"output_format": _SCHEMA, "destinations": []}, "this one has 0"),
+        (
+            {
+                "output_format": _SCHEMA,
+                "destinations": _TWO_DESTINATIONS,
+                "is_advanced": True,
+            },
+            "this one has 2",
+        ),
+        (
+            {"output_format": _SCHEMA, "destinations": _TWO_DESTINATIONS},
+            "this one has 2",
+        ),
+    ],
+    ids=["empty", "no-destination", "two-destinations", "two-not-advanced"],
+)
+def test_ai_step_output_format_refusals(patch_live_lookups, step_type, block, message):
+    with pytest.raises(PlanError, match=f"step 'llm0': .*{message}"):
+        _build(_schema_spec(step_type, **block))
+
+
+def test_ai_step_output_format_as_a_string_is_refused(patch_live_lookups):
+    from kizen_builder.tools.automations import normalize_step_patch
+
+    spec = _schema_spec("call_llm", output_format=json.dumps(_SCHEMA))
+    with pytest.raises(PlanError, match="step 'llm0' action_call_llm.output_format"):
+        plan_create_automation(spec)
+    patch = {"action_call_llm": spec["steps"][0]["action_call_llm"]}
+    with pytest.raises(PlanError, match="step 's': output_format must be a JSON"):
+        normalize_step_patch(patch, "s", "call_llm", _LIVE_PAYLOAD, "patients")
+
+
+def _set_live_schema(raw: dict) -> dict:
+    raw["steps"][0]["action_call_llm"]["output_format"] = _SCHEMA
+    return raw
+
+
+def test_live_output_format_is_translated_and_an_unset_one_left_out(
+    live_mcp_automation,
+):
+    steps = live_to_payload(_set_live_schema(live_mcp_automation))["steps"]
+    assert steps[0]["action_call_llm"]["output_format"] == _SCHEMA
+    assert "output_format" not in steps[1]["action_call_llm"]
+
+
+@pytest.mark.parametrize("name", ["id", "created", "stats", "has_error", "step_error"])
+def test_semantic_diff_compares_an_output_format_whole(live_mcp_automation, name):
+    """The walk drops these keys everywhere else as volatile."""
+    before = _set_live_schema(live_mcp_automation)
+    schema = {**_SCHEMA, "properties": {name: {"type": "string"}, "x": {"enum": [1]}}}
+    before["steps"][0]["action_call_llm"]["output_format"] = schema
+    after = copy.deepcopy(before)
+    block = after["steps"][0]["action_call_llm"]
+    block["output_format"] = dict(reversed(schema.items()))
+    assert semantic_diff(before, after) == []
+    block["output_format"]["properties"] = {"x": {"enum": [1]}}
+    ((path, _, gone),) = semantic_diff(before, after)
+    assert path.endswith(f"output_format.properties.{name}")
+    assert gone == "<absent>"
+
+
+def test_update_omitting_output_format_keeps_live(live_mcp_automation):
+    # The tool keys are set, so only the schema can name the step.
+    set_keys = {
+        "mcp_server": None,
+        "max_sequential_turns": 10,
+        "tool_failure_policy": "never_fail",
+        "is_advanced": False,
+        "destinations": _ONE_DESTINATION,
+    }
+    spec = _update_spec(_set_live_schema(live_mcp_automation), set_keys, {})
+    payload, keeps_live = _planned(spec)
+    assert payload["steps"][0]["action_call_llm"]["output_format"] == _SCHEMA
+    assert "output_format" not in payload["steps"][1]["action_call_llm"]
+    assert "llm0" in keeps_live
+    spec["steps"][0]["action_call_llm"]["output_format"] = None
+    payload, keeps_live = _planned(spec)
+    assert payload["steps"][0]["action_call_llm"]["output_format"] is None
+    assert "llm0" not in keeps_live
+
+
+def test_update_checks_a_kept_output_format_against_the_specs_destinations(
+    live_mcp_automation,
+):
+    two = {"destinations": _TWO_DESTINATIONS, "is_advanced": True}
+    spec = _update_spec(_set_live_schema(live_mcp_automation), two, {})
+    with pytest.raises(PlanError, match="step 'llm0': the live step has an output"):
+        plan_update_automation(spec)
+    with pytest.raises(PlanError, match="step 'llm0': the live step has an output"):
+        diff_automation(spec)
+
+
+def test_diff_output_format(live_mcp_automation):
+    def lines(*blocks: dict) -> list[tuple]:
+        blocks = tuple({"destinations": _ONE_DESTINATION, **b} for b in blocks)
+        diff = diff_automation(_update_spec(live_mcp_automation, *blocks))["diff"]
+        return [(d["before"], d["after"]) for d in diff if "output_format" in d["path"]]
+
+    _set_live_schema(live_mcp_automation)
+    reordered = dict(reversed(_SCHEMA.items()))
+    assert lines({"output_format": reordered}, {"output_format": None}) == []
+    assert lines({}, {"output_format": _SCHEMA}) == [(None, _SCHEMA)]
+    assert lines({"output_format": None}, {}) == [(_SCHEMA, None)]
+
+
+def test_steps_edit_keeps_a_left_out_output_format(patch_live_lookups):
+    from kizen_builder.tools.automations import normalize_step_patch
+
+    live = {"destinations": _ONE_DESTINATION, "output_format": _SCHEMA}
+    payload = {
+        **_LIVE_PAYLOAD,
+        "steps": [{"key": "s", "type": "call_llm", "action_call_llm": live}],
+    }
+
+    def edited(**block) -> dict:
+        patch = {
+            "action_call_llm": {
+                "model_name": "kizen/pro",
+                "prompt": "Hi",
+                "destinations": _ONE_DESTINATION,
+                **block,
+            }
+        }
+        out = normalize_step_patch(patch, "s", "call_llm", payload, "patients")
+        return out["action_call_llm"]
+
+    assert edited()["output_format"] == _SCHEMA
+    assert edited(output_format=None)["output_format"] is None
+    with pytest.raises(PlanError, match="step 's': the live step has an output"):
+        edited(destinations=[])
+    with pytest.raises(PlanError, match="step 's': a step with an output_format"):
+        edited(destinations=[], output_format=_SCHEMA)
 
 
 _KIZEN_AI = "145fa07b-ffe0-49cb-89af-8f126a0a2f13"
@@ -1592,6 +1781,260 @@ def test_steps_add_and_edit_fill_the_kizen_ai_app(patch_live_lookups):
     )
     for step in (added, edited):
         assert step["action_call_llm"]["business_plugin_app_id"] == _KIZEN_AI
+
+
+_FALLBACK = "openai/gpt-5.4-nano"
+_FALLBACK_KEYS = ("fallback_model_name", "fallback_business_plugin_app_id")
+_EXPANDED_OPEN_AI = {
+    "id": _OPEN_AI,
+    "plugin_app_api_name": "open_ai",
+    "secrets": [{"name": "api_key", "value": "sk-****"}],
+}
+
+
+def _llm_blocks(payload: dict) -> list[dict]:
+    return [
+        s["step_condition"]["llm_decision"]
+        if s["type"] == "condition"
+        else s[_block_field_for(s["type"])]
+        for s in payload["steps"]
+    ]
+
+
+def _fallbacks(payload: dict) -> list[tuple]:
+    """Each step's sent fallback pair, "-" for a key that isn't sent."""
+    return [tuple(b.get(k, "-") for k in _FALLBACK_KEYS) for b in _llm_blocks(payload)]
+
+
+def _with_llm_keys(spec: dict, **keys) -> dict:
+    spec = copy.deepcopy(spec)
+    for step in spec["steps"]:
+        if step["step_type"] == "condition":
+            step["step_condition"]["llm_decision"].update(keys)
+        else:
+            step[_block_field_for(step["step_type"])].update(keys)
+    return spec
+
+
+def test_every_llm_surface_sends_a_fallback_with_its_app(patch_live_lookups):
+    spec = _with_llm_keys(_every_llm_surface_spec(), fallback_model_name=_FALLBACK)
+    # The fixture's steps share one block, so give this one its own.
+    transcribe = dict(spec["steps"][2]["action_audio_transcription"])
+    spec["steps"][2]["action_audio_transcription"] = transcribe
+    transcribe["fallback_model_name"] = "kizen/transcribe"
+    pair = (_FALLBACK, _OPEN_AI)
+    # Kizen stores no app for a Kizen AI fallback.
+    audio = ("kizen/transcribe", "-")
+    assert _fallbacks(_build(spec)) == [pair, pair, audio, pair]
+    spec = _with_llm_keys(spec, fallback_model_name=None)
+    assert _fallbacks(_build(spec)) == [(None, None)] * 4
+    assert _fallbacks(_build(_every_llm_surface_spec())) == [("-", "-")] * 4
+
+
+@pytest.mark.parametrize(
+    "keys, message",
+    [
+        ({"fallback_model_name": "kizen/pro"}, "the step's own model_name"),
+        ({"fallback_model_name": "kizen/nope"}, "'kizen/nope' isn't enabled"),
+        (
+            {
+                "fallback_model_name": "openai/nope",
+                "fallback_business_plugin_app_id": _OPEN_AI,
+            },
+            "'openai/nope' isn't enabled",
+        ),
+        ({"fallback_model_name": "kizen/transcribe"}, "can't run this step"),
+        (
+            {
+                "fallback_model_name": _FALLBACK,
+                "fallback_business_plugin_app_id": _KIZEN_AI,
+            },
+            "is kizen's, but openai/gpt-5.4-nano is a open_ai model",
+        ),
+        (
+            {"fallback_business_plugin_app_id": _KIZEN_AI},
+            "needs fallback_model_name",
+        ),
+    ],
+    ids=["primary", "unlisted", "unlisted-with-app", "unsupported", "app", "app-only"],
+)
+def test_fallback_refusals_name_the_step(patch_live_lookups, keys, message):
+    with pytest.raises(PlanError, match=f"step 'llm0'.*{re.escape(message)}"):
+        _build(_llm_spec(keys))
+    decision = _every_llm_surface_spec()
+    decision["steps"] = [{**decision["steps"][3], "parent_key": None}]
+    with pytest.raises(PlanError, match=f"step 'decide'.*{re.escape(message)}"):
+        _build(_with_llm_keys(decision, **keys))
+
+
+def _set_live_fallback(raw: dict, name: str = _FALLBACK, app=_EXPANDED_OPEN_AI):
+    for step in raw["steps"]:
+        llm = step.get("action_call_llm") or (step.get("step_condition") or {}).get(
+            "llm_decision"
+        )
+        if llm:
+            llm.update(fallback_model_name=name, fallback_business_plugin_app=app)
+    return raw
+
+
+def test_a_deprecated_fallback_is_refused_and_diff_warns(
+    live_mcp_automation, monkeypatch
+):
+    _serve_llm_catalog(monkeypatch, deprecated={_FALLBACK: "kizen/lite"})
+    spec = _update_spec(live_mcp_automation, {"fallback_model_name": _FALLBACK}, {})
+    message = (
+        f"step 'llm0' fallback_model_name: {_FALLBACK} is deprecated. "
+        "Use kizen/lite instead."
+    )
+    with pytest.raises(PlanError, match=re.escape(message)):
+        plan_update_automation(spec)
+    assert diff_automation(spec)["warnings"] == [message]
+
+
+def _fallback_diff(spec: dict) -> list[tuple]:
+    return [
+        (d["path"].rsplit(".", 1)[1], d["before"], d["after"])
+        for d in diff_automation(spec)["diff"]
+        if "fallback" in d["path"]
+    ]
+
+
+@pytest.mark.parametrize("surface", ["call_llm", "llm_decision"])
+def test_update_and_diff_handle_a_live_fallback(request, surface):
+    if surface == "call_llm":
+        raw = _set_live_fallback(request.getfixturevalue("live_mcp_automation"))
+        spec, key = _update_spec(raw, {}, {}), "llm0"
+        for step in raw["steps"]:
+            step["action_call_llm"]["model_name"] = "kizen/lite"
+    else:
+        raw = _set_live_fallback(request.getfixturevalue("live_llm_decision"))
+        spec, key = _llm_decision_spec(raw, merge_field_validation="blank"), "decide"
+        for step in raw["steps"]:
+            if decision := (step.get("step_condition") or {}).get("llm_decision"):
+                decision["model_name"] = "kizen/lite"
+
+    def with_keys(**keys) -> dict:
+        out = _with_llm_keys(spec, **keys)
+        out["steps"][1:] = spec["steps"][1:]
+        return out
+
+    # Left out: kept, so not sent, and the dry run says so.
+    payload, keeps_live = _planned(spec)
+    assert _fallbacks(payload)[0] == ("-", "-")
+    assert key in keeps_live
+    assert _fallback_diff(spec) == []
+
+    removed = [
+        ("fallback_business_plugin_app_id", _OPEN_AI, None),
+        ("fallback_model_name", _FALLBACK, None),
+    ]
+    null = with_keys(fallback_model_name=None)
+    assert _fallbacks(_planned(null)[0])[0] == (None, None)
+    assert _fallback_diff(null) == removed
+
+    # The primary becomes the live fallback.
+    same = with_keys(model_name=_FALLBACK)
+    (op,) = plan_update_automation(same).operations
+    assert _fallbacks(op.payload)[0] == (None, None)
+    (warning,) = [w for w in op.preview["warnings"] if "fallback" in w]
+    assert warning.startswith(f"step '{key}': its new model, {_FALLBACK}, is also")
+    assert _fallback_diff(same) == removed
+    assert warning in diff_automation(same)["warnings"]
+
+
+def test_a_kizen_ai_fallback_set_again_is_no_change(live_mcp_automation):
+    """Its app reads back null (confirmed live 2026-12-22)."""
+    raw = _set_live_fallback(live_mcp_automation, "kizen/lite", None)
+    for step in raw["steps"]:
+        step["action_call_llm"]["model_name"] = "kizen/pro"
+    keys = {"fallback_model_name": "kizen/lite"}
+    app = {"fallback_business_plugin_app_id": _KIZEN_AI}
+    spec = _update_spec(raw, keys, {**keys, **app})
+    assert _fallback_diff(spec) == []
+    assert _fallbacks(_planned(spec)[0]) == [("-", "-")] * 2
+
+
+def test_an_unset_live_fallback_is_left_out_of_the_payload(live_mcp_automation):
+    raw = _set_live_fallback(live_mcp_automation, None, None)
+    assert _fallbacks(live_to_payload(raw)) == [("-", "-")] * 2
+
+
+@pytest.mark.parametrize("step_type", ["call_llm", "condition"])
+def test_steps_edit_and_a_live_fallback(patch_live_lookups, monkeypatch, step_type):
+    """The live fallback is deprecated, which matters only to a new one."""
+    from kizen_builder.tools.automations import normalize_step_patch
+
+    _serve_llm_catalog(monkeypatch, deprecated={_FALLBACK: None})
+    field = _block_field_for(step_type)
+    pair = {
+        "fallback_model_name": _FALLBACK,
+        "fallback_business_plugin_app_id": _OPEN_AI,
+    }
+
+    def block(**keys) -> dict:
+        llm = {"model_name": "kizen/pro", "prompt": "Hi", **keys}
+        if step_type == "call_llm":
+            return llm
+        return {"type": "llm_decision", "llm_decision": llm}
+
+    live = {"key": "s", "type": step_type, field: block(**pair)}
+    payload = {**_LIVE_PAYLOAD, "steps": [live]}
+
+    def edited(warnings: list | None = None, **keys) -> tuple:
+        step = {"type": step_type, **normalize_step_patch(
+            {field: block(**keys)}, "s", step_type, payload, "patients", warnings
+        )}  # fmt: skip
+        return _fallbacks({"steps": [step]})[0]
+
+    kept = (_FALLBACK, _OPEN_AI)
+    assert edited() == edited(**pair) == edited(fallback_model_name=_FALLBACK) == kept
+    assert edited(fallback_model_name=None) == (None, None)
+    with pytest.raises(PlanError, match="the step's own model_name"):
+        edited(fallback_model_name="kizen/pro")
+    _serve_llm_catalog(monkeypatch)
+    warnings: list[str] = []
+    assert edited(warnings, model_name=_FALLBACK) == (None, None)
+    assert "its new model" in warnings[0]
+    with pytest.raises(PlanError, match="the step's own model_name"):
+        edited(model_name=_FALLBACK, **pair)
+
+
+@pytest.mark.parametrize("app", [_EXPANDED_OPEN_AI, None], ids=["app", "no-app"])
+def test_unrelated_writes_leave_a_live_fallback_out(live_mcp_automation, app):
+    """Kizen keeps what a PUT leaves out, and refuses a sent fallback that
+    equals the primary (confirmed live 2026-12-22)."""
+    import respx
+
+    from kizen_builder.tools import automations as auto_tools
+    from tests.conftest import AUTOMATIONS_URL
+
+    raw = _set_live_fallback(live_mcp_automation, "kizen/pro", app)
+    for step in raw["steps"]:
+        step["action_call_llm"]["model_name"] = "kizen/pro"
+    rows = [{"id": raw["id"], "api_name": raw["api_name"], "active": True}]
+    with respx.mock() as router:
+        router.get(AUTOMATIONS_URL).respond(json={"results": rows, "next": None})
+        router.get(f"{AUTOMATIONS_URL}/{raw['id']}").respond(json=raw)
+        put = router.put(f"{AUTOMATIONS_URL}/{raw['id']}").respond(json=raw)
+        shown = auto_tools.show_automation(raw["api_name"])["payload"]
+        auto_tools.roundtrip_automation(raw["api_name"], execute=True)
+        report = auto_tools.patch_steps(
+            raw["api_name"], lambda p, r: p["steps"], execute=True
+        )["report"]
+    kept = [("kizen/pro", _OPEN_AI if app else "-")] * 2
+    assert _fallbacks(shown) == _fallbacks({"steps": report}) == kept
+    assert put.call_count == 2
+    for call in put.calls:
+        assert _fallbacks(json.loads(call.request.content)) == [("-", "-")] * 2
+
+
+def test_semantic_diff_never_shows_an_apps_secrets(live_mcp_automation):
+    before = live_mcp_automation
+    after = _set_live_fallback(copy.deepcopy(before))
+    after["steps"][0]["action_call_llm"]["business_plugin_app"] = _EXPANDED_OPEN_AI
+    lines = semantic_diff(before, after)
+    assert _OPEN_AI in [line[2] for line in lines]
+    assert "sk-****" not in json.dumps(lines)
 
 
 def test_find_relationship_field_auto_detects_unambiguous_hop(monkeypatch):
@@ -3517,6 +3960,176 @@ def test_code_step_errors_keep_their_prefix(patch_live_lookups):
 
 
 # ---------------------------------------------------------------------------
+# code_step input from a record variable's field
+# ---------------------------------------------------------------------------
+
+_PATIENT_MRN = "db489b3e-a880-41f7-90b9-312b8cfdd02b"
+
+
+def _record_field_input(**overrides: object) -> dict:
+    return {
+        "name": "mrn",
+        "input_type": "entity_variable_field",
+        "variable_name": "patient",
+        "field_ref": "patients.mrn",
+        **overrides,
+    }
+
+
+def _record_field_spec(inp: dict, **variable: object) -> dict:
+    declared = {
+        "name": "patient",
+        "data_type": "entity",
+        "data_subtype": "patients",
+        **variable,
+    }
+    return {
+        "api_name": "record_field_input",
+        "name": "Record Field Input",
+        "type": "record_based",
+        "target_object": "encounters",
+        "steps": [
+            {
+                "key": "init",
+                "step_type": "initialize_variable",
+                "order": 0,
+                "parent_key": None,
+                "action_initialize_variable": {"variable": declared, "sources": []},
+            },
+            {
+                "key": "run",
+                "step_type": "code_step",
+                "order": 1,
+                "parent_key": "init",
+                "action_code_step": {"script": "pass", "inputs": [inp]},
+            },
+        ],
+    }
+
+
+@pytest.mark.parametrize("ref", ["patients.mrn", "mrn", _PATIENT_MRN])
+def test_code_step_reads_a_record_variable_field(patch_live_lookups, ref):
+    """Kizen saves this shape (confirmed live 2026-12-22). A bare name is a
+    field of the variable's object, not of the automation's."""
+    payload = _build(_record_field_spec(_record_field_input(field_ref=ref)))
+    assert payload["steps"][1]["action_code_step"]["inputs"] == [
+        {
+            "name": "mrn",
+            "input_type": "entity_variable_field",
+            "variable": {"name": "patient"},
+            "field": {"id": _PATIENT_MRN},
+        }
+    ]
+
+
+@pytest.mark.parametrize("ref", ["patients.mrn", _PATIENT_MRN], ids=["ref", "uuid"])
+@pytest.mark.parametrize(
+    "variable, problem",
+    [
+        (
+            {"name": "other"},
+            "variable 'patient' isn't declared by an initialize_variable step",
+        ),
+        (
+            {"data_type": "string", "data_subtype": None},
+            "variable 'patient' must hold one record; it is declared as string",
+        ),
+        (
+            {"is_array": True},
+            "variable 'patient' must hold one record; it is declared as entity array",
+        ),
+    ],
+    ids=["undeclared", "not-a-record", "array"],
+)
+def test_record_variable_field_input_needs_a_single_record_variable(
+    patch_live_lookups, ref, variable, problem
+):
+    spec = _record_field_spec(_record_field_input(field_ref=ref), **variable)
+    with pytest.raises(PlanError) as e:
+        _build(spec)
+    assert str(e.value) == f"step 'run': code_step input 'mrn': {problem}"
+
+
+def test_record_variable_field_input_refuses_another_objects_field(patch_live_lookups):
+    spec = _record_field_spec(
+        _record_field_input(field_ref="encounters.encounter_priority")
+    )
+    with pytest.raises(PlanError, match="isn't on the object variable 'patient' holds"):
+        _build(spec)
+
+
+@pytest.mark.parametrize("missing", ["variable_name", "field_ref"])
+def test_record_variable_field_input_needs_both_keys(patch_live_lookups, missing):
+    with pytest.raises(PlanError, match="needs both variable_name and field_ref"):
+        _build(_record_field_spec(_record_field_input(**{missing: None})))
+
+
+_RECORD_FIELD_RAW = "automations/code_step_record_variable_field.raw.json"
+
+
+def test_record_variable_field_input_survives_a_live_read():
+    from kizen_builder.translate import live_to_payload
+
+    step = live_to_payload(load_fixture(_RECORD_FIELD_RAW))["steps"][-1]
+    assert step["action_code_step"]["inputs"] == [
+        {
+            "name": "note_text",
+            "input_type": "entity_variable_field",
+            "variable": {"name": "found_record"},
+            "field": {"id": "e7f1ddd1-7861-4328-94b3-1f9008c81f24"},
+            "data_type": "string",
+            "is_list": False,
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "side, key, value, message",
+    [
+        (
+            "inputs",
+            "input_type",
+            "added_later",
+            "code_step input 'note_text' has input_type 'added_later'",
+        ),
+        (
+            "outputs",
+            "output_type",
+            "entity_variable_field",
+            "code_step output 'result' has output_type 'entity_variable_field'",
+        ),
+    ],
+    ids=["input", "output"],
+)
+def test_an_unknown_live_binding_type_stops_the_read(side, key, value, message):
+    from kizen_builder.translate import live_to_payload
+
+    raw = load_fixture(_RECORD_FIELD_RAW)
+    raw["steps"][-1]["action_code_step"][side][0][key] = value
+    with pytest.raises(PlanError) as e:
+        live_to_payload(raw)
+    assert "step '" in str(e.value)
+    assert message in str(e.value)
+
+
+@pytest.mark.parametrize(
+    "ref, variable, message",
+    [
+        ("nope", {}, "field 'nope' not found on 'patients'"),
+        ("mrn", {"data_subtype": None}, "variable 'patient' has no object"),
+    ],
+    ids=["no-field", "no-object"],
+)
+def test_record_variable_field_lookup_errors_name_the_input(
+    patch_live_lookups, ref, variable, message
+):
+    spec = _record_field_spec(_record_field_input(field_ref=ref), **variable)
+    with pytest.raises(PlanError) as e:
+        _build(spec)
+    assert str(e.value).startswith(f"step 'run': code_step input 'mrn': {message}")
+
+
+# ---------------------------------------------------------------------------
 # plugin_code_step
 # ---------------------------------------------------------------------------
 
@@ -3855,6 +4468,247 @@ def test_update_new_plugin_step_keeps_no_preview_user(pinned_plugin_live):
     del spec["steps"][1]["id"]
     (op,) = plan_update_automation(spec).operations
     assert _preview_users(op.payload) == [None, None]
+
+
+@pytest.mark.parametrize(
+    "spec_block, sent, kept",
+    [
+        ({}, [{"name": "business_id"}], True),
+        ({"secrets": []}, [], False),
+        ({"secrets": ["other"]}, [{"name": "other"}], False),
+    ],
+)
+def test_update_keeps_live_plugin_step_secrets_the_spec_leaves_out(
+    pinned_plugin_live, spec_block, sent, kept
+):
+    """A PUT without them clears them (confirmed live 2026-12-22)."""
+    spec = _pinned_update_spec(pinned_plugin_live)
+    step = spec["steps"][2]
+    step["action_plugin_code_step"].pop("secrets", None)
+    step["action_plugin_code_step"].update(spec_block)
+    (op,) = plan_update_automation(spec).operations
+    assert _plugin_steps(op.payload)[1]["action_plugin_code_step"]["secrets"] == sent
+    assert (step["key"] in op.preview.get("keeps_live", [])) is kept
+
+
+def test_update_fills_declared_secrets_only_on_a_new_plugin_step(
+    pinned_plugin_live, monkeypatch
+):
+    from kizen_builder.tools.planners.automations import LiveContext
+
+    bootstrap = load_fixture("business_apps/bootstrap.json")
+    bootstrap["example_plugin"]["automation_action_configs"][0]["secrets"] = ["key"]
+    monkeypatch.setattr(LiveContext, "plugin_installs", lambda self: bootstrap)
+    monkeypatch.setattr(
+        LiveContext, "integration_secret_names", lambda self: {"example_plugin__key"}
+    )
+    for live in _plugin_steps(pinned_plugin_live):
+        live["action_plugin_code_step"].update(preview_user_id=None, secrets=[])
+
+    def planned(new: bool) -> tuple[list, dict]:
+        spec = _pinned_update_spec(pinned_plugin_live)
+        for step in spec["steps"][1:]:
+            step["action_plugin_code_step"].pop("secrets", None)
+        if new:
+            del spec["steps"][2]["id"]
+        (op,) = plan_update_automation(spec).operations
+        steps = _plugin_steps(op.payload)
+        return [s["action_plugin_code_step"]["secrets"] for s in steps], op.preview
+
+    secrets, preview = planned(new=False)
+    assert secrets == [[], []]
+    assert not [d for d in preview.get("defaults", []) if "secrets" in d]
+    secrets, preview = planned(new=True)
+    assert secrets == [[], [{"name": "example_plugin__key"}]]
+    assert [d for d in preview["defaults"] if "secrets" in d] == [
+        "step 'with_variable' secrets: 'example_plugin__key' (its app declares them)"
+    ]
+
+
+@pytest.mark.parametrize("change", ["step", "app", "type"])
+def test_update_fills_a_plugin_step_that_now_runs_another(
+    pinned_plugin_live, monkeypatch, change
+):
+    """Its old secrets are the old step's: neither what the new one reads nor
+    its app's to see."""
+    from kizen_builder.tools.planners.automations import LiveContext
+
+    bootstrap = load_fixture("business_apps/bootstrap.json")
+    bootstrap["example_plugin"]["automation_action_configs"][0]["secrets"] = ["key"]
+    monkeypatch.setattr(LiveContext, "plugin_installs", lambda self: bootstrap)
+    monkeypatch.setattr(
+        LiveContext, "integration_secret_names", lambda self: {"example_plugin__key"}
+    )
+    spec = _pinned_update_spec(pinned_plugin_live)
+    step = spec["steps"][2]
+    step["action_plugin_code_step"].pop("secrets", None)
+    live = next(s for s in pinned_plugin_live["steps"] if s["id"] == step["id"])
+    if change == "type":
+        live["step_type"] = "code_step"
+        block = live.pop("action_plugin_code_step")
+        live["action_code_step"] = {
+            "script": "x = 1",
+            "runtime": "python-3-13",
+            "inputs": [],
+            "outputs": [],
+            "secrets": block["secrets"],
+        }
+    else:
+        key = {"step": "action_step_api_name", "app": "plugin_app_api_name"}[change]
+        live["action_plugin_code_step"][key] = "another"
+
+    filled = [{"name": "example_plugin__key"}]
+    (op,) = plan_update_automation(spec).operations
+    assert _plugin_steps(op.payload)[1]["action_plugin_code_step"]["secrets"] == filled
+    assert step["key"] not in op.preview.get("keeps_live", [])
+    assert [d for d in op.preview["defaults"] if "secrets" in d] == [
+        "step 'with_variable' secrets: 'example_plugin__key' (its app declares them)"
+    ]
+    assert "example_plugin__key" in str(diff_automation(spec)["diff"])
+
+
+def test_update_leaves_a_live_pinned_step_that_now_runs_another_unfilled(
+    pinned_plugin_live, monkeypatch
+):
+    from kizen_builder.tools.planners.automations import LiveContext
+
+    bootstrap = load_fixture("business_apps/bootstrap.json")
+    bootstrap["example_plugin"]["automation_action_configs"][0]["secrets"] = ["key"]
+    monkeypatch.setattr(LiveContext, "plugin_installs", lambda self: bootstrap)
+    spec = _pinned_update_spec(pinned_plugin_live)
+    spec["steps"][1]["action_plugin_code_step"].pop("secrets", None)
+    live = _plugin_steps(pinned_plugin_live)[0]["action_plugin_code_step"]
+    live["action_step_api_name"] = "another"
+    (op,) = plan_update_automation(spec).operations
+    assert _preview_users(op.payload)[0] == _PREVIEW_USER
+    assert _plugin_steps(op.payload)[0]["action_plugin_code_step"]["secrets"] == []
+
+
+def test_live_to_payload_drops_a_deleted_secret():
+    """Naming one is a 400 (confirmed live 2026-12-22)."""
+    from kizen_builder.translate import dropped_secret_warnings, live_to_payload
+
+    raw = load_fixture("automations/plugin_code_steps.raw.json")
+    live = _plugin_steps(raw)[1]
+    live["action_plugin_code_step"]["secrets"].append(
+        {"id": "s-2", "name": "gone", "deleted": True}
+    )
+    payload = live_to_payload(raw)
+    step = _plugin_steps(payload)[1]
+    assert step["action_plugin_code_step"]["secrets"] == [{"name": "business_id"}]
+    assert dropped_secret_warnings(raw, payload["steps"]) == [
+        f"step '{step['key']}': secret 'gone' was deleted from the business, so a "
+        "write leaves it out."
+    ]
+    payload["steps"].remove(step)
+    assert dropped_secret_warnings(raw, payload["steps"]) == []
+
+
+@pytest.mark.parametrize(
+    "spec_block, sent, kept",
+    [({}, [{"name": "kept"}], True), ({"secrets": []}, [], False)],
+)
+def test_update_keeps_live_code_step_secrets_the_spec_leaves_out(
+    patch_live_lookups, monkeypatch, spec_block, sent, kept
+):
+    """A secret deleted from the business isn't sent back: Kizen 400s the
+    name, "Object does not exist." (confirmed live 2026-12-22)."""
+    import kizen_builder.tools.planners.automations as ma
+
+    raw = load_fixture("automations/plugin_code_steps.raw.json")
+    base = _reproduced_plugin_spec(raw)
+    live = {
+        **_plugin_steps(raw)[0],
+        "step_type": "code_step",
+        "parent_key": None,
+        "parent": None,
+        "order": 0,
+        "action_code_step": {
+            "script": "x = 1",
+            "runtime": "python-3-13",
+            "inputs": [],
+            "outputs": [],
+            "secrets": [
+                {"id": "s-1", "name": "kept", "deleted": False},
+                {"id": "s-2", "name": "gone", "deleted": True},
+            ],
+        },
+    }
+    live.pop("action_plugin_code_step")
+    raw["steps"] = [live]
+    monkeypatch.setattr(ma, "get_automation", lambda api_name: {"raw": raw})
+    monkeypatch.setattr(
+        ma.LiveContext, "integration_secret_names", lambda self: {"kept"}
+    )
+    base["steps"] = [
+        {
+            "key": "code",
+            "id": live["id"],
+            "step_type": "code_step",
+            "order": 0,
+            "parent_key": None,
+            **_live_step_keys(live),
+            "action_code_step": {"script": "x = 1", **spec_block},
+        }
+    ]
+    (op,) = plan_update_automation(base).operations
+    assert op.payload["steps"][0]["action_code_step"]["secrets"] == sent
+    assert ("code" in op.preview.get("keeps_live", [])) is kept
+    line = (
+        "step 'code': secret 'gone' was deleted from the business, so a write "
+        "leaves it out."
+    )
+    assert line in op.preview["warnings"]
+
+
+def test_a_recreated_secret_keeps_its_grant():
+    """The step still reads it as deleted, but a write naming it is taken
+    (confirmed live 2026-12-22)."""
+    from kizen_builder.tools.planners.automations import mark_recreated_secrets
+    from kizen_builder.translate import dropped_secret_warnings, live_to_payload
+
+    raw = load_fixture("automations/plugin_code_steps.raw.json")
+    secrets = _plugin_steps(raw)[1]["action_plugin_code_step"]["secrets"]
+    mark_recreated_secrets(raw, lambda: pytest.fail("no deleted secret to look up"))
+    secrets += [{"id": None, "name": n, "deleted": True} for n in ("back", "gone")]
+    mark_recreated_secrets(raw, lambda: {"back", "business_id"})
+    payload = live_to_payload(raw)
+    assert _plugin_steps(payload)[1]["action_plugin_code_step"]["secrets"] == [
+        {"name": "business_id"},
+        {"name": "back"},
+    ]
+    (warning,) = dropped_secret_warnings(raw, payload["steps"])
+    assert "'gone' was deleted" in warning
+
+
+@pytest.mark.parametrize("cleared", [True, False])
+def test_update_fills_a_step_moved_from_a_preview_to_the_published_app(
+    pinned_plugin_live, monkeypatch, cleared
+):
+    from kizen_builder.tools.planners.automations import LiveContext
+
+    bootstrap = load_fixture("business_apps/bootstrap.json")
+    bootstrap["example_plugin"]["automation_action_configs"][0]["secrets"] = ["key"]
+    monkeypatch.setattr(LiveContext, "plugin_installs", lambda self: bootstrap)
+    monkeypatch.setattr(
+        LiveContext, "integration_secret_names", lambda self: {"example_plugin__key"}
+    )
+    live = _plugin_steps(pinned_plugin_live)[0]["action_plugin_code_step"]
+    live["secrets"] = [{"id": "s-1", "name": "by_hand", "deleted": False}]
+    spec = _pinned_update_spec(pinned_plugin_live)
+    block = spec["steps"][1]["action_plugin_code_step"]
+    block.pop("secrets", None)
+    if cleared:
+        block["preview_user_id"] = None
+    (op,) = plan_update_automation(spec).operations
+    sent = _plugin_steps(op.payload)[0]["action_plugin_code_step"]["secrets"]
+    lost = (
+        "step 'with_fields': it now runs another plugin step or version, so it "
+        "loses secrets 'by_hand'."
+    )
+    assert sent == [{"name": "example_plugin__key" if cleared else "by_hand"}]
+    assert (lost in op.preview.get("warnings", [])) is cleared
+    assert (lost in diff_automation(spec).get("warnings", [])) is cleared
 
 
 def test_translate_carries_a_pinned_plugin_step(pinned_plugin_live):
@@ -5055,6 +5909,61 @@ def test_plan_create_omitted_active_defaults_false(patch_live_lookups):
     assert op.preview["active"] is False
 
 
+HYPHENATED = "example-pipeline_project"
+
+
+@pytest.fixture
+def hyphenated_object(patch_live_lookups, monkeypatch):
+    """An object built in the UI whose api_name has a hyphen."""
+    import kizen_builder.tools.planners.automations as ma
+
+    obj = patch_live_lookups("tax_lot")
+    obj["api_name"] = HYPHENATED
+    monkeypatch.setattr(
+        ma,
+        "get_object",
+        lambda api_name: (
+            obj if api_name == HYPHENATED else patch_live_lookups(api_name)
+        ),
+    )
+    return obj
+
+
+def test_plan_create_resolves_a_hyphenated_target_object(hyphenated_object):
+    spec = {
+        "api_name": "on_new_project",
+        "name": "On New Project",
+        "type": "record_based",
+        "target_object": HYPHENATED,
+        "triggers": [
+            {
+                "trigger_type": "new_entity_created",
+                "order": 0,
+                "trigger_new_entity_created": {},
+            }
+        ],
+        "steps": [],
+    }
+    (op,) = plan_create_automation(spec).operations
+    assert op.payload["custom_object_id"] == hyphenated_object["id"]
+
+
+def test_steps_add_builds_its_automation_for_a_hyphenated_live_target():
+    from kizen_builder.tools.automations import _payload_auto
+
+    payload = {"name": "A", "api_name": "a", "type": "record_based", "steps": []}
+    assert _payload_auto(payload, HYPHENATED).target_object == HYPHENATED
+
+
+def test_create_related_entity_target_object_alias_takes_a_hyphenated_object():
+    from kizen_builder.models.spec import ActionCreateRelatedEntityConfig
+
+    block = ActionCreateRelatedEntityConfig.model_validate(
+        {"target_object": HYPHENATED}
+    )
+    assert block.target_object == HYPHENATED
+
+
 # ---------------------------------------------------------------------------
 # diff_automation: live vs. spec-as-applied, no write
 # ---------------------------------------------------------------------------
@@ -5295,16 +6204,31 @@ def test_condition_filter_spec_rendered_via_dsl(
     assert clause["value"] == "A-1"
 
 
+@pytest.mark.parametrize(
+    "filter_config",
+    [
+        {"all": [{"field": "mrn", "op": "=", "value": "A-1"}]},
+        {
+            "all": [
+                {"record_variable": "patient", "field": "mrn", "op": "is_blank"},
+                {"any": [{"field": "mrn", "op": "=", "value": "A-1"}]},
+            ]
+        },
+    ],
+)
 def test_condition_filter_spec_requires_target_object(
-    patch_live_lookups, patients_filter_schema
+    patch_live_lookups, patients_filter_schema, filter_config
 ):
-    with pytest.raises(PlanError, match="resolvable object"):
-        _build(
-            _condition_spec(
-                {"all": [{"field": "mrn", "op": "=", "value": "A-1"}]},
-                target_object=None,
-            )
-        )
+    with pytest.raises(PlanError) as e:
+        _build(_condition_spec(filter_config, target_object=None))
+    assert str(e.value) == (
+        "step 'check': filter_config clause "
+        '{"field": "mrn", "op": "=", "value": "A-1"} tests a field of the '
+        "automation's record, and a global automation has none. On a global "
+        'automation a condition can test a variable ("variable_value") or a '
+        'record variable\'s field ("record_variable" with "field"); see kizen '
+        "docs show filters."
+    )
 
 
 def test_condition_raw_filter_config_normalized(patch_live_lookups):
@@ -5721,6 +6645,24 @@ def test_condition_variable_checked_against_the_spec_declarations(
     assert str(e.value) == message
 
 
+@pytest.mark.parametrize("target_object", ["patients", None])
+def test_search_records_by_object_uuid_compiles_a_field_filter(
+    patch_live_lookups, patients_filter_schema, target_object
+):
+    patients = load_fixture("objects/patients.json")
+    search = _search_into(
+        "found", filter_config={"all": [{"field": "mrn", "op": "=", "value": "A-1"}]}
+    )
+    search["action_search_records"]["custom_object"] = patients["id"]
+    spec = _variable_spec({"field": "gender", "op": "is_blank"}, search)
+    if target_object is None:
+        spec["steps"].pop()
+        _global(spec)
+    block = _build(spec)["steps"][0]["action_search_records"]
+    (clause,) = block["filter_config"]["query"][0]["filters"]
+    assert clause["field"] == f'"custom"::{_fields("patients")["mrn"]}'
+
+
 def test_search_records_filter_compares_to_a_declared_string_variable(
     patch_live_lookups, patients_filter_schema
 ):
@@ -5888,6 +6830,165 @@ def test_search_records_filter_variable_checked_against_the_declarations(
         "step 'declare0': variable 'wanted' isn't declared in this automation "
         "(declared arrays: found)"
     )
+
+
+# A global automation's condition step: variable and record variable rules
+# compile with no object (confirmed live 2026-12-16).
+
+
+def _global(spec):
+    spec.pop("target_object")
+    spec["type"] = "global"
+    return spec
+
+
+def _global_rules(filter_config, *declarations):
+    spec = _global(_variable_spec({"field": "x"}, *declarations))
+    spec["steps"][-1]["step_condition"]["filter_config"] = filter_config
+    step = _build(spec)["steps"][-1]
+    return step["step_condition"]["filter_config"]["query"]
+
+
+def _global_head(filter_type):
+    vars_ = [["fields_settings_search", True], ["client_tag_field_id", None]]
+    return ["filter_type", {"vars": vars_, "filter_type": filter_type}]
+
+
+def test_global_condition_static_variable_rule(
+    patch_live_lookups, patients_filter_schema
+):
+    rule = {"variable_value": "source", "op": "=", "value": "linkedin"}
+    (group,) = _global_rules(
+        {"all": [rule]}, _init_variable("source", "string", is_array=False)
+    )
+    assert group["filters"] == [
+        {
+            "type": "variable",
+            "subtype": "automation_variable",
+            "lhs_variable_name": "source",
+            "condition": "=",
+            "rhs_value": "linkedin",
+            "rhs_value_type": "static",
+        }
+    ]
+
+
+def test_global_condition_laid_out_rules_name_no_object(
+    patch_live_lookups, patients_filter_schema
+):
+    (group,) = _global_rules(
+        {
+            "all": [
+                {"variable_value": "due", "op": "within_past", "days": 7},
+                {
+                    "variable_value": "wanted",
+                    "op": "=",
+                    "record_variable_field": "patient.email_address",
+                },
+                {
+                    "record_variable": "patient",
+                    "field": "date_of_birth",
+                    "op": "within_past",
+                    "days": 7,
+                },
+            ]
+        },
+        _init_variable("due", "date", is_array=False),
+        _init_variable("wanted", "string", is_array=False),
+        _record_variable("patient"),
+    )
+    assert [r["view_model"][0] for r in group["filters"]] == [
+        _global_head("variable"),
+        _global_head("variable"),
+        _global_head("entity_variable_field"),
+    ]
+
+
+def test_global_condition_record_variable_rule_nested_in_any(
+    patch_live_lookups, patients_filter_schema
+):
+    on_patient = {"record_variable": "patient", "field": "mrn", "op": "=", "value": "x"}
+    query = _global_rules(
+        {
+            "all": [
+                {"variable_value": "source", "op": "!=", "value": "x"},
+                {"any": [on_patient, {"variable_value": "source", "op": "is_blank"}]},
+            ]
+        },
+        _init_variable("source", "string", is_array=False),
+        _record_variable("patient"),
+    )
+    rules = [r for g in query for r in g["filters"]]
+    assert [r.get("condition") for r in rules] == ["!=", "=", "is_blank"]
+    assert rules[1] == {
+        "type": "variable",
+        "subtype": "entity_variable_field",
+        "entity_variable_name": "patient",
+        "field": "mrn",
+        "condition": "=",
+        "value": "x",
+    }
+    assert not any("view_model" in r for r in rules)
+
+
+_FLAG_IS_SET = {
+    "all": [
+        {"variable_value": "flag", "op": "=", "value": True},
+        {"variable_value": "found", "op": "not_blank"},
+    ]
+}
+
+
+@pytest.mark.parametrize("target_object", ["patients", None])
+def test_boolean_and_blank_rules_in_every_filtering_step(
+    patch_live_lookups, patients_filter_schema, target_object
+):
+    fsr = {
+        "step_type": "find_single_record",
+        "action_find_single_record": {
+            "custom_object": "patients",
+            "filter_type": "custom_filter",
+            "filter_config": _FLAG_IS_SET,
+            "sort_field": "mrn",
+            "sort_direction": "asc",
+            "destination": {"type": "automation_variable", "variable": "one"},
+        },
+    }
+    spec = _variable_spec(
+        _FLAG_IS_SET["all"][0],
+        _init_variable("flag", "boolean", is_array=False),
+        _record_variable("one"),
+        _search_into("found", filter_config=_FLAG_IS_SET),
+        fsr,
+    )
+    spec["steps"][-1]["step_condition"]["filter_config"] = _FLAG_IS_SET
+    if target_object is None:
+        _global(spec)
+    steps = {s["type"]: s for s in _build(spec)["steps"]}
+    expected = [
+        {
+            "type": "variable",
+            "subtype": "automation_variable",
+            "lhs_variable_name": "flag",
+            "condition": "=",
+            "rhs_value": True,
+            "rhs_value_type": "static",
+        },
+        {
+            "type": "variable",
+            "subtype": "automation_variable",
+            "lhs_variable_name": "found",
+            "condition": "is_blank",
+            "value": False,
+        },
+    ]
+    for kind, block in [
+        ("condition", "step_condition"),
+        ("search_records", "action_search_records"),
+        ("find_single_record", "action_find_single_record"),
+    ]:
+        fc = steps[kind][block]["filter_config"]
+        assert fc["query"][0]["filters"] == expected, kind
 
 
 _MERGE_FIELD_RULE = {"field": "name", "op": "=", "value": "{{ custom_objects.name }}"}
@@ -8108,16 +9209,6 @@ def test_create_related_entity_field_values_is_a_plan_error(patch_live_lookups):
 @pytest.mark.parametrize(
     "step_type, block, key",
     [
-        (
-            "call_llm",
-            {"model_name": "kizen/pro", "prompt": "Hi"},
-            "fallback_model_name",
-        ),
-        (
-            "file_content_extraction",
-            {"model_name": "kizen/pro", "prompt": "Hi"},
-            "fallback_model_name",
-        ),
         (
             "call_llm",
             {"model_name": "kizen/pro", "prompt": "Hi"},
