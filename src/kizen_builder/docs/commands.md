@@ -29,8 +29,10 @@ kizen automations step-types show <type> --variant <name>   # just that entry as
 kizen automations step-types skeleton [--object <api_name>] # a minimal automation spec to build on
 kizen automations step-types concepts        # ideas most steps share: who, when, variables, fields, value sources
 kizen automations llm-models                 # live model_name + business_plugin_app_id catalog (see `step-types show call_llm`)
-kizen business-apps list [--with-steps]      # installed plugins + business apps: api_name for plugin_code_step
+kizen business-apps list [--with-steps] [--own] # installed plugins + business apps: api_name for plugin_code_step
 kizen business-apps steps <api_name> [<step>] # its steps' inputs/outputs; with <step>, a ready plugin step block
+kizen business-apps assets <app> [--type T]  # a business app's linked assets, with each link's origin
+kizen business-apps for <type> <asset> [--object O] # the business apps an asset is linked to
 kizen automations runs list <api_name>       # recent runs for an automation
 kizen automations runs view <exec_uuid>      # one run: summary + step-by-step trace (per-step status/duration)
 kizen automations runs view <exec_uuid> --no-steps   # summary only (status + record + start/finish)
@@ -356,6 +358,10 @@ kizen service-accounts delete <ref>                                # permanent a
 # business variables ({{ business_variable.<api_name> }} merge fields)
 kizen business-variables set <api_name> --value V [--name N]   # create (needs --name + --value) or change one
 kizen business-variables delete <api_name>
+
+# business-app assets (one TYPE ASSET, or a JSON list from --spec-file / stdin; kizen docs show business-apps)
+kizen business-apps link <app> [<type> <asset>] [--object O] [--spec-file f]    # link; an already-linked asset is a skip
+kizen business-apps unlink <app> [<type> <asset>] [--object O] [--spec-file f]  # unlink; warns when Kizen may re-link it as automatic
 
 # patch one automation step (GET → translate → mutate node → validate → atomic PUT)
 kizen automations steps edit <api> <key> [--spec-file path | < stdin]
