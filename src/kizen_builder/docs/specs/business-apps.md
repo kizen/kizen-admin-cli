@@ -90,6 +90,7 @@ matches it without regard to case on the reverse lookup: `for object PETS` finds
 the reverse lookup; not confirmed live on POST or DELETE). `link` doesn't check that an api_name exists while planning:
 Kizen refuses an unknown one at apply with a 400, `asset: Custom Object '<x>' not found.`, and the other assets in the
 plan still apply (confirmed live 2026-12-17).
+
 ## Secrets
 
 A step's manifest lists the secrets it reads by bare name, such as
@@ -207,13 +208,12 @@ error that names the asset.
   `secrets`, `is_preview`, `preview_user_id`, `inputs[]` and `outputs[]`. An
   input carries `name`, `label`, `data_type`, `required`, `is_list`, `options`,
   `order` and `input_source`; an output also `conflict_resolution` (confirmed
-  live 2026-12-03). The CLI never prints `script`.
+  live 2026-12-03). `secrets` is a list of bare names. The CLI never prints
+  `script`.
 - Bootstrap leaves out a preview-only business app for a user who doesn't
   have that preview in use (confirmed live 2026-12-16). `list` still shows the
   app from the apps list, with `steps: null` in JSON and a blank count in CSV and tables. `steps` on it says its
   preview isn't in use for this user (confirmed live 2026-12-17).
-  live 2026-12-03). `secrets` is a list of bare names. The CLI never prints
-  `script`.
 - `GET /api/external-integrations/plugin-apps/{business_id}/apps` — the
   business's own apps: `api_name` (the bootstrap key), `base_api_name`,
   `status` (`live` or `preview`, confirmed live 2026-12-03; `disabled`, not

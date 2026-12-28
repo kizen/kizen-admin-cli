@@ -37,6 +37,7 @@ called out explicitly under **Changed** or **Removed**.
   tables. Check for an integer before doing arithmetic. `business-apps steps` says why an app's steps aren't available.
 - **An ambiguous role, permission-group or service-account name lists its
   candidates** with their UUIDs, instead of only how many matched.
+
 ## [0.10.0] — 2026-12-22
 
 ### Added

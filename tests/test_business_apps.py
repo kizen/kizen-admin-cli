@@ -1025,6 +1025,8 @@ def test_for_404_names_the_asset(related):
     assert "error: object 'pets' not found: Not found." in " ".join(
         result.output.split()
     )
+
+
 # --- secrets ---------------------------------------------------------------
 
 _BOTH = [{"name": "example_plugin__api_id"}, {"name": "example_plugin__api_key"}]
