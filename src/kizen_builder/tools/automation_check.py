@@ -19,6 +19,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from kizen_builder.api.schema import CONTACTS_IDENTIFIER
 from kizen_builder.models.spec import AutomationDef, AutomationStepDef
 from kizen_builder.models.spec.automations_actions_data import ArrayAggregationMode
 from kizen_builder.models.spec.automations_shared import UNION_TAGS
@@ -705,34 +706,54 @@ def _own_record_errors(
     ]
 
 
+def _site_texts(step: dict[str, Any], path: str) -> list[tuple[str, str]]:
+    """The strings at a `merge_fields.TextSite` path. A static string source's
+    ``value`` may be a list, for an array variable: Kizen checks and renders
+    each item as it does a single value (read from its source, 2026-12-24)."""
+    parent, _, key = path.rpartition(".")
+    found: list[tuple[str, Any]] = []
+    for at, holder in _dig(step, parent):
+        value = holder.get(key) if isinstance(holder, dict) else None
+        where = f"{at}.{key}"
+        if not isinstance(value, list):
+            found.append((where, value))
+        elif (holder.get("source_type"), holder.get("source_subtype")) == (
+            "static",
+            "string",
+        ):
+            found.extend((f"{where}[{i}]", item) for i, item in enumerate(value))
+    return [(where, text) for where, text in found if isinstance(text, str)]
+
+
 def _merge_field_errors(
     index: int | None, step: dict[str, Any], target_object: str | None
 ) -> list[Finding]:
     """A merge field naming the trigger record the way another step does
-    (`merge_fields.TEXT_SITES`). Not checked with no trigger record, or on
-    Contacts, whose forms weren't probed."""
-    if not isinstance(target_object, str) or target_object == "client_client":
+    (`merge_fields.TEXT_SITES`). Not checked with no trigger record."""
+    if not isinstance(target_object, str):
         return []
-    record_forms = {"custom_objects", "entity_record", target_object}
+    record_forms = merge_fields.record_namespaces(target_object) | {target_object}
+    where_used = (
+        " on a Contacts automation" if target_object == CONTACTS_IDENTIFIER else ""
+    )
     out: list[Finding] = []
     for site in merge_fields.TEXT_SITES:
         if step.get("step_type") != site.step_type:
             continue
-        form = site.record_namespace
+        takes = site.namespaces(target_object)
+        form = takes[0]
         for path in site.paths:
-            for where, text in _dig(step, path):
-                if not isinstance(text, str):
-                    continue
+            for where, text in _site_texts(step, path):
                 for m in merge_fields.MERGE_FIELD_RE.finditer(text):
                     namespace, _, rest = m[1].partition(".")
-                    if namespace not in record_forms or namespace == form:
+                    if namespace not in record_forms or namespace in takes:
                         continue
                     token = f"{{{{ {m[1]} }}}}"
                     out.append(
                         Finding(
                             f'"{token}" doesn\'t resolve in {site.label}, which '
                             "names the trigger record's fields as "
-                            f"{{{{ {form}.<field> }}}}",
+                            f"{{{{ {form}.<field> }}}}{where_used}",
                             step=step.get("key"),
                             index=index,
                             path=where,

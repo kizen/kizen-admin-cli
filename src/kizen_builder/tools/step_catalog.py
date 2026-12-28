@@ -84,9 +84,10 @@ def _merge_fields_concept() -> str:
     """The merge-field concept, its per-step lists from
     `merge_fields.TEXT_SITES`."""
     forms = {
-        "entity_record": "`entity_record.<field>`",
+        "entity_record": "`entity_record.<field>`, or on Contacts `contact.<field>`",
         "custom_objects": (
-            "`custom_objects.<field>`, literally, whatever the object's api_name"
+            "`custom_objects.<field>`, literally, whatever the object's api_name, "
+            "or on Contacts `contacts.<field>`"
         ),
     }
     steps: dict[str, list[str]] = {form: [] for form in forms}
@@ -97,16 +98,25 @@ def _merge_fields_concept() -> str:
     return "\n".join(
         [
             "`{{ ... }}` tokens in text a step sends or stores. The namespace for "
-            "the trigger record's own fields depends on the step:",
+            "the trigger record's own fields depends on the step, and on whether "
+            "the automation is on Contacts (`client_client`):",
             *lines,
+            "- On Contacts, a `create_related_entity` name also takes "
+            "`entity_record.<field>`.",
             "- A notify email's body names them by the object's api_name, "
-            "`{{ <object api_name>.<field> }}` (confirmed live 2026-11-25); "
+            "`{{ <object api_name>.<field> }}` (confirmed live 2026-11-25), or on "
+            "Contacts `{{ contact.<field> }}`; "
             "`send_related_contact_email`/`_text` are untested.",
+            "The Contacts forms are read from the Kizen server and web app source, "
+            "2026-12-24, not run.",
             "`entity_record.<field>` or `<object api_name>.<field>` in a "
             "`call_llm` or condition prompt fails the step, as does "
             "`entity_record.<field>` in a `file_content_extraction` prompt "
             "(confirmed live 2026-11-25); the CLI refuses a trigger-record field "
-            "in another step's form.",
+            "in another step's form. On Contacts, Kizen refuses "
+            "`custom_objects.<field>` with a 400 in the steps that take `contacts` "
+            "and in a `create_related_entity` name (read from its source; confirmed "
+            "live 2026-10-30 for `custom_objects.id` in a static variable source).",
             "The `notify_member_via_text` form is from the editor alone, which "
             "shows `entity_record` as a chip and outlines every other form red; "
             "no run was observed.",
@@ -117,11 +127,10 @@ def _merge_fields_concept() -> str:
             "- A hop, `{{ custom_objects.<relationship>.<field> }}`, in a "
             "`call_llm` prompt, even with `default_to_unknown` (confirmed live "
             "2026-10-30).",
-            "- On a Contacts automation, `{{ contact.id }}`, `{{ contact.email }}` "
-            "and `{{ entity_record.id }}` in a static variable source save, but "
-            "the variable arrives empty (`{{ custom_objects.id }}` there is a "
-            "400; confirmed live 2026-10-30). Bind the field as a code step's "
-            "`field` input instead.",
+            "- On a Contacts automation, `contact.<field>` or "
+            "`entity_record.<field>` in a static variable source (read from "
+            "Kizen's source; confirmed live 2026-10-30 for `contact.id`, "
+            "`contact.email` and `entity_record.id`).",
             "`{{ automation_variable.<name> }}` renders in a static source, "
             "though the editor marks it red there and in a text message. To use "
             "a related record's field, "
@@ -244,7 +253,8 @@ def _numbered(heading: str, *items: str) -> str:
 
 _MERGE_FIELDS_NOTE = (
     "Merge fields: the namespace for the record's own fields depends on the "
-    "step (`kizen automations step-types concepts`, merge-fields)."
+    "step, and on whether the automation is on Contacts (`kizen automations "
+    "step-types concepts`, merge-fields)."
 )
 _PATTERNS_DOC = "kizen docs show automation-patterns"
 
@@ -702,7 +712,7 @@ _CONDITION = Guide(
                 "type": "llm_decision",
                 "llm_decision": {
                     "model_name": "<model_name>",
-                    "prompt": "<a yes/no question; fields as {{ custom_objects.<field> }}>",
+                    "prompt": "<a yes/no question; the merge-fields concept has the form for the record's fields>",
                 },
             },
         ),

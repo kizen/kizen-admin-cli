@@ -5462,8 +5462,9 @@ def _merge_field_resolvers(
     automation payload build, backed by this plan call's `LiveContext`.
 
     ``entity_record``/``custom_objects`` (the reserved pseudo-tokens for "the
-    triggering record" and "the automation's own target_object") resolve
-    against the automation's `target_object`; an ``integration_secret`` is
+    triggering record" and "the automation's own target_object"), and
+    ``contacts``/``contact`` on Contacts, resolve against the automation's
+    `target_object` (`merge_fields.record_namespaces`); an ``integration_secret`` is
     labelled with the secret's description; any other namespace outside
     `merge_fields.RESERVED_NAMESPACES` is treated as a real custom object's
     own api_name and resolved against itself. Neither resolver attempts a
@@ -5474,10 +5475,13 @@ def _merge_field_resolvers(
     resolving the wrong field.
     """
 
+    own_record = merge_fields.record_namespaces(target_object)
+    reserved = merge_fields.RESERVED_NAMESPACES | own_record
+
     def resolve_label(namespace: str, field_path: str) -> str | None:
         if namespace == "integration_secret":
             return ctx.integration_secret_description(field_path)
-        if namespace not in merge_fields.RESERVED_NAMESPACES:
+        if namespace not in reserved:
             # An unknown object fails the plan; an unknown field on a real
             # one falls back to the title-cased label below.
             try:
@@ -5491,9 +5495,9 @@ def _merge_field_resolvers(
                 ) from e
         if "." in field_path:
             return None
-        if namespace in ("entity_record", "custom_objects"):
+        if namespace in own_record:
             object_api_name = target_object
-        elif namespace not in merge_fields.RESERVED_NAMESPACES:
+        elif namespace not in reserved:
             object_api_name = namespace
         else:
             return None
@@ -5506,6 +5510,8 @@ def _merge_field_resolvers(
         return data.get("display_name") or field_path
 
     def resolve_objectname(namespace: str) -> str | None:
+        if namespace in reserved:
+            return None
         # resolve_label has already refused an unknown object.
         return ctx.object_data(namespace).get("display_name")
 
