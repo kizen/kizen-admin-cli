@@ -291,7 +291,8 @@ when the namespace is a real custom object's api_name; reserved namespaces —
 `entity_record` (the triggering record, including pseudo-fields that aren't
 real object fields: `link_url`, `created`, `estimated_close_date`),
 `team_member` (the notified team member's own fields), `business` (tenant
-settings), `contact`, `contacts`, `automation_variable`,
+settings), `contact`, `contacts` (on a Contacts automation only; elsewhere a
+custom object of that name carries it), `automation_variable`,
 `automation_history`, and `custom_objects` — never carry it. No API-queryable
 catalog of namespaces exists; any custom object's api_name can be one. Which
 one names an automation's own record depends on the step, and on whether the
