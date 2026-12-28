@@ -37,6 +37,8 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from kizen_builder.api.schema import CONTACTS_IDENTIFIER
+
 # One or more dot-separated segments after the namespace. The earlier
 # two-segment-only pattern silently failed to match relationship-hop tokens
 # like `custom_objects.primary_document_record.id` (real example:
@@ -86,23 +88,43 @@ RESERVED_NAMESPACES = frozenset(
 )
 
 
+def record_namespaces(target_object: str | None) -> frozenset[str]:
+    """The fixed namespaces that name the trigger record's own fields on an
+    automation of ``target_object``. `contacts` does so only on Contacts, so
+    it isn't in :data:`RESERVED_NAMESPACES`."""
+    own = frozenset({"entity_record", "custom_objects"})
+    if target_object == CONTACTS_IDENTIFIER:
+        own |= {"contacts", "contact"}
+    return own
+
+
 @dataclass(frozen=True)
 class TextSite:
     """Where a step's text carries merge fields, and how that step's own
-    picker names a field of the trigger record. ``text`` is the plain text
-    and ``html`` the HTML the builder's editor reads, both dotted from the
-    step, with ``[]`` fanning out over a list. They share a parent; a
-    ``schedule_activity`` note is one key holding the HTML."""
+    picker names a field of the trigger record: ``record_namespace``, or on
+    Contacts the first of ``contact_namespaces``, whose others also render.
+    ``text`` is the plain text and ``html`` the HTML the builder's editor
+    reads, both dotted from the step, with ``[]`` fanning out over a list.
+    They share a parent; a ``schedule_activity`` note is one key holding the
+    HTML."""
 
     step_type: str
     text: str
     html: str
     record_namespace: str
     label: str
+    contact_namespaces: tuple[str, ...] = ("contacts",)
 
     @property
     def paths(self) -> tuple[str, ...]:
         return tuple(dict.fromkeys((self.text, self.html)))
+
+    def namespaces(self, target_object: str) -> tuple[str, ...]:
+        """The namespaces this text takes for the trigger record's fields on
+        an automation of ``target_object``, the picker's own first."""
+        if target_object == CONTACTS_IDENTIFIER:
+            return self.contact_namespaces
+        return (self.record_namespace,)
 
 
 # Confirmed live 2026-11-25: what each step's picker writes, and runs of
@@ -110,6 +132,8 @@ class TextSite:
 # note they come out blank. The text step's form is the one its editor
 # accepts, and create_related_entity's is what UI-built automations hold.
 # A notify email's body is a message resource, not step text.
+# `contact_namespaces` is read from the Kizen server and web app source
+# (2026-12-24), not run.
 TEXT_SITES: tuple[TextSite, ...] = (
     TextSite(
         "call_llm",
@@ -166,6 +190,7 @@ TEXT_SITES: tuple[TextSite, ...] = (
         "action_notify_member_via_text.html_content",
         "entity_record",
         "a notify_member_via_text message",
+        ("contact",),
     ),
     TextSite(
         "create_related_entity",
@@ -173,6 +198,7 @@ TEXT_SITES: tuple[TextSite, ...] = (
         "action_create_related_entity.new_entity_name_html",
         "entity_record",
         "a create_related_entity name",
+        ("contact", "entity_record"),
     ),
 )
 

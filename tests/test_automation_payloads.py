@@ -15,6 +15,7 @@ import pytest
 
 from kizen_builder.models.spec import AutomationDef
 from kizen_builder.models.spec.automations_triggers import trigger_config_field
+from kizen_builder.tools import merge_fields
 from kizen_builder.tools.findings import SpecProblems
 from kizen_builder.tools.planners.automations import (
     _STEP_BUILDERS,
@@ -10028,6 +10029,240 @@ def test_merge_field_unknown_field_on_a_real_object_falls_back(patch_live_lookup
     html_content = payload["steps"][0]["action_notify_member_via_text"]["html_content"]
     assert 'data-merge-field-fallback-label="No Such Field"' in html_content
     assert 'data-merge-field-relationship="patients.no_such_field"' in html_content
+
+
+def _contacts_text_steps_spec(new_name: str = "contact") -> dict:
+    """A Contacts automation with a step of every type whose text takes merge
+    fields, each naming the Contact's `created` field in its own form;
+    ``new_name`` is the one in the new record's name."""
+    by_record = "{{ contacts.created }}"
+    source = {"source_type": "static", "source_subtype": "string", "value": by_record}
+    on_a_file = {
+        "model_name": "kizen/pro",
+        "prompt": by_record,
+        "input_value_source": {"type": "automation_variable", "variable": "note"},
+    }
+    blocks: list[tuple[str, dict]] = [
+        (
+            "initialize_variable",
+            {
+                "action_initialize_variable": {
+                    "variable": {"name": "note", "data_type": "string"},
+                    "sources": [source],
+                }
+            },
+        ),
+        (
+            "update_variable",
+            {
+                "action_update_variable": {
+                    "variable": {"name": "note", "data_type": "string"},
+                    "sources": [source],
+                }
+            },
+        ),
+        (
+            "call_llm",
+            {"action_call_llm": {"model_name": "kizen/pro", "prompt": by_record}},
+        ),
+        ("file_content_extraction", {"action_file_content_extraction": on_a_file}),
+        ("audio_transcription", {"action_audio_transcription": on_a_file}),
+        (
+            "schedule_activity",
+            {
+                "action_schedule_activity": {
+                    "activity_type_id": "1cf296ff-d456-413b-80bd-dda8576ead55",
+                    "schedule": {"type": "immediately"},
+                    "assigned_to": {"assignment_type": "owner"},
+                    "note": by_record,
+                }
+            },
+        ),
+        (
+            "notify_member_via_text",
+            {
+                "action_notify_member_via_text": {
+                    "team_member": {"type": "owner"},
+                    "content": "{{ contact.created }}",
+                }
+            },
+        ),
+        (
+            "create_related_entity",
+            {
+                "action_create_related_entity": {
+                    "target_custom_object": "patients",
+                    "new_entity_name": f"{{{{ {new_name}.created }}}}",
+                }
+            },
+        ),
+        (
+            "condition",
+            {
+                "step_condition": {
+                    "type": "llm_decision",
+                    "llm_decision": {"model_name": "kizen/pro", "prompt": by_record},
+                }
+            },
+        ),
+    ]
+    return {
+        "api_name": "text_steps",
+        "name": "Text steps",
+        "type": "record_based",
+        "target_object": "client_client",
+        "steps": [
+            {
+                "key": step_type,
+                "step_type": step_type,
+                "order": i,
+                "parent_key": blocks[i - 1][0] if i else None,
+                **block,
+            }
+            for i, (step_type, block) in enumerate(blocks)
+        ],
+    }
+
+
+def _html_sides(steps: list[dict]) -> dict[str, str]:
+    from kizen_builder.tools.automation_check import _dig
+
+    return {
+        site.step_type: html
+        for site in merge_fields.TEXT_SITES
+        for step in steps
+        if step["key"] == site.step_type
+        for _, html in _dig(step, site.html)
+    }
+
+
+def _contact_span(namespace: str) -> str:
+    # "Date Created" is the live label; the title-cased fallback is "Created".
+    return (
+        '<p><span class="kzn-merge-field" '
+        'data-merge-field-fallback-label="Date Created" '
+        f'data-merge-field-relationship="{namespace}.created">'
+        f"{{{{ {namespace}.created }}}}</span></p>"
+    )
+
+
+@pytest.mark.parametrize("new_name", ["contact", "entity_record"])
+def test_contacts_merge_fields_plan_cleanly_with_the_contact_fields_label(
+    patch_live_lookups, new_name
+):
+    from kizen_builder.tools.automation_check import check_automation
+
+    spec = _contacts_text_steps_spec(new_name)
+    check_automation(spec)
+    html = _html_sides(_build(spec)["steps"])
+    form = {"notify_member_via_text": "contact", "create_related_entity": new_name}
+    assert html == {
+        s.step_type: _contact_span(form.get(s.step_type, "contacts"))
+        for s in merge_fields.TEXT_SITES
+    }
+
+
+def test_a_contacts_automation_sent_back_as_exported_still_passes(patch_live_lookups):
+    """The text a live read carries, its HTML side with the builder's spans
+    included, goes back unchanged: as a new automation and as an update."""
+    from kizen_builder.tools.automation_check import (
+        check_automation,
+        refuse_new_merge_fields,
+    )
+
+    spec = _contacts_text_steps_spec()
+    live = _build(spec)["steps"]
+    exported = copy.deepcopy(spec)
+    for step, built in zip(exported["steps"], live, strict=True):
+        for site in merge_fields.TEXT_SITES:
+            if site.step_type != step["step_type"]:
+                continue
+            block, leaf = site.html.split(".")[0], site.html.split(".")[-1]
+            source, target = built[block], step[block]
+            if "sources[]" in site.html:
+                source, target = source["sources"][0], target["sources"][0]
+            elif "llm_decision" in site.html:
+                source, target = source["llm_decision"], target["llm_decision"]
+            target[leaf] = source[leaf]
+    assert _html_sides(exported["steps"]) == _html_sides(live)
+
+    check_automation(exported)
+    assert _html_sides(_build(exported)["steps"]) == _html_sides(live)
+
+    for i, step in enumerate(exported["steps"]):
+        step["id"] = live[i]["id"] = f"id-{i}"
+    checked = check_automation(exported)
+    warnings = refuse_new_merge_fields(exported, live, checked.warnings)
+    concepts = "kizen automations step-types concepts"
+    assert [w for w in warnings if w.hint == concepts] == []
+
+
+@pytest.mark.parametrize(
+    "top", [{}, {"type": "global", "target_object": None}], ids=["object", "global"]
+)
+def test_contacts_is_no_namespace_off_a_contacts_automation(patch_live_lookups, top):
+    """Kizen checks the field against Contacts but reads it off the trigger
+    record, and refuses it on a global automation, so the plan refuses it."""
+    spec = {**_notify_text_spec("Hi {{ contacts.email }}"), **top}
+    if top:
+        spec["steps"][0]["action_notify_member_via_text"]["team_member"] = {
+            "type": "employee",
+            "employee_id": "1cf296ff-d456-413b-80bd-dda8576ead55",
+        }
+    with pytest.raises(PlanError, match="no object 'contacts'"):
+        _build(spec)
+
+
+def test_an_object_named_contacts_is_read_only_off_contacts(
+    patch_live_lookups, monkeypatch
+):
+    """Kizen reserves the name, but an object made before it did could carry
+    it. On Contacts the token still means the Contact."""
+    import kizen_builder.tools.planners.automations as ma
+
+    patients = {**load_fixture("objects/patients.json"), "display_name": "Old Contacts"}
+
+    def get_object(api_name):
+        return patients if api_name == "contacts" else patch_live_lookups(api_name)
+
+    monkeypatch.setattr(ma, "get_object", get_object)
+    monkeypatch.setattr(
+        ma.LiveContext,
+        "_fields_with_options",
+        lambda self, object_ref: get_object(object_ref)["fields"],
+    )
+    on_contacts = _build(_contacts_text_steps_spec())
+    assert _html_sides(on_contacts["steps"])["call_llm"] == _contact_span("contacts")
+
+    elsewhere = _build(_notify_text_spec("{{ contacts.mrn }}"))
+    html = elsewhere["steps"][0]["action_notify_member_via_text"]["html_content"]
+    assert 'data-merge-field-objectname="Old Contacts"' in html
+
+
+@pytest.mark.parametrize(
+    ("live_prompt", "refused"),
+    [("{{ contacts.created }}", True), ("{{ custom_objects.created }}", False)],
+    ids=["update-adds-it", "already-live"],
+)
+def test_update_on_contacts_refuses_only_a_wrong_form_it_brings_in(
+    live_mcp_automation, live_prompt, refused
+):
+    raw = live_mcp_automation
+    raw["custom_object"]["name"] = "client_client"
+    first = min(raw["steps"], key=lambda s: s["order"])
+    first["action_call_llm"]["prompt"] = live_prompt
+    wrong = "{{ custom_objects.created }}"
+    spec = _update_spec(raw, {"prompt": f"Since {wrong}?"}, {})
+    spec["target_object"] = "client_client"
+    if refused:
+        with pytest.raises(SpecProblems) as e:
+            plan_update_automation(spec)
+        assert [(f.got, f.suggestion) for f in e.value.errors] == [
+            (wrong, "{{ contacts.created }}")
+        ]
+    else:
+        (op,) = plan_update_automation(spec).operations
+        assert wrong in json.dumps(op.preview["warnings"])
 
 
 def _field_updated_values(block: dict, *, goal: bool = False) -> dict:

@@ -1988,12 +1988,162 @@ def test_other_namespaces_pass_unchecked():
     )
 
 
-def test_no_record_form_check_without_a_trigger_record_or_on_contacts():
+def test_no_record_form_check_without_a_trigger_record():
     site = next(s for s in merge_fields.TEXT_SITES if s.step_type == "call_llm")
     step = _text_step(site, "action_call_llm.prompt", "{{ entity_record.name }}")
     assert _merge_findings(step, target_object=None, is_global=True) == ([], [])
     assert _merge_findings(step, target_object="deals", is_global=True) == ([], [])
-    assert _merge_findings(step, target_object="client_client") == ([], [])
+
+
+# What each step's text takes on Contacts, the suggested form first. Written
+# out, not read from TEXT_SITES, so a wrong entry there fails.
+_CONTACT_FORMS = {
+    "call_llm": ("contacts",),
+    "condition": ("contacts",),
+    "file_content_extraction": ("contacts",),
+    "audio_transcription": ("contacts",),
+    "initialize_variable": ("contacts",),
+    "update_variable": ("contacts",),
+    "schedule_activity": ("contacts",),
+    "notify_member_via_text": ("contact",),
+    "create_related_entity": ("contact", "entity_record"),
+}
+_EVERY_RECORD_FORM = {
+    "contacts",
+    "contact",
+    "custom_objects",
+    "entity_record",
+    "client_client",
+}
+
+
+@pytest.mark.parametrize(("site", "path"), _SITE_PATHS, ids=[p for _, p in _SITE_PATHS])
+def test_each_text_takes_its_own_steps_contact_form_on_contacts(site, path):
+    takes = _CONTACT_FORMS[site.step_type]
+    for form in takes:
+        step = _text_step(site, path, f"x {{{{ {form}.first_name }}}}")
+        assert _merge_findings(step, "client_client") == ([], [])
+    for wrong in sorted(_EVERY_RECORD_FORM - set(takes)):
+        token = f"{{{{ {wrong}.first_name }}}}"
+        (f,), warnings = _merge_findings(
+            _text_step(site, path, f"x {token}"), "client_client"
+        )
+        assert warnings == []
+        assert f.got == token
+        assert f.suggestion == f"{{{{ {takes[0]}.first_name }}}}"
+        assert f.path == path.replace("[]", "[0]")
+        assert site.label in f.message
+
+
+def test_a_create_related_entity_name_takes_entity_record_on_contacts():
+    site = next(
+        s for s in merge_fields.TEXT_SITES if s.step_type == "create_related_entity"
+    )
+    step = _text_step(site, site.text, "For {{ entity_record.first_name }}")
+    assert _merge_findings(step, "client_client") == ([], [])
+
+
+@pytest.mark.parametrize("wrong", ["custom_objects", "contact"])
+def test_a_contacts_prompt_with_the_wrong_form_is_told_to_use_contacts(wrong):
+    prompt = f"Who is {{{{ {wrong}.first_name }}}}?"
+    step = _llm("call_llm", prompt=prompt, is_advanced=True)
+    (f,) = _errors(_spec(step, target_object="client_client"))
+    assert f.message == (
+        f'"{{{{ {wrong}.first_name }}}}" doesn\'t resolve in a call_llm prompt, '
+        "which names the trigger record's fields as {{ contacts.<field> }} on a "
+        "Contacts automation"
+    )
+    assert f.suggestion == "{{ contacts.first_name }}"
+
+
+@pytest.mark.parametrize("name", ["contacts", "contact"])
+def test_an_object_named_like_a_contact_form_is_checked_as_any_other(name):
+    """Kizen reserves both names, but an object made before it did could
+    carry one. Its own automations take the custom-object forms."""
+    site = next(s for s in merge_fields.TEXT_SITES if s.step_type == "call_llm")
+    good = _text_step(site, site.text, "{{ custom_objects.name }}")
+    assert _merge_findings(good, name) == ([], [])
+    ((f,), _) = _merge_findings(
+        _text_step(site, site.text, f"{{{{ {name}.name }}}}"), name
+    )
+    assert f.suggestion == "{{ custom_objects.name }}"
+
+
+def _list_value_step(step_type, items, **source):
+    """A variable step whose one source holds a list."""
+    block = {
+        "variable": {"name": "tags", "data_type": "string", "is_array": True},
+        "array_aggregation_mode": "add_all",
+        "sources": [
+            {
+                "source_type": "static",
+                "source_subtype": "string",
+                "value": items,
+                **source,
+            }
+        ],
+    }
+    return {"key": step_type, "step_type": step_type, f"action_{step_type}": block}
+
+
+def _list_value_spec(step_type, items, target_object):
+    """A spec with that step, after the declaration an update needs."""
+    steps = [_list_value_step("initialize_variable", ["a"]), None]
+    steps[1] = _list_value_step(step_type, items)
+    if step_type == "initialize_variable":
+        steps = steps[1:]
+    return _spec(*steps, target_object=target_object)
+
+
+_VARIABLE_STEPS = ["initialize_variable", "update_variable"]
+
+
+@pytest.mark.parametrize("step_type", _VARIABLE_STEPS)
+@pytest.mark.parametrize("wrong", ["custom_objects", "contact"])
+def test_a_list_value_on_contacts_is_refused_for_its_wrong_item(step_type, wrong):
+    (f,) = _errors(
+        _list_value_spec(step_type, [f"{{{{ {wrong}.id }}}}"], "client_client")
+    )
+    assert f.message == (
+        f'"{{{{ {wrong}.id }}}}" doesn\'t resolve in an {step_type} source, which '
+        "names the trigger record's fields as {{ contacts.<field> }} on a Contacts "
+        "automation"
+    )
+    assert f.path == f"action_{step_type}.sources[0].value[0]"
+    assert f.suggestion == "{{ contacts.id }}"
+
+
+@pytest.mark.parametrize("step_type", _VARIABLE_STEPS)
+def test_only_the_wrong_item_of_a_mixed_list_is_named(step_type):
+    items = ["{{ contacts.id }}", "{{ custom_objects.id }}", "plain", 3]
+    (f,) = _errors(_list_value_spec(step_type, items, "client_client"))
+    assert f.path == f"action_{step_type}.sources[0].value[1]"
+    assert f.got == "{{ custom_objects.id }}"
+
+
+@pytest.mark.parametrize("step_type", _VARIABLE_STEPS)
+def test_a_list_value_in_the_right_form_passes(step_type):
+    items = ["{{ contacts.id }}", "{{ automation_variable.tags }}", "plain"]
+    check_automation(_list_value_spec(step_type, items, "client_client"))
+
+
+@pytest.mark.parametrize("step_type", _VARIABLE_STEPS)
+def test_a_list_value_off_contacts_takes_the_same_form_as_a_single_one(step_type):
+    items = ["{{ custom_objects.name }}", "{{ entity_record.name }}"]
+    (f,) = _errors(_list_value_spec(step_type, items, "deals"))
+    assert f.path == f"action_{step_type}.sources[0].value[1]"
+    assert f.suggestion == "{{ custom_objects.name }}"
+    check_automation(_list_value_spec(step_type, items[:1], "deals"))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [{"source_subtype": "uuid"}, {"source_type": "variable", "source_subtype": None}],
+    ids=["static-uuid", "not-static"],
+)
+def test_a_list_that_is_not_a_static_string_is_skipped(source):
+    step = _list_value_step("initialize_variable", ["{{ contact.id }}"], **source)
+    assert _merge_findings(step, "client_client") == ([], [])
 
 
 def test_an_existing_step_with_the_wrong_form_only_warns():
@@ -2036,6 +2186,20 @@ def test_steps_add_refuses_the_wrong_form_for_the_live_object():
     assert check_step_spec(step, {"type": "record_based", "steps": []}, "leads") == []
 
 
+@pytest.mark.parametrize("wrong", ["custom_objects", "contact"])
+def test_steps_add_refuses_the_wrong_form_on_contacts(wrong):
+    from kizen_builder.tools.automations import check_step_spec
+
+    live = {"type": "record_based", "steps": []}
+    step = _llm("call_llm", prompt=f"{{{{ {wrong}.first_name }}}}", is_advanced=True)
+    with pytest.raises(SpecProblems) as exc:
+        check_step_spec(step, live, "client_client")
+    (f,) = exc.value.errors
+    assert f.suggestion == "{{ contacts.first_name }}"
+    good = _llm("call_llm", prompt="{{ contacts.first_name }}", is_advanced=True)
+    assert check_step_spec(good, live, "client_client") == []
+
+
 def _live_llm(prompt: str) -> dict:
     """A live call_llm step as `steps get` gives it (wire-shaped)."""
     return {
@@ -2067,6 +2231,47 @@ def test_steps_edit_refuses_a_wrong_form_only_when_the_edit_brings_it_in(
     else:
         (line,) = check_step_spec(patch, payload, "deals", live_step=live)
         assert "{{ entity_record.name }}" in line
+
+
+@pytest.mark.parametrize("wrong", ["custom_objects", "contact"])
+def test_steps_edit_on_contacts_refuses_a_wrong_form_the_edit_brings_in(wrong):
+    from kizen_builder.tools.automations import check_step_spec
+
+    def edit(live_prompt, prompt):
+        live = _live_llm(live_prompt)
+        patch = {**live, "step_type": "call_llm", "action_call_llm": {"prompt": prompt}}
+        payload = {"type": "record_based", "steps": [live]}
+        return check_step_spec(patch, payload, "client_client", live_step=live)
+
+    good, bad = "{{ contacts.first_name }}", f"{{{{ {wrong}.first_name }}}}"
+    with pytest.raises(SpecProblems) as exc:
+        edit(good, f"Who is {bad}?")
+    assert [(f.got, f.suggestion) for f in exc.value.errors] == [(bad, good)]
+    (line,) = edit(bad, f"Who is {bad}?")
+    assert bad in line
+    assert edit(good, f"Who is {good}?") == []
+
+
+def test_steps_edit_on_contacts_decides_a_list_value_per_token():
+    from kizen_builder.tools.automations import check_step_spec
+
+    def edit(live_items, items):
+        live = {**_list_value_step("initialize_variable", live_items), "id": "abc"}
+        patch = {**_list_value_step("initialize_variable", items), "id": "abc"}
+        payload = {
+            "type": "record_based",
+            "steps": [{**live, "type": "initialize_variable"}],
+        }
+        return check_step_spec(patch, payload, "client_client", live_step=live)
+
+    good, bad = "{{ contacts.id }}", "{{ custom_objects.id }}"
+    path = "action_initialize_variable.sources[0].value[1]"
+    (line,) = edit([bad, "plain"], ["plain", bad])
+    assert bad in line
+    assert path in line
+    with pytest.raises(SpecProblems) as exc:
+        edit([good], [good, bad])
+    assert [(f.path, f.got) for f in exc.value.errors] == [(path, bad)]
 
 
 def test_update_refuses_a_wrong_form_new_to_an_existing_step():

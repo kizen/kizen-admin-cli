@@ -14,6 +14,25 @@ called out explicitly under **Changed** or **Removed**.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Merge fields for the record on a Contacts automation.** The reference said
+  to write `{{ custom_objects.<field> }}` in a prompt whatever the object, which
+  Kizen refuses on Contacts, and the dry run didn't catch it. The form there is
+  `{{ contacts.<field> }}` in prompts, static variable sources and activity
+  notes, and `{{ contact.<field> }}` in a text to a team member or a
+  `create_related_entity` name. The CLI now accepts `contacts`, which it used to
+  refuse as an unknown object. It refuses a form the step doesn't take on
+  Contacts and names the right one, in `create`, `update`, `steps add` and
+  `steps edit`; a wrong form already in a live step only warns. A
+  `create_related_entity` name also takes `{{ entity_record.<field> }}`.
+  `kizen automations step-types concepts`, merge-fields, has the table.
+- **Merge fields in a list value are now checked, on every object.** Each item
+  of an array variable's static string `value` gets the same check as a single
+  value. A record field in the wrong form there used to plan cleanly, then come
+  out blank when the workflow ran, or fail to save with a 400 for
+  `{{ custom_objects.<field> }}` on Contacts.
+
 ## [0.10.0] — 2026-12-22
 
 ### Added

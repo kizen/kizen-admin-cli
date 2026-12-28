@@ -546,6 +546,7 @@ def test_merge_field_table_is_a_concept():
             ln for ln in concept.splitlines() if f"`{site.record_namespace}." in ln
         )
         assert f"`{site.step_type}`" in line
+        assert f"on Contacts `{site.contact_namespaces[0]}.<field>`" in line
 
 
 # --- CLI ------------------------------------------------------------------
