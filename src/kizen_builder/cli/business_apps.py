@@ -238,8 +238,8 @@ def business_apps_assets(
 ) -> None:
     """List the assets linked to a business app, with each link's origin.
 
-    `automatic` links come from what the app uses, `import` from installing
-    it, and `manual` from `kizen business-apps link`.
+    `automatic` links come from what the app uses, `import` from a
+    configuration import, and `manual` from `kizen business-apps link`.
     """
     if asset_type is not None:
         _check_type(asset_type)

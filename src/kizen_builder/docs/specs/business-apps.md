@@ -165,7 +165,7 @@ Every link carries an `origin`:
 | Origin | Where it comes from |
 |---|---|
 | `automatic` | Kizen links an asset the app uses. |
-| `import` | Installing the app linked it. |
+| `import` | A configuration import linked it. |
 | `manual` | Someone linked it, with `kizen business-apps link` or in Kizen. |
 
 A POST creates a `manual` link, and attaching an app's JS action to an object

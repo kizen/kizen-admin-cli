@@ -1479,8 +1479,8 @@
                                                                                                     
  List the assets linked to a business app, with each link's origin.                                 
                                                                                                     
- `automatic` links come from what the app uses, `import` from installing                            
- it, and `manual` from `kizen business-apps link`.                                                  
+ `automatic` links come from what the app uses, `import` from a                                     
+ configuration import, and `manual` from `kizen business-apps link`.                                
                                                                                                     
 ╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
 │ *    APP      <str>  A business app: its api_name, base_api_name or install UUID. [required]     │
