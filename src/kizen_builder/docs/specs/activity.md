@@ -203,17 +203,17 @@ Structurally close to `FieldDef` (see `field.md`), with differences:
 
 ```json
 { "name": "Contact", "api_name": "visit_contact", "field_type": "relationship",
-  "relation": { "target_object": "client_client", "cardinality": "many_to_one" } }
+  "relation": { "target_object": "client_client", "cardinality": "one_to_one" } }
 ```
 
 | Key | Notes |
 |-----|-------|
 | `target_object` | **Required.** api_name of the related object (`client_client` for Contacts). The planner looks it up and sends its UUID as `related_object`. |
-| `cardinality` | `many_to_one` or `one_to_one` picks one record. `many_to_many` or `one_to_many` picks several. Sent as given. Omit it and Kizen uses `many_to_many`. |
+| `cardinality` | `one_to_one` (default) picks one record, `one_to_many` several: Choose One and Choose Many in the UI. Either way, a record can be on any number of activities. The API also takes `many_to_one` and `many_to_many`, but the UI's field editor offers neither and shows a blank relationship type for `many_to_one` (seen 2026-12-29), so the spec refuses both. |
 
 Wire: `"relation": {"related_object": "<object-uuid>", "cardinality":
-"many_to_one"}` on `POST /api/activities/{id}/fields` (confirmed live
-2026-11-09). The activity relation has no inverse field, so there is no
+"one_to_one"}` on `POST /api/activities/{id}/fields` (shape confirmed live
+2026-11-09, with `many_to_one`). The activity relation has no inverse field, so there is no
 `related_name`, `target_category` or `relation_type` as on an object. The API
 also takes `selection_scope` and `selected_entity_ids` to limit the pickable
 records. The spec doesn't expose them yet.

@@ -6,7 +6,7 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from kizen_builder.models.spec._base import ApiName, RelationCardinality
+from kizen_builder.models.spec._base import ApiName
 from kizen_builder.models.spec.field_configs import (
     DecimalConfig,
     MoneyConfig,
@@ -59,7 +59,9 @@ class ActivityRelationConfig(BaseModel):
     """Config for a `field_type: relationship` field on an activity type.
 
     Activity relations have no inverse field, so there is no `related_name`
-    or `target_category` as on an object's relation.
+    or `target_category` as on an object's relation. The API also takes
+    `many_to_one` and `many_to_many`, but the Kizen field editor offers neither
+    and shows a blank relationship type for a field saved that way.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -68,11 +70,10 @@ class ActivityRelationConfig(BaseModel):
         description="api_name of the related object (`client_client` for "
         "Contacts). The planner resolves it to the object's UUID."
     )
-    cardinality: RelationCardinality | None = Field(
-        default=None,
-        description="`many_to_one` or `one_to_one` picks one record, "
-        "`many_to_many` or `one_to_many` several. If omitted, it is not sent "
-        "and Kizen uses `many_to_many`.",
+    cardinality: Literal["one_to_one", "one_to_many"] = Field(
+        default="one_to_one",
+        description="`one_to_one` picks one record (Choose One in the UI), "
+        "`one_to_many` several (Choose Many).",
     )
 
 

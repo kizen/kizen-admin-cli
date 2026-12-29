@@ -834,8 +834,7 @@ def _field_preview(field: ActivityFieldDef, label: str) -> dict[str, Any]:
     }
     if field.relation is not None:
         preview["relation"] = (
-            f"{field.relation.cardinality or '(default)'} → "
-            f"{field.relation.target_object}"
+            f"{field.relation.cardinality} → {field.relation.target_object}"
         )
     return preview
 
@@ -895,11 +894,10 @@ def _build_activity_field_payload(
             exclude_none=True
         )
     if field.relation is not None:
-        relation = {"related_object": (related_ids or {})[field.relation.target_object]}
-        # Unset → not sent: Kizen then uses many_to_many.
-        if field.relation.cardinality is not None:
-            relation["cardinality"] = field.relation.cardinality
-        payload["relation"] = relation
+        payload["relation"] = {
+            "related_object": (related_ids or {})[field.relation.target_object],
+            "cardinality": field.relation.cardinality,
+        }
     return payload
 
 

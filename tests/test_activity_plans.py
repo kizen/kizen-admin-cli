@@ -438,7 +438,7 @@ VISIT_CONTACT_FIELD = {
     "name": "Visit Contact",
     "api_name": "visit_contact",
     "field_type": "relationship",
-    "relation": {"target_object": "client_client", "cardinality": "many_to_one"},
+    "relation": {"target_object": "client_client", "cardinality": "one_to_one"},
 }
 
 
@@ -472,9 +472,9 @@ def test_plan_create_activity_fields_resolves_relation_target_to_uuid():
     (op,) = plan.operations
     assert op.payload["relation"] == {
         "related_object": CONTACTS_OBJ_ID,
-        "cardinality": "many_to_one",
+        "cardinality": "one_to_one",
     }
-    assert op.preview["relation"] == "many_to_one → client_client"
+    assert op.preview["relation"] == "one_to_one → client_client"
 
 
 @respx.mock

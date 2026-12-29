@@ -255,7 +255,7 @@ def test_field_relationship_payload_sends_related_object_uuid_and_cardinality():
             "field_type": "relationship",
             "relation": {
                 "target_object": "client_client",
-                "cardinality": "many_to_one",
+                "cardinality": "one_to_many",
             },
         }
     )
@@ -265,11 +265,11 @@ def test_field_relationship_payload_sends_related_object_uuid_and_cardinality():
     assert payload["field_type"] == "relationship"
     assert payload["relation"] == {
         "related_object": CONTACTS_ID,
-        "cardinality": "many_to_one",
+        "cardinality": "one_to_many",
     }
 
 
-def test_field_relationship_without_cardinality_leaves_it_to_kizen():
+def test_field_relationship_picks_one_record_by_default():
     fd = ActivityFieldDef.model_validate(
         {
             "name": "Contacts",
@@ -280,7 +280,25 @@ def test_field_relationship_without_cardinality_leaves_it_to_kizen():
     payload = _build_activity_field_payload(
         fd, related_ids={"client_client": CONTACTS_ID}
     )
-    assert payload["relation"] == {"related_object": CONTACTS_ID}
+    assert payload["relation"] == {
+        "related_object": CONTACTS_ID,
+        "cardinality": "one_to_one",
+    }
+
+
+@pytest.mark.parametrize("cardinality", ["many_to_one", "many_to_many"])
+def test_relation_rejects_cardinalities_the_ui_never_saves(cardinality):
+    with pytest.raises(ValueError, match="one_to_one"):
+        ActivityFieldDef.model_validate(
+            {
+                "name": "Contact",
+                "field_type": "relationship",
+                "relation": {
+                    "target_object": "client_client",
+                    "cardinality": cardinality,
+                },
+            }
+        )
 
 
 def test_relationship_without_relation_rejected():
