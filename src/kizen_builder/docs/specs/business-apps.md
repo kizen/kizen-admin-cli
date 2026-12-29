@@ -169,8 +169,8 @@ Every link carries an `origin`:
 | `manual` | Someone linked it, with `kizen business-apps link` or in Kizen. |
 
 A POST creates a `manual` link, and attaching an app's JS action to an object
-links that object as `automatic` (both confirmed live 2026-12-17). Where
-`import` links come from is not confirmed live (2026-12-17).
+links that object as `automatic` (both confirmed live 2026-12-17). A
+configuration import creates `import` links (confirmed live 2026-12-28).
 
 They rank `automatic`, then `import`, then `manual`, and a POST on an asset
 whose link is `automatic` or `import` turns the link `manual` (not confirmed
