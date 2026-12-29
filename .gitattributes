@@ -1,0 +1,2 @@
+# The generated CLI help snapshot preserves Rich's right-padding.
+/scripts/cli-tree-baseline.txt whitespace=-blank-at-eol

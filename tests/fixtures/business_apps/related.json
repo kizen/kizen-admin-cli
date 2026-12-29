@@ -1,0 +1,12 @@
+{
+  "related": [
+    {
+      "asset_type": "business_plugin_app",
+      "id": "5a1e0000-0000-4000-8000-000000000001",
+      "api_name": "field_tools_a1b2c3",
+      "name": "field_tools_a1b2c3",
+      "context": {},
+      "origin": "automatic"
+    }
+  ]
+}

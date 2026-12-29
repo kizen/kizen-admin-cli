@@ -147,6 +147,11 @@ from kizen_builder.models.spec.toolbar_templates import (
     ToolbarEntryDef,
     ToolbarTemplateDef,
 )
+from kizen_builder.models.spec.business_apps import (
+    APP_ASSET_TYPES,
+    AppAssetRef,
+    AppAssetType,
+)
 from kizen_builder.models.spec.mcp_servers import (
     MCPServerApiName,
     SharingBuckets,
@@ -347,6 +352,9 @@ __all__ = [
     "LayoutDef",
     "ToolbarEntryDef",
     "ToolbarTemplateDef",
+    "APP_ASSET_TYPES",
+    "AppAssetRef",
+    "AppAssetType",
     "MCPServerApiName",
     "SharingBuckets",
     "MCPServerSharing",

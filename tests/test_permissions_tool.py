@@ -161,6 +161,8 @@ def test_resolve_role_ambiguous_name_raises_with_candidate_count():
     except LookupError as exc:
         assert "ambiguous" in str(exc)
         assert "2 matches" in str(exc)
+        assert "Ops (id-a)" in str(exc)
+        assert "Ops (id-b)" in str(exc)
 
 
 @respx.mock

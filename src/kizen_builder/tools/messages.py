@@ -36,19 +36,21 @@ def resolve_template(client: KizenClient, name_or_id: str) -> dict[str, Any]:
     """
     if is_uuid(name_or_id):
         return messages_api.get_template(client, name_or_id)
-    templates = messages_api.list_templates(client)
-    matches = [
-        t for t in templates if (t.get("name") or "").lower() == name_or_id.lower()
-    ]
+    match = match_template(name_or_id, messages_api.list_templates(client))
+    return messages_api.get_template(client, match["id"])
+
+
+def match_template(name: str, templates: list[dict[str, Any]]) -> dict[str, Any]:
+    """The one list item named ``name`` (case-insensitive). Raises
+    ``LookupError`` for none and ``ValueError`` for more than one."""
+    matches = [t for t in templates if (t.get("name") or "").lower() == name.lower()]
     if not matches:
         available = [t.get("name") for t in templates]
-        raise LookupError(
-            f"no email template named '{name_or_id}'. Available: {available}"
-        )
+        raise LookupError(f"no email template named '{name}'. Available: {available}")
     if len(matches) > 1:
         ids = ", ".join(m["id"] for m in matches)
-        raise ValueError(f"{len(matches)} templates named '{name_or_id}': {ids}")
-    return messages_api.get_template(client, matches[0]["id"])
+        raise ValueError(f"{len(matches)} templates named '{name}': {ids}")
+    return matches[0]
 
 
 def has_compiled_content(template: dict[str, Any]) -> bool:

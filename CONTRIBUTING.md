@@ -156,7 +156,7 @@ src/kizen_builder/
   tools/                         # Tool functions. What the CLI mostly calls.
     activities.py                #   list/get activity types + logged/scheduled reads
     automations.py               #   get/list/show/roundtrip/start, executions, step patching
-    business_apps.py             #   installs and the steps they ship (list, resolve, spec block)
+    business_apps.py             #   installs, the steps they ship, a business app's asset links (read)
     business_variables.py        #   list business variables
     coderunner.py                #   run a code_step script standalone via /api/coderunner/run
     dashboards.py                #   list/detail, sharing helpers, config builders
@@ -198,6 +198,7 @@ src/kizen_builder/
     toolbar_templates.py         #   list/find toolbar templates, entry catalog, to_spec
     planners/                    #   plan_* tools — produce Plans, never mutate
       activities.py              #     plan_create/update/delete activity types + fields
+      app_assets.py              #     plan_app_assets: link/unlink a business app's assets
       automations.py             #     plan_create_automation, plan_update_automation
       business_variables.py      #     plan_set/delete one business variable (whole-list PATCH)
       dashboards.py              #     plan_create_dashboard, plan_update_dashboard
@@ -218,6 +219,7 @@ src/kizen_builder/
   translate.py                   # Automation GET → PUT wire translation.
   models/spec/                   # Pydantic shapes for desired state (spec inputs);
                                   #   package, one module per cluster — see __init__.py.
+    business_apps.py             #   AppAssetRef: one asset to link or unlink
     mcp_servers.py               #   MCPServerDef + its sharing block and upstreams
     toolbar_templates.py         #   ToolbarTemplateDef + ToolbarEntryDef
   output.py                      # Shared table/json/csv output layer for read commands.
@@ -445,6 +447,13 @@ Run it before cutting a release, alongside `-m wheel`. With no
 `KIZEN_DRIFT_PROFILE` set, every drift test skips with setup instructions, so
 it's harmless to leave in a normal invocation.
 
+`KIZEN_DRIFT_BUSINESS_APP` names a business app on the drift business, by
+api_name, for `test_roundtrip_business_app_assets.py`. Use an app created fresh
+and never published. Before it writes, the test checks that the app's status
+is `preview`, it has no live version and `has_releases` is false; that check
+can't detect a release that was later deleted. Without the variable the asset
+test skips and the rest of the tier runs.
+
 ### Configuring a target
 
 The profile resolves through the CLI's normal machinery
@@ -472,6 +481,7 @@ The target comes from your shell, so it stays out of the repo.
 | …automations | `test_roundtrip_automations.py` | The same, for **every** wired step and trigger type rather than one representative payload. Two meta-tests reconcile the covered set against `_STEP_BUILDERS`/`_TRIGGER_BUILDERS`. |
 | …records | `test_roundtrip_records.py` | Create/update/upsert (both branches)/bulk-field-value/delete against a real object, including the bare-scalar `bulk-change-field-value` wire quirk and a delete-then-refetch 404. |
 | …filtering | `test_roundtrip_filtering.py` | The DSL resolved to a real search query against real records — that the *right records* come back, not just the shape — plus a filter-group round trip proving a read-back `config` is wire-shaped passthrough. |
+| …business-app assets | `test_roundtrip_business_app_assets.py` | Link a throwaway object, toolbar template and filter group to a never-published business app in one plan, then unlink them in another, checked by state: each link appears with origin `manual`, then is gone. Needs `KIZEN_DRIFT_BUSINESS_APP`. |
 | …business variables | `test_roundtrip_business_variables.py` | Create, update and delete through the whole-list PATCH leave every other variable unchanged by id, and apply refuses a plan another write made stale. |
 | Fixture fidelity | `test_fixture_fidelity.py` | Whether the committed `tests/fixtures/*.json` files still match live shape, as a structural key-shape diff: fixture keys must exist live, extra live keys are fine. |
 

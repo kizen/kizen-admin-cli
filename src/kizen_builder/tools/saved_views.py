@@ -47,20 +47,28 @@ def find_saved_view(object_api_name: str, base: str, id_or_name: str) -> dict[st
         if _looks_like_uuid(id_or_name):
             return sv_api.get_saved_view(client, object_id, base, id_or_name)
         items = sv_api.list_saved_views(client, object_id, base)
-        matches = [i for i in items if i.get("name") == id_or_name]
-        if not matches:
-            available = [i.get("name") for i in items]
-            raise LookupError(
-                f"no saved view named '{id_or_name}' on '{object_api_name}'. "
-                f"Available: {available}"
-            )
-        if len(matches) > 1:
-            raise LookupError(
-                f"'{id_or_name}' matches {len(matches)} saved views on "
-                f"'{object_api_name}' — use its UUID instead: "
-                f"{[m.get('id') for m in matches]}"
-            )
-        return sv_api.get_saved_view(client, object_id, base, matches[0]["id"])
+        match = match_saved_view(items, id_or_name, object_api_name)
+        return sv_api.get_saved_view(client, object_id, base, match["id"])
+
+
+def match_saved_view(
+    items: list[dict[str, Any]], name: str, object_api_name: str
+) -> dict[str, Any]:
+    """The one list item named exactly ``name``."""
+    matches = [i for i in items if i.get("name") == name]
+    if not matches:
+        available = [i.get("name") for i in items]
+        raise LookupError(
+            f"no saved view named '{name}' on '{object_api_name}'. "
+            f"Available: {available}"
+        )
+    if len(matches) > 1:
+        raise LookupError(
+            f"'{name}' matches {len(matches)} saved views on "
+            f"'{object_api_name}' — use its UUID instead: "
+            f"{[m.get('id') for m in matches]}"
+        )
+    return matches[0]
 
 
 def _looks_like_uuid(value: str) -> bool:
