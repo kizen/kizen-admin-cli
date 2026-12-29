@@ -104,6 +104,7 @@ def plan_create_activity(spec: dict[str, Any] | ActivityDef) -> Plan:
         )
     ]
 
+    related_ids = _resolve_related_objects(act_def.fields or [])
     seen: set[str] = set()
     for idx, field in enumerate(act_def.fields or []):
         label = field.api_name or field.name
@@ -115,13 +116,10 @@ def plan_create_activity(spec: dict[str, Any] | ActivityDef) -> Plan:
                 action="create",
                 kind="activity_field",
                 key=f"{activity_key}.field:{label}",
-                preview={
-                    "env": env,
-                    "field": label,
-                    "field_type": field.field_type,
-                    "required": field.required,
-                },
-                payload=_build_activity_field_payload(field, default_order=idx),
+                preview={"env": env, **_field_preview(field, label)},
+                payload=_build_activity_field_payload(
+                    field, default_order=idx, related_ids=related_ids
+                ),
                 deferred_parent_object_key=activity_key,
             )
         )
@@ -318,14 +316,14 @@ def plan_create_activity_fields(
 
     have = {f.get("api_name") for f in activity["fields"] if f.get("api_name")}
     base_order = len(activity["fields"])
+    fds = [
+        f if isinstance(f, ActivityFieldDef) else ActivityFieldDef.model_validate(f)
+        for f in fields
+    ]
+    related_ids = _resolve_related_objects(fds)
     ops: list[PlanOperation] = []
     seen: set[str] = set()
-    for idx, field in enumerate(fields):
-        fd = (
-            field
-            if isinstance(field, ActivityFieldDef)
-            else ActivityFieldDef.model_validate(field)
-        )
+    for idx, fd in enumerate(fds):
         label = fd.api_name or fd.name
         if fd.api_name and fd.api_name in have:
             raise PlanError(
@@ -343,12 +341,10 @@ def plan_create_activity_fields(
                 preview={
                     "env": env,
                     "activity": activity.get("name"),
-                    "field": label,
-                    "field_type": fd.field_type,
-                    "required": fd.required,
+                    **_field_preview(fd, label),
                 },
                 payload=_build_activity_field_payload(
-                    fd, default_order=base_order + idx
+                    fd, default_order=base_order + idx, related_ids=related_ids
                 ),
                 parent_object_uuid=activity_id,
             )
@@ -812,9 +808,46 @@ def _build_activity_payload(act: ActivityDef) -> dict[str, Any]:
     return _with_associated_objects(payload, create=True)
 
 
+def _resolve_related_objects(fields: list[ActivityFieldDef]) -> dict[str, str]:
+    """Map each relation's ``target_object`` api_name to its object UUID.
+
+    Reads the object list only when a field has a relation.
+    """
+    wanted = {f.relation.target_object for f in fields if f.relation is not None}
+    if not wanted:
+        return {}
+    by_api_name = {o["api_name"]: o["id"] for o in list_objects()}
+    missing = sorted(wanted - by_api_name.keys())
+    if missing:
+        raise PlanError(
+            f"relation target object(s) {missing} not found. "
+            f"Available: {sorted(by_api_name)}"
+        )
+    return {name: by_api_name[name] for name in wanted}
+
+
+def _field_preview(field: ActivityFieldDef, label: str) -> dict[str, Any]:
+    preview: dict[str, Any] = {
+        "field": label,
+        "field_type": field.field_type,
+        "required": field.required,
+    }
+    if field.relation is not None:
+        preview["relation"] = (
+            f"{field.relation.cardinality} → {field.relation.target_object}"
+        )
+    return preview
+
+
 def _build_activity_field_payload(
-    field: ActivityFieldDef, *, default_order: int | None = None
+    field: ActivityFieldDef,
+    *,
+    default_order: int | None = None,
+    related_ids: dict[str, str] | None = None,
 ) -> dict[str, Any]:
+    """The wire payload for one field. ``related_ids`` maps a relation's
+    ``target_object`` api_name to its UUID (see ``_resolve_related_objects``).
+    """
     wire_field_type = "longtext" if field.field_type == "wysiwyg" else field.field_type
     payload: dict[str, Any] = {
         "display_name": field.name,
@@ -860,6 +893,11 @@ def _build_activity_field_payload(
         payload["phonenumber_options"] = field.phone_options.model_dump(
             exclude_none=True
         )
+    if field.relation is not None:
+        payload["relation"] = {
+            "related_object": (related_ids or {})[field.relation.target_object],
+            "cardinality": field.relation.cardinality,
+        }
     return payload
 
 

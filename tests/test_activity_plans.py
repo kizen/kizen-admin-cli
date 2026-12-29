@@ -432,6 +432,88 @@ def test_plan_create_activity_fields_raises_on_duplicate_label_in_batch():
         assert "duplicate activity field" in str(exc)
 
 
+CONTACTS_OBJ_ID = "00000000-0000-4000-8000-000000000a07"
+
+VISIT_CONTACT_FIELD = {
+    "name": "Visit Contact",
+    "api_name": "visit_contact",
+    "field_type": "relationship",
+    "relation": {"target_object": "client_client", "cardinality": "one_to_one"},
+}
+
+
+def _mock_object_list():
+    return respx.get(f"{FAKE_BASE_URL}/api/custom-objects").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "id": CONTACTS_OBJ_ID,
+                        "name": "client_client",
+                        "object_name": "Contacts",
+                        "entity_name": "Contact",
+                    },
+                    {"id": OBJ_ID, "name": "deals", "object_name": "Deals"},
+                ],
+                "next": None,
+            },
+        )
+    )
+
+
+@respx.mock
+def test_plan_create_activity_fields_resolves_relation_target_to_uuid():
+    _mock_activity_detail()
+    _mock_activity_fields()
+    _mock_object_list()
+
+    plan = plan_create_activity_fields("site_visit", [VISIT_CONTACT_FIELD])
+    (op,) = plan.operations
+    assert op.payload["relation"] == {
+        "related_object": CONTACTS_OBJ_ID,
+        "cardinality": "one_to_one",
+    }
+    assert op.preview["relation"] == "one_to_one → client_client"
+
+
+@respx.mock
+def test_plan_create_activity_inline_relation_field_resolves_target():
+    _mock_activity_list(body={"results": [], "next": None})
+    _mock_object_list()
+
+    plan = plan_create_activity(
+        {
+            "name": "Site Visit",
+            "api_name": "site_visit",
+            "fields": [VISIT_CONTACT_FIELD],
+        }
+    )
+    field_op = plan.operations[1]
+    assert field_op.payload["relation"]["related_object"] == CONTACTS_OBJ_ID
+
+
+@respx.mock
+def test_plan_create_activity_fields_unknown_relation_target_raises():
+    _mock_activity_detail()
+    _mock_activity_fields()
+    _mock_object_list()
+
+    bad = {**VISIT_CONTACT_FIELD, "relation": {"target_object": "contacts"}}
+    with pytest.raises(PlanError, match=r"\['contacts'\] not found.*client_client"):
+        plan_create_activity_fields("site_visit", [bad])
+
+
+@respx.mock
+def test_plan_create_activity_fields_without_relations_skips_object_read():
+    _mock_activity_detail()
+    _mock_activity_fields()
+    objects = _mock_object_list()
+
+    plan_create_activity_fields("site_visit", [{"name": "Notes", "field_type": "text"}])
+    assert not objects.called
+
+
 # ---------------------------------------------------------------------------
 # plan_update_activity_field
 # ---------------------------------------------------------------------------

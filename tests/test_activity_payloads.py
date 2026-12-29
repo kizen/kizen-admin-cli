@@ -241,3 +241,89 @@ def test_non_option_type_with_options_rejected():
         ActivityFieldDef.model_validate(
             {"name": "Bad", "field_type": "text", "options": ["x"]}
         )
+
+
+CONTACTS_ID = "00000000-0000-4000-8000-0000000000c1"
+
+
+def test_field_relationship_payload_sends_related_object_uuid_and_cardinality():
+    # The shape Kizen accepted on POST /api/activities/{id}/fields (live 2026-11-09).
+    fd = ActivityFieldDef.model_validate(
+        {
+            "name": "Visit Contact",
+            "api_name": "visit_contact",
+            "field_type": "relationship",
+            "relation": {
+                "target_object": "client_client",
+                "cardinality": "one_to_many",
+            },
+        }
+    )
+    payload = _build_activity_field_payload(
+        fd, related_ids={"client_client": CONTACTS_ID}
+    )
+    assert payload["field_type"] == "relationship"
+    assert payload["relation"] == {
+        "related_object": CONTACTS_ID,
+        "cardinality": "one_to_many",
+    }
+
+
+def test_field_relationship_picks_one_record_by_default():
+    fd = ActivityFieldDef.model_validate(
+        {
+            "name": "Contacts",
+            "field_type": "relationship",
+            "relation": {"target_object": "client_client"},
+        }
+    )
+    payload = _build_activity_field_payload(
+        fd, related_ids={"client_client": CONTACTS_ID}
+    )
+    assert payload["relation"] == {
+        "related_object": CONTACTS_ID,
+        "cardinality": "one_to_one",
+    }
+
+
+@pytest.mark.parametrize("cardinality", ["many_to_one", "many_to_many"])
+def test_relation_rejects_cardinalities_the_ui_never_saves(cardinality):
+    with pytest.raises(ValueError, match="one_to_one"):
+        ActivityFieldDef.model_validate(
+            {
+                "name": "Contact",
+                "field_type": "relationship",
+                "relation": {
+                    "target_object": "client_client",
+                    "cardinality": cardinality,
+                },
+            }
+        )
+
+
+def test_relationship_without_relation_rejected():
+    with pytest.raises(ValueError, match="requires a 'relation' block"):
+        ActivityFieldDef.model_validate({"name": "Bad", "field_type": "relationship"})
+
+
+def test_non_relationship_with_relation_rejected():
+    with pytest.raises(ValueError, match="cannot have a 'relation' block"):
+        ActivityFieldDef.model_validate(
+            {
+                "name": "Bad",
+                "field_type": "text",
+                "relation": {"target_object": "client_client"},
+            }
+        )
+
+
+def test_relation_rejects_object_field_keys():
+    # Activity relations have no inverse field, so no related_name.
+    with pytest.raises(ValueError, match="related_name"):
+        ActivityFieldDef.model_validate(
+            {
+                "name": "Contact",
+                "field_type": "relationship",
+                "relation": {"target_object": "client_client", "related_name": "X"},
+            }
+        )
